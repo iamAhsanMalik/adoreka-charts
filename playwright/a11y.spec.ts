@@ -9,21 +9,30 @@ test.describe("WCAG 2.1 AA Accessibility (Axe-core)", () => {
     await expect(page.locator("[data-chart]").first()).toBeVisible();
     await expect(page.locator("[data-world-map]")).toBeVisible();
 
-    // Wait for all async Dioxus Stylesheets (preview.css + dx-docs-kit) to finish loading before Axe contrast checks
+    // Wait for all same-origin async Dioxus Stylesheets (preview.css + dx-docs-kit) to apply before Axe checks
     await page.waitForFunction(() => {
-      const links = Array.from(
+      const sameOriginLinks = Array.from(
         document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')
-      );
-      if (links.length === 0 || !links.every((l) => Boolean(l.sheet))) {
+      ).filter((l) => {
+        try {
+          return new URL(l.href, location.href).origin === location.origin;
+        } catch {
+          return false;
+        }
+      });
+      if (sameOriginLinks.length === 0 || !sameOriginLinks.every((l) => Boolean(l.sheet))) {
         return false;
       }
       const wrap = document.querySelector(".dx-app-shell");
       const heading = document.querySelector(".dx-docs-sidebar-heading");
+      const pager = document.querySelector(".dx-pager-card");
       return (
         wrap !== null &&
         getComputedStyle(wrap).backgroundColor === "rgb(9, 9, 11)" &&
         heading !== null &&
-        getComputedStyle(heading).color === "rgb(161, 161, 170)"
+        getComputedStyle(heading).color === "rgb(161, 161, 170)" &&
+        pager !== null &&
+        getComputedStyle(pager).backgroundColor === "rgb(16, 16, 19)"
       );
     });
 

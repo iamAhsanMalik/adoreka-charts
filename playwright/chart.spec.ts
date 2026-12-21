@@ -6,7 +6,7 @@ test.describe("Headless Chart Primitives", () => {
     await expect(page.locator("[data-chart]").first()).toBeVisible();
   });
 
-  test("renders all 8 showcase charts with SVG Scene IR and peak callouts", async ({
+  test("renders all 15 showcase charts with SVG Scene IR and peak callouts", async ({
     page,
   }) => {
     const charts = page.locator("[data-chart]");
@@ -87,17 +87,26 @@ test.describe("Headless Chart Primitives", () => {
   test("has zero horizontal page overflow on narrow mobile viewport", async ({
     page,
   }) => {
-    // Wait for async Dioxus document::Stylesheet links to load before measuring layout overflow
+    // Wait for same-origin async Dioxus Stylesheets to apply before measuring layout overflow
     await page.waitForFunction(() => {
-      const links = Array.from(
+      const sameOriginLinks = Array.from(
         document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')
-      );
+      ).filter((l) => {
+        try {
+          return new URL(l.href, location.href).origin === location.origin;
+        } catch {
+          return false;
+        }
+      });
       const wrap = document.querySelector(".dx-app-shell");
+      const pager = document.querySelector(".dx-pager-card");
       return (
-        links.length > 0 &&
-        links.every((l) => Boolean(l.sheet)) &&
+        sameOriginLinks.length > 0 &&
+        sameOriginLinks.every((l) => Boolean(l.sheet)) &&
         wrap !== null &&
-        getComputedStyle(wrap).backgroundColor === "rgb(9, 9, 11)"
+        getComputedStyle(wrap).backgroundColor === "rgb(9, 9, 11)" &&
+        pager !== null &&
+        getComputedStyle(pager).backgroundColor === "rgb(16, 16, 19)"
       );
     });
 

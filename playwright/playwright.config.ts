@@ -11,14 +11,14 @@ export default defineConfig({
   testDir: ".",
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
-  retries: process.env.CI ? 2 : 0,
+  retries: process.env.CI ? 1 : 0,
   workers: process.env.CI ? 2 : undefined,
   reporter: process.env.CI ? [["list"], ["html"]] : "html",
   use: {
     baseURL: `http://${host}:${port}`,
     trace: "on-first-retry",
   },
-  timeout: 60 * 1000,
+  timeout: 30 * 1000,
   projects: [
     {
       name: "chromium",
@@ -32,7 +32,7 @@ export default defineConfig({
       name: "webkit",
       use: { ...devices["Desktop Safari"] },
       expect: {
-        timeout: 30 * 1000,
+        timeout: 15 * 1000,
       },
     },
   ],
