@@ -968,7 +968,7 @@ checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 [[package]]
 name = "dx-docs-kit"
 version = "0.1.0"
-source = "git+https://github.com/iamAhsanMalik/docs-kit?branch=main#4a2b92c36070c578697616c32caeb2bd8881ea0c"
+source = "git+https://github.com/iamAhsanMalik/docs-kit?branch=main#52296716b2e89c8adfd2bdd756fdba96f7f24dcd"
 dependencies = [
  "dioxus",
 ]
