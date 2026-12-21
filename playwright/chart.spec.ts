@@ -87,10 +87,27 @@ test.describe("Headless Chart Primitives", () => {
   test("has zero horizontal page overflow on narrow mobile viewport", async ({
     page,
   }) => {
+    // Wait for async Dioxus document::Stylesheet links to load before measuring layout overflow
+    await page.waitForFunction(() => {
+      const links = Array.from(
+        document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')
+      );
+      const wrap = document.querySelector(".dx-app-shell");
+      return (
+        links.length > 0 &&
+        links.every((l) => Boolean(l.sheet)) &&
+        wrap !== null &&
+        getComputedStyle(wrap).backgroundColor === "rgb(9, 9, 11)"
+      );
+    });
+
     await page.setViewportSize({ width: 390, height: 844 });
-    const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth - window.innerWidth
-    );
-    expect(overflow).toBeLessThanOrEqual(1);
+    await expect
+      .poll(async () =>
+        page.evaluate(
+          () => document.documentElement.scrollWidth - window.innerWidth
+        )
+      )
+      .toBeLessThanOrEqual(1);
   });
 });
