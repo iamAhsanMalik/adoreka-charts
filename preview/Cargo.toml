@@ -8,4 +8,4 @@ publish = false
 [dependencies]
 dioxus = { workspace = true, default-features = true, features = ["web"] }
 dioxus-ui-charts = { workspace = true, features = ["full"] }
-dx-docs-kit = { git = "https://github.com/iamAhsanMalik/docs-kit", branch = "main" }
+dx-docs-kit = { git = "https://github.com/iamAhsanMalik/docs-kit", rev = "8516541266865efd46993d25dfef1c90166d40e3" }
