@@ -6,5 +6,5 @@ license.workspace = true
 publish = false
 
 [dependencies]
-dioxus = { workspace = true, features = ["web"] }
+dioxus = { workspace = true, default-features = true, features = ["web"] }
 dioxus-ui-charts = { workspace = true, features = ["full"] }

@@ -304,7 +304,7 @@ fn App() -> Element {
                         initial_projection: MapProjection::Flat,
                         show_country_on_hover: true,
                         auto_rotate: false,
-                        pinned_callouts: pinned_countries.into(),
+                        pinned_callouts: pinned_countries,
                         WorldMapControls { pinned: pinned_countries, pinned_set }
                         world_map::Canvas {}
                         world_map::Tooltip {}
@@ -316,7 +316,7 @@ fn App() -> Element {
                         chart::Root {
                             kind: ChartKind::StackedArea,
                             curve: CurveKind::Monotone,
-                            series: gmv_series.into(),
+                            series: gmv_series,
                             show_values: vals_on,
                             show_callouts: callouts_on,
                             tooltip_mode: TooltipMode::Pinned,
@@ -333,7 +333,7 @@ fn App() -> Element {
 
                         chart::Root {
                             kind: ChartKind::HorizontalBar,
-                            series: tenant_series.into(),
+                            series: tenant_series,
                             show_values: vals_on,
                             show_callouts: callouts_on,
                             tooltip_mode: TooltipMode::Pinned,
@@ -351,7 +351,7 @@ fn App() -> Element {
                     div { class: "grid-2",
                         chart::Root {
                             kind: ChartKind::StackedBar,
-                            series: selfima_series.into(),
+                            series: selfima_series,
                             show_values: vals_on,
                             show_callouts: callouts_on,
                             tooltip_mode: TooltipMode::Inline,
@@ -368,9 +368,9 @@ fn App() -> Element {
 
                         chart::Root {
                             kind: ChartKind::Donut,
-                            series: region_share_series.into(),
-                            center_label: "1,862k".into(),
-                            center_sublabel: "Global Buyers".into(),
+                            series: region_share_series,
+                            center_label: "1,862k",
+                            center_sublabel: "Global Buyers",
                             show_values: vals_on,
                             show_callouts: false,
                             tooltip_mode: TooltipMode::Pinned,
@@ -388,7 +388,7 @@ fn App() -> Element {
                     div { class: "grid-2",
                         chart::Root {
                             kind: ChartKind::DivergingBar,
-                            series: cashflow_series.into(),
+                            series: cashflow_series,
                             show_values: vals_on,
                             show_callouts: callouts_on,
                             tooltip_mode: TooltipMode::Pinned,
@@ -404,7 +404,7 @@ fn App() -> Element {
 
                         chart::Root {
                             kind: ChartKind::Radar,
-                            series: selfima_series.into(),
+                            series: selfima_series,
                             show_values: vals_on,
                             show_callouts: false,
                             tooltip_mode: TooltipMode::Pinned,
@@ -423,7 +423,7 @@ fn App() -> Element {
                     div { class: "grid-2",
                         chart::Root {
                             kind: ChartKind::Candlestick,
-                            candles: pos_candles.into(),
+                            candles: pos_candles,
                             show_values: vals_on,
                             show_callouts: false,
                             tooltip_mode: TooltipMode::Pinned,
@@ -439,9 +439,9 @@ fn App() -> Element {
 
                         chart::Root {
                             kind: ChartKind::RadialBar,
-                            series: sla_radial.into(),
-                            center_label: "99.9%".into(),
-                            center_sublabel: "POS SLA".into(),
+                            series: sla_radial,
+                            center_label: "99.9%",
+                            center_sublabel: "POS SLA",
                             show_values: vals_on,
                             show_callouts: false,
                             tooltip_mode: TooltipMode::Pinned,
