@@ -1153,11 +1153,13 @@ body {
   }
 }
 
-/* WCAG 2.1 AA contrast (>= 4.5:1) for sidebar group headings */
-.dx-app-shell .dx-docs-sidebar .dx-docs-sidebar-heading {
+/* WCAG 2.1 AA contrast (>= 4.5:1) for sidebar group headings & toggles */
+.dx-app-shell .dx-docs-sidebar .dx-docs-sidebar-heading,
+.dx-app-shell .dx-docs-sidebar .dx-sidebar-cat-toggle {
   color: #a1a1aa !important;
 }
 
-.dx-app-shell[data-theme="light"] .dx-docs-sidebar .dx-docs-sidebar-heading {
+.dx-app-shell[data-theme="light"] .dx-docs-sidebar .dx-docs-sidebar-heading,
+.dx-app-shell[data-theme="light"] .dx-docs-sidebar .dx-sidebar-cat-toggle {
   color: #52525b !important;
 }
