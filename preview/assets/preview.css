@@ -1152,3 +1152,12 @@ body {
     display: none;
   }
 }
+
+/* WCAG 2.1 AA contrast (>= 4.5:1) for sidebar group headings */
+.dx-app-shell .dx-docs-sidebar-heading {
+  color: #a1a1aa;
+}
+
+.dx-app-shell[data-theme="light"] .dx-docs-sidebar-heading {
+  color: #52525b;
+}
