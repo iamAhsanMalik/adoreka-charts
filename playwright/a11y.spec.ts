@@ -9,10 +9,15 @@ test.describe("WCAG 2.1 AA Accessibility (Axe-core)", () => {
     await expect(page.locator("[data-chart]").first()).toBeVisible();
     await expect(page.locator("[data-world-map]")).toBeVisible();
 
-    // Wait for async Dioxus Stylesheet (preview.css) to apply before Axe contrast checks
+    // Wait for async Dioxus Stylesheets (kit-bridge.css + preview.css) before Axe contrast checks
     await page.waitForFunction(() => {
       const wrap = document.querySelector(".dx-app-shell");
-      return wrap !== null && getComputedStyle(wrap).backgroundColor === "rgb(9, 9, 11)";
+      const heading = document.querySelector(".dx-docs-sidebar-heading");
+      return (
+        wrap !== null &&
+        getComputedStyle(wrap).backgroundColor === "rgb(9, 9, 11)" &&
+        (heading === null || getComputedStyle(heading).color === "rgb(161, 161, 170)")
+      );
     });
 
     const results = await new AxeBuilder({ page })
