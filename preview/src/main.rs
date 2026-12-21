@@ -240,8 +240,8 @@ fn App() -> Element {
                             }
                         }
                         SidebarNav {
-                            active_page: active_page.into(),
-                            nav_query: nav_query.into(),
+                            active_page: active_page,
+                            nav_query: nav_query,
                             on_select: move |target| {
                                 active_page.set(target);
                                 mobile_nav_open.set(false);
@@ -254,8 +254,8 @@ fn App() -> Element {
             div { class: "docs-layout",
                 aside { class: "docs-sidebar", "aria-label": "Sidebar navigation",
                     SidebarNav {
-                        active_page: active_page.into(),
-                        nav_query: nav_query.into(),
+                        active_page: active_page,
+                        nav_query: nav_query,
                         on_select: move |target| active_page.set(target),
                     }
                 }
@@ -264,9 +264,9 @@ fn App() -> Element {
                     match page {
                         DocPage::Overview => rsx! {
                             OverviewShowcase {
-                                show_values: show_values.into(),
-                                show_callouts: show_callouts.into(),
-                                sync_enabled: sync_enabled.into(),
+                                show_values: show_values,
+                                show_callouts: show_callouts,
+                                sync_enabled: sync_enabled,
                                 on_navigate: move |target| active_page.set(target),
                             }
                         },
@@ -279,8 +279,8 @@ fn App() -> Element {
                         | DocPage::ChartsFinancial => rsx! {
                             ChartCategoryView {
                                 page: page,
-                                show_values: show_values.into(),
-                                show_callouts: show_callouts.into(),
+                                show_values: show_values,
+                                show_callouts: show_callouts,
                             }
                         },
                         DocPage::WorldMapDoc => rsx! { WorldMapDocView {} },
