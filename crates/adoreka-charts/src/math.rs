@@ -483,16 +483,22 @@ mod tests {
         let d = build_area_band_path(&top, &bot, CurveKind::Monotone);
         // 3 forward cubics + 3 reversed cubics = 6 'C' commands
         let c_count = d.matches(" C").count();
-        assert_eq!(c_count, 6, "both top and reversed bottom edges must be cubic: {d}");
+        assert_eq!(c_count, 6, "cubic edges: {d}");
         assert!(d.ends_with(" Z"));
         assert!(!d.contains("NaN"));
     }
 
     #[test]
     fn curve_path_splits_on_nan_gaps() {
-        let pts = [(0.0, 10.0), (10.0, 20.0), (20.0, f64::NAN), (30.0, 15.0), (40.0, 5.0)];
+        let pts = [
+            (0.0, 10.0),
+            (10.0, 20.0),
+            (20.0, f64::NAN),
+            (30.0, 15.0),
+            (40.0, 5.0),
+        ];
         let d = build_curve_path(&pts, CurveKind::Linear);
-        assert_eq!(d.matches('M').count(), 2, "NaN gap must start a new subpath: {d}");
+        assert_eq!(d.matches('M').count(), 2, "NaN gap: {d}");
         assert!(!d.contains("NaN"));
     }
 }

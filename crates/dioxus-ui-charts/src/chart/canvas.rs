@@ -5,9 +5,7 @@
 
 use std::rc::Rc;
 
-use adoreka_charts::{
-    HitMode, SceneOp, TextKind, compute_peak_callout, hit_test_scene_index,
-};
+use adoreka_charts::{HitMode, SceneOp, TextKind, compute_peak_callout, hit_test_scene_index};
 use dioxus::prelude::*;
 
 use crate::chart::context::{HoverState, use_chart};

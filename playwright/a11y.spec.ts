@@ -11,7 +11,7 @@ test.describe("WCAG 2.1 AA Accessibility (Axe-core)", () => {
 
     // Wait for async Dioxus Stylesheet (preview.css) to apply before Axe contrast checks
     await page.waitForFunction(() => {
-      const wrap = document.querySelector(".page-wrap");
+      const wrap = document.querySelector(".dx-app-shell");
       return wrap !== null && getComputedStyle(wrap).backgroundColor === "rgb(9, 9, 11)";
     });
 

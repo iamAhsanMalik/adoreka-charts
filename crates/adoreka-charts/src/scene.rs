@@ -818,7 +818,11 @@ pub fn build_chart_scene(
             };
             let cx = pad_l + (i as f64 + 0.5) * slot_w;
             let up = close >= open;
-            let col = if up { "var(--dx-chart-candle-up, #22c55e)" } else { "var(--dx-chart-candle-down, #f43f5e)" };
+            let col = if up {
+                "var(--dx-chart-candle-up, #22c55e)"
+            } else {
+                "var(--dx-chart-candle-down, #f43f5e)"
+            };
             ops.push(SceneOp::Line {
                 x1: cx,
                 y1: y_at(high),

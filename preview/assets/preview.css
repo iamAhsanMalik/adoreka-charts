@@ -1146,3 +1146,9 @@ body {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+@media (max-width: 820px) {
+  .dx-app-shell .kit-header-extra {
+    display: none;
+  }
+}
