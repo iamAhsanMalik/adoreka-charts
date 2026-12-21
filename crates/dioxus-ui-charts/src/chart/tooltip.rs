@@ -1,0 +1,148 @@
+//! `chart::Tooltip` — headless rich analytics tooltip (`Cursor | Pinned | Inline | Off`)
+//! with automatic Rank/Peak badge, % vs previous, % share, persistent ARIA live region,
+//! and SyncGroup support.
+
+use dioxus::prelude::*;
+use adoreka_charts::{HitMode, TooltipMode, format_number};
+
+use crate::chart::context::use_chart;
+
+#[component]
+pub fn Tooltip(#[props(default)] class: String) -> Element {
+    let ctx = use_chart();
+    let mode = *ctx.tooltip_mode.read();
+    if mode == TooltipMode::Off {
+        return rsx! {};
+    }
+
+    let hover = ctx.effective_hover();
+    let analytics = ctx.tooltip_analytics();
+    let is_sequential = ctx.scene.read().hit_mode == HitMode::CartesianX;
+    let hide_label = *ctx.hide_tooltip_label.read();
+    let show_total = *ctx.show_tooltip_total.read();
+    let indicator = *ctx.tooltip_indicator.read();
+
+    if mode == TooltipMode::Inline {
+        let is_active = hover.is_some();
+        return rsx! {
+            div {
+                role: "status",
+                "aria-live": "polite",
+                "aria-atomic": "true",
+                class: "{class}",
+                "data-chart-tooltip": "",
+                "data-mode": "inline",
+                "data-active": if is_active { "true" } else { "false" },
+                if let Some(ref h) = hover {
+                    if !hide_label {
+                        span { "data-tooltip-label": "", "{h.bucket.label}" }
+                    }
+                    for (i, r) in h.bucket.rows.iter().enumerate() {
+                        span { key: "ir-{i}", "data-tooltip-row": "",
+                            span { "data-tooltip-swatch": "", "aria-hidden": "true", style: "background:{r.color}" }
+                            span { "{r.name}: " }
+                            strong { "{r.value}" }
+                        }
+                    }
+                } else {
+                    span { "data-tooltip-empty": "", "Hover, tap, or use arrow keys to inspect" }
+                }
+            }
+        };
+    }
+
+    // For Cursor mode, ignore synced hover from sibling charts (client_x/y belong to the sibling)
+    let active_pair = match (hover, analytics) {
+        (Some(h), Some(meta)) if !(mode == TooltipMode::Cursor && h.is_synced) => Some((h, meta)),
+        _ => None,
+    };
+
+    let Some((h, meta)) = active_pair else {
+        // Keep persistent empty live region mounted so screen readers reliably announce first focus
+        return rsx! {
+            div {
+                role: "status",
+                "aria-live": "polite",
+                "aria-atomic": "true",
+                "data-chart-tooltip": "",
+                "data-mode": mode.as_str(),
+                "data-active": "false",
+                style: "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;",
+            }
+        };
+    };
+
+    let style_pos = if mode == TooltipMode::Cursor {
+        format!(
+            "position:fixed;left:clamp(10px, {:.0}px, calc(100vw - 240px));top:clamp(12px, {:.0}px, calc(100vh - 160px));pointer-events:none;",
+            h.client_x + 14.0,
+            h.client_y - 36.0
+        )
+    } else {
+        "position:absolute;right:12px;top:48px;pointer-events:none;".to_string()
+    };
+
+    rsx! {
+        div {
+            role: "status",
+            "aria-live": "polite",
+            "aria-atomic": "true",
+            class: "{class}",
+            style: "{style_pos}",
+            "data-chart-tooltip": "",
+            "data-mode": mode.as_str(),
+            "data-indicator": indicator.as_str(),
+            "data-active": "true",
+
+            if !hide_label {
+                div { "data-tooltip-header": "",
+                    span { "data-tooltip-label": "", "{h.bucket.label}" }
+                    if meta.count > 2 {
+                        span {
+                            "data-tooltip-rank": if meta.rank == 1 { "peak" } else { "normal" },
+                            if meta.rank == 1 { "Peak #1" } else { "#{meta.rank}/{meta.count}" }
+                        }
+                    }
+                    if is_sequential {
+                        if let Some(pct) = meta.prev_pct {
+                            span {
+                                "data-tooltip-delta": if pct >= 0.0 { "up" } else { "down" },
+                                if pct >= 0.0 { "↑{pct:.1}%" } else { "↓{pct.abs():.1}%" }
+                            }
+                        }
+                    } else if let Some(share) = meta.share_of_all {
+                        if share > 0.0 && share < 99.9 {
+                            span { "data-tooltip-share": "", "{share:.1}%" }
+                        }
+                    }
+                }
+            }
+
+            div { "data-tooltip-rows": "",
+                for (i, r) in h.bucket.rows.iter().enumerate() {
+                    div { key: "tr-{i}", "data-tooltip-row": "",
+                        span { "data-tooltip-name": "",
+                            span { "data-tooltip-swatch": "", "aria-hidden": "true", style: "background:{r.color}" }
+                            "{r.name}"
+                        }
+                        span { "data-tooltip-value": "", "{r.value}" }
+                    }
+                }
+            }
+
+            if show_total && h.bucket.rows.len() > 1 {
+                div { "data-tooltip-footer": "",
+                    span { "Total" }
+                    strong { "{format_number(meta.cur_total)}" }
+                }
+            } else if let Some(vs_avg) = meta.vs_avg_pct {
+                div { "data-tooltip-footer": "",
+                    span { "vs Avg" }
+                    strong {
+                        if vs_avg >= 0.0 { "+{vs_avg:.1}%" } else { "{vs_avg:.1}%" }
+                    }
+                }
+            }
+        }
+    }
+}

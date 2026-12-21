@@ -1,0 +1,12 @@
+target
+node_modules
+/playwright/playwright-report/
+/playwright/test-results/
+/playwright/blob-report/
+/playwright/.cache/
+/test-results/
+/blob-report/
+*.log
+**/.claude/settings.local.json
+**/._*
+.DS_Store

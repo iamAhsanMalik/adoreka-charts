@@ -1,0 +1,10 @@
+[package]
+name = "preview"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+dioxus = { workspace = true, features = ["web"] }
+dioxus-ui-charts = { workspace = true, features = ["full"] }

@@ -1,0 +1,90 @@
+name: Playwright Tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - crates/**
+      - preview/**
+      - playwright/**
+      - .github/**
+      - Cargo.toml
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+    paths:
+      - crates/**
+      - preview/**
+      - playwright/**
+      - .github/**
+      - Cargo.toml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.event.pull_request.draft != true
+    timeout-minutes: 25
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DioxusLabs/dioxus-ci/actions/setup-dioxus@v0.1.0
+        with:
+          toolchain: 1.98.1
+          targets: x86_64-unknown-linux-gnu,wasm32-unknown-unknown
+          cache-on-failure: "true"
+      - uses: DioxusLabs/dioxus-ci/actions/install-dioxus-cli@v0.1.0
+        with:
+          version: 0.7.9
+      - name: Build preview web bundle once
+        run: |
+          cd ./preview
+          dx bundle --web --release
+      - name: Stage static preview bundle
+        run: |
+          PUBLIC_DIR=$(find target preview/target -type f -path '*/web/public/index.html' -printf '%h\n' 2>/dev/null | head -n 1)
+          if [ -z "$PUBLIC_DIR" ]; then
+            echo "Could not locate built web/public/index.html"
+            exit 1
+          fi
+          mkdir -p dist-preview
+          cp -r "$PUBLIC_DIR"/. dist-preview/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-web-dist
+          path: dist-preview
+          retention-days: 1
+
+  playwright-tests:
+    needs: build
+    if: github.event.pull_request.draft != true
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shardIndex: [1, 2]
+        shardTotal: [2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview-web-dist
+          path: dist-preview
+      - name: Install Playwright
+        run: cd ./playwright && npm install && npx playwright install --with-deps
+      - name: Run Playwright E2E + Axe A11y Tests
+        env:
+          PLAYWRIGHT_STATIC_DIR: ${{ github.workspace }}/dist-preview
+        run: cd ./playwright && npx playwright test --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }}
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-report-${{ matrix.shardIndex }}
+          path: playwright/playwright-report
+          retention-days: 1

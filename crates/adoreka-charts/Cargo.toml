@@ -1,0 +1,28 @@
+[package]
+name = "adoreka-charts"
+description = "Framework-agnostic pure-Rust Scene IR, LTTB downsampling, monotone spline math, and 3D orthographic WorldMap engine."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+serde = { workspace = true, optional = true }
+
+[features]
+default = ["area", "bar", "line", "pie", "radar", "radial", "candlestick", "scatter", "sparkline"]
+full = ["default", "world-map", "serde"]
+area = []
+bar = []
+line = []
+pie = []
+radar = []
+radial = []
+candlestick = []
+scatter = []
+sparkline = []
+world-map = []
+serde = ["dep:serde"]

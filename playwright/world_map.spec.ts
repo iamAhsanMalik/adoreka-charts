@@ -1,0 +1,64 @@
+import { expect, test } from "@playwright/test";
+
+test.describe("WorldMap Headless Primitives", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/");
+    await expect(page.locator("[data-world-map]")).toBeVisible();
+  });
+
+  test("renders continent landmasses and pinned country callouts for MY, PK, IN, US", async ({
+    page,
+  }) => {
+    const map = page.locator("[data-world-map]");
+    await expect(map.locator("[data-world-map-canvas]")).toBeVisible();
+    await expect(map.locator("[data-world-map-land] path").first()).toBeVisible();
+
+    for (const code of ["MY", "PK", "IN", "US"]) {
+      await expect(map.locator(`[data-world-map-callout="${code}"]`)).toBeVisible();
+    }
+  });
+
+  test("clearing pinned countries removes all map callout arrows", async ({
+    page,
+  }) => {
+    const map = page.locator("[data-world-map]");
+    const pinToggle = page.getByTestId("toggle-pinned-countries");
+
+    await expect(pinToggle).toHaveAttribute("aria-pressed", "true");
+    await pinToggle.click();
+    await expect(pinToggle).toHaveAttribute("aria-pressed", "false");
+    await expect(map.locator("[data-world-map-callout]")).toHaveCount(0);
+
+    await pinToggle.click();
+    await expect(map.locator("[data-world-map-callout]")).toHaveCount(4);
+  });
+
+  test("toggles hover tooltip, keyboard inspection, and 3D Globe hemisphere culling", async ({
+    page,
+  }) => {
+    const map = page.locator("[data-world-map]");
+    const canvas = map.locator("[data-world-map-canvas]");
+
+    // Keyboard navigation activates WorldMap tooltip
+    await canvas.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(map.locator('[data-world-map-tooltip][data-active="true"]')).toBeVisible();
+
+    // Turning hover tooltip off hides the tooltip
+    const hoverBtn = page.getByTestId("toggle-map-hover");
+    await hoverBtn.click();
+    await expect(map).toHaveAttribute("data-hover-enabled", "false");
+    await expect(map.locator('[data-world-map-tooltip][data-active="true"]')).toHaveCount(0);
+
+    // Switching to 3D Globe renders ocean circle, shows MY/PK/IN, and culls back-facing US
+    const projBtn = page.getByTestId("toggle-projection");
+    await projBtn.click();
+    await expect(map.locator("[data-world-map-canvas] circle").first()).toBeVisible();
+    await expect(map.locator('[data-world-map-callout="MY"]')).toBeVisible();
+    await expect(map.locator('[data-world-map-callout="US"]')).toHaveCount(0);
+
+    // Switching back to Flat restores all 4 callouts
+    await projBtn.click();
+    await expect(map.locator("[data-world-map-callout]")).toHaveCount(4);
+  });
+});

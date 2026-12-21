@@ -1,0 +1,5 @@
+[application]
+name = "preview"
+
+[web.app]
+title = "Adoreka Charts · dioxus-ui-charts — Headless Charts & 3D WorldMap"

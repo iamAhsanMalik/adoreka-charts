@@ -1,0 +1,34 @@
+[package]
+name = "dioxus-ui-charts"
+description = "Headless, accessible SVG charts and 3D WorldMap compound primitives for Dioxus 0.8 (Web, Desktop, Mobile & Blitz)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+dioxus = { workspace = true, features = ["html", "hooks", "signals", "macro"] }
+adoreka-charts = { workspace = true, default-features = false }
+
+[dev-dependencies]
+dioxus-ssr.workspace = true
+
+[features]
+default = ["svg", "area", "bar", "line", "pie", "radar", "radial", "candlestick", "scatter", "sparkline"]
+full = ["default", "world-map", "serde"]
+svg = []
+blitz = ["svg"]
+area = ["adoreka-charts/area"]
+bar = ["adoreka-charts/bar"]
+line = ["adoreka-charts/line"]
+pie = ["adoreka-charts/pie"]
+radar = ["adoreka-charts/radar"]
+radial = ["adoreka-charts/radial"]
+candlestick = ["adoreka-charts/candlestick"]
+scatter = ["adoreka-charts/scatter"]
+sparkline = ["adoreka-charts/sparkline"]
+world-map = ["adoreka-charts/world-map"]
+serde = ["adoreka-charts/serde"]
