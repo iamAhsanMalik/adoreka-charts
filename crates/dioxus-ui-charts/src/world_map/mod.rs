@@ -1,5 +1,5 @@
 //! Headless `world_map::Root`, `world_map::Canvas`, and `world_map::Tooltip`
-//! primitives with real projected continents, pointer drag-to-rotate, keyboard
+//! primitives with projected continent landmasses, pointer drag-to-rotate, keyboard
 //! A11y navigation, collision-avoiding search-driven `pinned_callouts`, and
 //! `show_country_on_hover` toggle.
 
@@ -19,7 +19,7 @@ pub struct WorldMapContext {
     pub camera: Signal<MapCamera>,
     /// Whether hovering or keyboard-focusing regions updates the status tooltip.
     pub show_country_on_hover: Signal<bool>,
-    /// Whether the 3D Globe continuously rotates when idle (paused while dragging).
+    /// Whether the 3D Globe continuously rotates when idle (paused while dragging; off by default per WCAG 2.2.2).
     pub auto_rotate: Signal<bool>,
     /// Internal drag state used to pause auto-rotation during pointer drags.
     pub is_dragging: Signal<bool>,
@@ -77,7 +77,7 @@ pub fn Root(
     #[props(default)] initial_projection: MapProjection,
     #[props(default)] initial_camera: MapCamera,
     #[props(default = true)] show_country_on_hover: bool,
-    #[props(default = true)] auto_rotate: bool,
+    #[props(default = false)] auto_rotate: bool,
     #[props(default)] pinned_callouts: ReadSignal<Vec<PinnedCountryCallout>>,
     #[props(default = 880.0)] width: f64,
     #[props(default = 410.0)] height: f64,
@@ -100,20 +100,29 @@ pub fn Root(
         height_sig.set(height);
     }
 
+    // Only spawn the 50ms animation timer on wasm32 when auto_rotate is explicitly active,
+    // the user is not dragging, and the Globe projection is selected. Zero idle timers otherwise.
     #[cfg(target_arch = "wasm32")]
     {
         let mut cam_rot = camera;
         use_future(move || async move {
+            let active = *rotate.read()
+                && !*is_dragging.read()
+                && *projection.read() == MapProjection::Globe;
+            if !active {
+                return;
+            }
             loop {
                 gloo_timers::future::TimeoutFuture::new(50).await;
-                if *rotate.read()
-                    && !*is_dragging.read()
-                    && *projection.read() == MapProjection::Globe
+                if !*rotate.peek()
+                    || *is_dragging.peek()
+                    || *projection.peek() != MapProjection::Globe
                 {
-                    let mut c = *cam_rot.read();
-                    c.lon = (c.lon + 0.45 + 180.0).rem_euclid(360.0) - 180.0;
-                    cam_rot.set(c);
+                    break;
                 }
+                let mut c = *cam_rot.peek();
+                c.lon = (c.lon + 0.45 + 180.0).rem_euclid(360.0) - 180.0;
+                cam_rot.set(c);
             }
         });
     }
@@ -433,12 +442,16 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                                 rsx! {
                                     path {
                                         key: "land-{region_name}",
+                                        "data-part": "continent",
                                         d: "{d}",
                                         fill: "var(--dx-map-land, #1e293b)",
                                         stroke: "var(--dx-map-land-stroke, #475569)",
                                         stroke_width: "0.9",
                                         onpointerenter: move |_| {
                                             ctx.hovered_region.set(Some(region_name.to_string()));
+                                        },
+                                        onpointerleave: move |_| {
+                                            ctx.hovered_region.set(None);
                                         },
                                     }
                                 }
@@ -461,6 +474,9 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                                     "data-world-map-callout": "{item.code}",
                                     onpointerenter: move |_| {
                                         ctx.hovered_region.set(Some(hover_text.clone()));
+                                    },
+                                    onpointerleave: move |_| {
+                                        ctx.hovered_region.set(None);
                                     },
                                     line {
                                         x1: "{item.px}",
@@ -527,7 +543,7 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
     }
 }
 
-/// Accessible `role="status"` live-region tooltip displaying the hovered or focused country.
+/// Accessible `role="status"` live-region tooltip displaying the hovered or focused region.
 #[component]
 pub fn Tooltip(#[props(default)] class: String) -> Element {
     let ctx = use_world_map();

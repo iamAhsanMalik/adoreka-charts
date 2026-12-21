@@ -1,6 +1,7 @@
 //! Reactive `ChartContext`, `ChartSyncContext`, and `use_chart()` escape-hatch hook.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use adoreka_charts::{
     ChartKind, ChartSeries, CurveKind, HitBucket, SceneIr, TooltipAnalytics, TooltipIndicator,
@@ -11,34 +12,53 @@ use dioxus::prelude::*;
 /// Active pointer or keyboard hover snapshot for a single chart.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HoverState {
+    /// Matched hit bucket from the compiled `SceneIr`.
     pub bucket: HitBucket,
+    /// Pointer or projected anchor X coordinate in viewport pixels.
     pub client_x: f64,
+    /// Pointer or projected anchor Y coordinate in viewport pixels.
     pub client_y: f64,
+    /// `true` when hover originated from a sibling chart inside `chart::SyncGroup`.
     pub is_synced: bool,
 }
 
 /// Shared context provided by `chart::SyncGroup` to synchronize hover state across sibling charts.
 #[derive(Clone, Copy)]
 pub struct ChartSyncContext {
+    /// Shared active bucket label across sibling charts.
     pub active_label: Signal<Option<String>>,
+    /// Whether cross-chart hover synchronization is currently enabled.
     pub enabled: Signal<bool>,
 }
 
-/// Reactive chart state and compiled `SceneIr` exposed by `chart::Root` via [`use_chart`].
+/// Reactive chart state and compiled `Rc<SceneIr>` exposed by `chart::Root` via [`use_chart`].
 #[derive(Clone, Copy)]
 pub struct ChartContext {
+    /// Active chart geometry kind.
     pub kind: Signal<ChartKind>,
+    /// Active line/area curve interpolation mode.
     pub curve: Signal<CurveKind>,
+    /// Active rendering backend label (`"svg"`).
     pub renderer_label: &'static str,
-    pub scene: Memo<SceneIr>,
+    /// Reference-counted memoized `SceneIr` (cloning the `Rc` on hot paths is O(1)).
+    pub scene: Memo<Rc<SceneIr>>,
+    /// Reactive series input signal.
     pub series: ReadSignal<Vec<ChartSeries>>,
+    /// Set of series names currently hidden via legend toggles.
     pub hidden_series: Signal<BTreeSet<String>>,
+    /// Local pointer or keyboard hover state.
     pub hover_state: Signal<Option<HoverState>>,
+    /// Active tooltip positioning mode (`Cursor`, `Pinned`, `Inline`, or `Off`).
     pub tooltip_mode: Signal<TooltipMode>,
+    /// Tooltip swatch indicator shape (`Dot`, `Line`, or `Dashed`).
     pub tooltip_indicator: Signal<TooltipIndicator>,
+    /// Whether multi-series tooltips display a summed total footer row.
     pub show_tooltip_total: Signal<bool>,
+    /// Whether tooltip header category labels are hidden.
     pub hide_tooltip_label: Signal<bool>,
+    /// Whether idle peak callout annotations are rendered.
     pub show_callouts: Signal<bool>,
+    /// Optional ancestor `chart::SyncGroup` context.
     pub sync: Option<ChartSyncContext>,
 }
 
@@ -106,7 +126,7 @@ impl ChartContext {
     pub fn tooltip_analytics(&self) -> Option<TooltipAnalytics> {
         let hover = self.effective_hover()?;
         let scene = self.scene.read();
-        Some(compute_tooltip_analytics(&scene, &hover.bucket))
+        Some(compute_tooltip_analytics(scene.as_ref(), &hover.bucket))
     }
 }
 

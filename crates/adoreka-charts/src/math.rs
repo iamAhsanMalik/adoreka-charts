@@ -151,121 +151,180 @@ pub fn lttb_downsample(points: &[DataPoint], threshold: usize) -> Vec<DataPoint>
     out
 }
 
-/// Builds an SVG path string using Linear, Step-After, or Monotone cubic Hermite splines.
-/// Safely falls back to Linear on non-monotonic X and guards NaN/Inf/duplicate-X.
-pub fn build_curve_path(pts: &[(f64, f64)], curve: CurveKind) -> String {
-    let clean: Vec<(f64, f64)> = pts
-        .iter()
-        .copied()
-        .filter(|(x, y)| x.is_finite() && y.is_finite())
-        .collect();
-    if clean.is_empty() {
-        return String::new();
-    }
-    if clean.len() == 1 {
-        return format!("M{:.2} {:.2}", clean[0].0, clean[0].1);
-    }
+type CubicSegment = ((f64, f64), (f64, f64), (f64, f64), (f64, f64));
 
-    let is_monotonic_x = clean.windows(2).all(|w| w[1].0 >= w[0].0);
+/// Computes Fritsch-Butland monotone cubic Hermite control points for a finite,
+/// non-decreasing-X run of points.
+fn monotone_cubics(clean: &[(f64, f64)]) -> Vec<CubicSegment> {
+    let n = clean.len();
+    if n < 2 {
+        return Vec::new();
+    }
+    let mut dx = vec![0.0; n - 1];
+    let mut m = vec![0.0; n - 1];
+    for i in 0..(n - 1) {
+        let step = clean[i + 1].0 - clean[i].0;
+        dx[i] = step;
+        if step > 1e-9 {
+            let slope = (clean[i + 1].1 - clean[i].1) / step;
+            m[i] = if slope.is_finite() { slope } else { 0.0 };
+        } else {
+            m[i] = 0.0;
+        }
+    }
+    let mut t = vec![0.0; n];
+    t[0] = m[0];
+    t[n - 1] = m[n - 2];
+    for i in 1..(n - 1) {
+        if dx[i - 1] <= 1e-9 || dx[i] <= 1e-9 || m[i - 1] * m[i] <= 0.0 {
+            t[i] = 0.0;
+        } else {
+            let w1 = dx[i - 1] + 2.0 * dx[i];
+            let w2 = 2.0 * dx[i - 1] + dx[i];
+            let denom = (w1 / m[i - 1]) + (w2 / m[i]);
+            t[i] = if denom.is_finite() && denom.abs() > 1e-12 {
+                (w1 + w2) / denom
+            } else {
+                0.0
+            };
+        }
+    }
+    let mut out = Vec::with_capacity(n - 1);
+    for i in 0..(n - 1) {
+        let p0 = clean[i];
+        let p1 = clean[i + 1];
+        if dx[i] <= 1e-9 {
+            out.push((p0, p0, p1, p1));
+        } else {
+            let h = dx[i] / 3.0;
+            let cp1 = (p0.0 + h, p0.1 + t[i] * h);
+            let cp2 = (p1.0 - h, p1.1 - t[i + 1] * h);
+            out.push((p0, cp1, cp2, p1));
+        }
+    }
+    out
+}
+
+fn append_run_forward(d: &mut String, run: &[(f64, f64)], curve: CurveKind) {
+    if run.is_empty() {
+        return;
+    }
+    if !d.is_empty() {
+        d.push(' ');
+    }
+    let _ = write!(d, "M{:.2} {:.2}", run[0].0, run[0].1);
+    if run.len() == 1 {
+        return;
+    }
+    let is_monotonic_x = run.windows(2).all(|w| w[1].0 >= w[0].0);
     let effective_curve = if curve == CurveKind::Monotone && !is_monotonic_x {
         CurveKind::Linear
     } else {
         curve
     };
-
-    let mut d = format!("M{:.2} {:.2}", clean[0].0, clean[0].1);
     match effective_curve {
         CurveKind::Linear => {
-            for &(x, y) in &clean[1..] {
+            for &(x, y) in &run[1..] {
                 let _ = write!(d, " L{x:.2} {y:.2}");
             }
-            d
         }
         CurveKind::Step => {
-            for w in clean.windows(2) {
+            for w in run.windows(2) {
                 let (x1, _) = w[0];
                 let (x2, y2) = w[1];
                 let mid = (x1 + x2) * 0.5;
                 let _ = write!(d, " H{mid:.2} V{y2:.2} H{x2:.2}");
             }
-            d
         }
         CurveKind::Monotone => {
-            let n = clean.len();
-            let mut dx = vec![0.0; n - 1];
-            let mut m = vec![0.0; n - 1];
-            for i in 0..(n - 1) {
-                let step = clean[i + 1].0 - clean[i].0;
-                dx[i] = step;
-                if step > 1e-9 {
-                    let slope = (clean[i + 1].1 - clean[i].1) / step;
-                    m[i] = if slope.is_finite() { slope } else { 0.0 };
+            for (p0, cp1, cp2, p1) in monotone_cubics(run) {
+                if (p1.0 - p0.0).abs() <= 1e-9 {
+                    let _ = write!(d, " L{:.2} {:.2}", p1.0, p1.1);
                 } else {
-                    m[i] = 0.0;
-                }
-            }
-            let mut t = vec![0.0; n];
-            t[0] = m[0];
-            t[n - 1] = m[n - 2];
-            for i in 1..(n - 1) {
-                if dx[i - 1] <= 1e-9 || dx[i] <= 1e-9 || m[i - 1] * m[i] <= 0.0 {
-                    t[i] = 0.0;
-                } else {
-                    let w1 = dx[i - 1] + 2.0 * dx[i];
-                    let w2 = 2.0 * dx[i - 1] + dx[i];
-                    let denom = (w1 / m[i - 1]) + (w2 / m[i]);
-                    t[i] = if denom.is_finite() && denom.abs() > 1e-12 {
-                        (w1 + w2) / denom
-                    } else {
-                        0.0
-                    };
-                }
-            }
-            for i in 0..(n - 1) {
-                let (x0, y0) = clean[i];
-                let (x1, y1) = clean[i + 1];
-                if dx[i] <= 1e-9 {
-                    let _ = write!(d, " L{x1:.2} {y1:.2}");
-                } else {
-                    let h = dx[i] / 3.0;
-                    let cp1x = x0 + h;
-                    let cp1y = y0 + t[i] * h;
-                    let cp2x = x1 - h;
-                    let cp2y = y1 - t[i + 1] * h;
                     let _ = write!(
                         d,
-                        " C{cp1x:.2} {cp1y:.2},{cp2x:.2} {cp2y:.2},{x1:.2} {y1:.2}"
+                        " C{:.2} {:.2},{:.2} {:.2},{:.2} {:.2}",
+                        cp1.0, cp1.1, cp2.0, cp2.1, p1.0, p1.1
                     );
                 }
             }
-            d
         }
     }
 }
 
-/// Builds a closed SVG area polygon between `top` (left->right) and `bottom` (left->right).
-pub fn build_area_band_path(top: &[(f64, f64)], bottom: &[(f64, f64)], curve: CurveKind) -> String {
-    if top.is_empty() || bottom.is_empty() {
-        return String::new();
+/// Builds an SVG path string using Linear, Step-After, or Monotone cubic Hermite splines.
+/// Splits non-finite (`NaN`/`Inf`) gaps into disjoint `M` subpaths and guards duplicate-X.
+pub fn build_curve_path(pts: &[(f64, f64)], curve: CurveKind) -> String {
+    let mut d = String::new();
+    for run in pts.split(|(x, y)| !x.is_finite() || !y.is_finite()) {
+        if !run.is_empty() {
+            append_run_forward(&mut d, run, curve);
+        }
     }
-    let mut d = build_curve_path(top, curve);
-    let rev_bottom: Vec<(f64, f64)> = bottom
+    d
+}
+
+/// Builds a closed SVG area polygon between `top` (left->right) and `bottom` (left->right).
+/// Computes monotone cubics in increasing-X order for both edges and reverses the bottom
+/// Bezier control points so adjacent stacked area bands share an exact seam-free boundary.
+pub fn build_area_band_path(top: &[(f64, f64)], bottom: &[(f64, f64)], curve: CurveKind) -> String {
+    let clean_top: Vec<(f64, f64)> = top
         .iter()
-        .rev()
         .copied()
         .filter(|(x, y)| x.is_finite() && y.is_finite())
         .collect();
-    if d.is_empty() || rev_bottom.is_empty() {
+    let clean_bot: Vec<(f64, f64)> = bottom
+        .iter()
+        .copied()
+        .filter(|(x, y)| x.is_finite() && y.is_finite())
+        .collect();
+    if clean_top.is_empty() || clean_bot.is_empty() {
         return String::new();
     }
-    let bot_path = build_curve_path(&rev_bottom, curve);
-    let _ = write!(d, " L{:.2} {:.2}", rev_bottom[0].0, rev_bottom[0].1);
-    if let Some(tail) = bot_path.strip_prefix('M')
-        && let Some(idx) = tail.find(' ')
-        && let Some(rest) = tail[idx + 1..].find(' ')
-    {
-        d.push_str(&tail[idx + 1 + rest..]);
+
+    let mut d = String::new();
+    append_run_forward(&mut d, &clean_top, curve);
+
+    let last_bot = clean_bot[clean_bot.len() - 1];
+    let _ = write!(d, " L{:.2} {:.2}", last_bot.0, last_bot.1);
+
+    if clean_bot.len() >= 2 {
+        let is_monotonic_x = clean_bot.windows(2).all(|w| w[1].0 >= w[0].0);
+        let effective_curve = if curve == CurveKind::Monotone && !is_monotonic_x {
+            CurveKind::Linear
+        } else {
+            curve
+        };
+        match effective_curve {
+            CurveKind::Linear => {
+                for &(x, y) in clean_bot[..clean_bot.len() - 1].iter().rev() {
+                    let _ = write!(d, " L{x:.2} {y:.2}");
+                }
+            }
+            CurveKind::Step => {
+                for w in clean_bot.windows(2).rev() {
+                    let (x0, y0) = w[0];
+                    let (x1, _) = w[1];
+                    let mid = (x0 + x1) * 0.5;
+                    let _ = write!(d, " H{mid:.2} V{y0:.2} H{x0:.2}");
+                }
+            }
+            CurveKind::Monotone => {
+                for (p0, cp1, cp2, p1) in monotone_cubics(&clean_bot).into_iter().rev() {
+                    if (p1.0 - p0.0).abs() <= 1e-9 {
+                        let _ = write!(d, " L{:.2} {:.2}", p0.0, p0.1);
+                    } else {
+                        let _ = write!(
+                            d,
+                            " C{:.2} {:.2},{:.2} {:.2},{:.2} {:.2}",
+                            cp2.0, cp2.1, cp1.0, cp1.1, p0.0, p0.1
+                        );
+                    }
+                }
+            }
+        }
     }
+
     d.push_str(" Z");
     d
 }
@@ -415,5 +474,25 @@ mod tests {
             CurveKind::Monotone,
         );
         assert!(!dup_x.contains("NaN"));
+    }
+
+    #[test]
+    fn stacked_area_band_reverses_monotone_cubics_without_seams() {
+        let top = [(0.0, 20.0), (50.0, 10.0), (100.0, 30.0), (150.0, 15.0)];
+        let bot = [(0.0, 60.0), (50.0, 45.0), (100.0, 70.0), (150.0, 50.0)];
+        let d = build_area_band_path(&top, &bot, CurveKind::Monotone);
+        // 3 forward cubics + 3 reversed cubics = 6 'C' commands
+        let c_count = d.matches(" C").count();
+        assert_eq!(c_count, 6, "both top and reversed bottom edges must be cubic: {d}");
+        assert!(d.ends_with(" Z"));
+        assert!(!d.contains("NaN"));
+    }
+
+    #[test]
+    fn curve_path_splits_on_nan_gaps() {
+        let pts = [(0.0, 10.0), (10.0, 20.0), (20.0, f64::NAN), (30.0, 15.0), (40.0, 5.0)];
+        let d = build_curve_path(&pts, CurveKind::Linear);
+        assert_eq!(d.matches('M').count(), 2, "NaN gap must start a new subpath: {d}");
+        assert!(!d.contains("NaN"));
     }
 }

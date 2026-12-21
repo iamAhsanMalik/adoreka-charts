@@ -1,32 +1,32 @@
-//! `chart::Canvas` — renders `SceneIr` to pure SVG (Blitz/SSR/Web/Desktop) with
-//! viewBox-scaled pointer hit-testing, 60fps hover overlays for all HitModes,
-//! SyncGroup support, idle peak callout arrows, and Dioxus 0.8 `NamedKey` keyboard navigation.
+//! `chart::Canvas` — renders `Rc<SceneIr>` to pure SVG (Blitz/SSR/Web/Desktop) with
+//! viewBox-scaled O(log N) binary-search hit-testing, an isolated `ChartHoverOverlay`
+//! component so pointer moves never re-render static SVG geometry, `data-part` theming hooks,
+//! a visually-hidden accessible data table fallback, and Dioxus 0.8 `NamedKey` navigation.
 
-use adoreka_charts::{HitMode, SceneOp, TextKind, compute_peak_callout, hit_test_scene};
+use std::rc::Rc;
+
+use adoreka_charts::{
+    HitMode, SceneOp, TextKind, compute_peak_callout, hit_test_scene_index,
+};
 use dioxus::prelude::*;
 
 use crate::chart::context::{HoverState, use_chart};
 
+/// Headless SVG chart surface with isolated hover overlay, `data-part` styling hooks,
+/// keyboard navigation, and screen-reader data table fallback.
 #[component]
 pub fn Canvas(
     #[props(default)] class: String,
     #[props(default)] aria_label: Option<String>,
 ) -> Element {
     let mut ctx = use_chart();
-    let scene = ctx.scene.read().clone();
-    let hover = ctx.effective_hover();
-    let show_callouts = *ctx.show_callouts.read();
+    // O(1) Rc::clone — zero deep-copy of scene ops, paths, or hit buckets.
+    let scene = Rc::clone(&ctx.scene.read());
     let mut svg_rect = use_signal(|| None::<(f64, f64, f64, f64)>);
-    let mut mounted_svg = use_signal(|| None::<std::rc::Rc<MountedData>>);
-
-    let peak_callout = if show_callouts && hover.is_none() {
-        compute_peak_callout(&scene)
-    } else {
-        None
-    };
+    let mut mounted_svg = use_signal(|| None::<Rc<MountedData>>);
 
     let on_key_down = move |evt: KeyboardEvent| {
-        let sc = ctx.scene.read().clone();
+        let sc = Rc::clone(&ctx.scene.read());
         let buckets = &sc.hit_buckets;
         if buckets.is_empty() {
             return;
@@ -92,7 +92,7 @@ pub fn Canvas(
     };
 
     let on_pointer = move |evt: PointerEvent| {
-        let sc = ctx.scene.read().clone();
+        let sc = Rc::clone(&ctx.scene.read());
         let coords = evt.element_coordinates();
         let (vx, vy) = if let Some((_, _, rw, rh)) = *svg_rect.read() {
             if rw > 1.0 && rh > 1.0 && sc.width > 0.0 && sc.height > 0.0 {
@@ -107,10 +107,10 @@ pub fn Canvas(
             (coords.x, coords.y)
         };
 
-        if let Some(bucket) = hit_test_scene(&sc, vx, vy) {
+        if let Some(idx) = hit_test_scene_index(&sc, vx, vy) {
             let client = evt.client_coordinates();
             ctx.set_hover(Some(HoverState {
-                bucket,
+                bucket: sc.hit_buckets[idx].clone(),
                 client_x: client.x,
                 client_y: client.y,
                 is_synced: false,
@@ -183,13 +183,15 @@ pub fn Canvas(
                     }
                 }
 
-                // Static Scene IR Layer
+                // Static Scene IR Layer — never re-renders on pointer hover because
+                // hover_state is read exclusively inside ChartHoverOverlay below.
                 g { "data-chart-scene": "",
                     for (idx, op) in scene.ops.iter().enumerate() {
                         match op {
                             SceneOp::Line { x1, y1, x2, y2, stroke, stroke_width, dashed } => rsx! {
                                 line {
                                     key: "l-{idx}",
+                                    "data-part": if stroke == "grid" || stroke == "grid-strong" { "grid" } else { "mark" },
                                     x1: "{x1}",
                                     y1: "{y1}",
                                     x2: "{x2}",
@@ -203,6 +205,7 @@ pub fn Canvas(
                             SceneOp::Path { d, fill, fill_opacity, stroke, stroke_width } => rsx! {
                                 path {
                                     key: "p-{idx}",
+                                    "data-part": "mark",
                                     d: "{d}",
                                     fill: "{fill}",
                                     fill_opacity: "{fill_opacity}",
@@ -213,6 +216,7 @@ pub fn Canvas(
                             SceneOp::Circle { cx, cy, r, fill, fill_opacity, stroke, stroke_width } => rsx! {
                                 circle {
                                     key: "c-{idx}",
+                                    "data-part": "point",
                                     cx: "{cx}",
                                     cy: "{cy}",
                                     r: "{r}",
@@ -225,6 +229,7 @@ pub fn Canvas(
                             SceneOp::Text { x, y, text, align, kind } => rsx! {
                                 text {
                                     key: "t-{idx}",
+                                    "data-part": "label",
                                     x: "{x}",
                                     y: "{y}",
                                     text_anchor: align.svg_anchor(),
@@ -239,116 +244,169 @@ pub fn Canvas(
                     }
                 }
 
-                // Isolated 60fps Hover Crosshair & Highlight Overlay across all HitModes
-                if let Some(h) = hover.as_ref() {
-                    g { "data-chart-overlay": "",
-                        match scene.hit_mode {
-                            HitMode::CartesianX => rsx! {
-                                if let Some(bx) = h.bucket.x {
-                                    line {
-                                        x1: "{bx}",
-                                        y1: "{scene.plot_box.y}",
-                                        x2: "{bx}",
-                                        y2: "{scene.plot_box.y + scene.plot_box.h}",
-                                        stroke: "currentColor",
-                                        stroke_opacity: "0.28",
-                                        stroke_width: "1.2",
-                                        stroke_dasharray: "3 3",
+                // Isolated hover crosshair, active markers, and idle peak callout layer
+                ChartHoverOverlay {}
+            }
+
+            // Visually-hidden accessible data table for screen reader navigation
+            if !scene.hit_buckets.is_empty() {
+                table {
+                    "data-chart-a11y-table": "",
+                    style: "position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;",
+                    caption { "{resolved_label}" }
+                    thead {
+                        tr {
+                            th { scope: "col", "Category" }
+                            th { scope: "col", "Values" }
+                        }
+                    }
+                    tbody {
+                        for b in scene.hit_buckets.iter() {
+                            tr { key: "sr-{b.index}",
+                                th { scope: "row", "{b.label}" }
+                                td {
+                                    for (ri, r) in b.rows.iter().enumerate() {
+                                        if ri > 0 { ", " }
+                                        "{r.name}: {r.value}"
                                     }
                                 }
-                                for (ri, row) in h.bucket.rows.iter().enumerate() {
-                                    if let (Some(px), Some(py)) = (row.px, row.py) {
-                                        circle {
-                                            key: "hr-{ri}",
-                                            cx: "{px}",
-                                            cy: "{py}",
-                                            r: "4.8",
-                                            fill: "{row.color}",
-                                            stroke: "var(--dx-chart-surface, #09090b)",
-                                            stroke_width: "2",
-                                        }
-                                    }
-                                }
-                            },
-                            HitMode::CartesianY => rsx! {
-                                if let Some(by) = h.bucket.y {
-                                    line {
-                                        x1: "{scene.plot_box.x}",
-                                        y1: "{by}",
-                                        x2: "{scene.plot_box.x + scene.plot_box.w}",
-                                        y2: "{by}",
-                                        stroke: "currentColor",
-                                        stroke_opacity: "0.28",
-                                        stroke_width: "1.2",
-                                        stroke_dasharray: "3 3",
-                                    }
-                                }
-                                for (ri, row) in h.bucket.rows.iter().enumerate() {
-                                    if let (Some(px), Some(py)) = (row.px, row.py) {
-                                        circle {
-                                            key: "hy-{ri}",
-                                            cx: "{px}",
-                                            cy: "{py}",
-                                            r: "4.8",
-                                            fill: "{row.color}",
-                                            stroke: "var(--dx-chart-surface, #09090b)",
-                                            stroke_width: "2",
-                                        }
-                                    }
-                                }
-                            },
-                            HitMode::PolarSlice | HitMode::PolarRing | HitMode::PolarRadar => rsx! {
-                                for (ri, row) in h.bucket.rows.iter().enumerate() {
-                                    if let (Some(px), Some(py)) = (row.px, row.py) {
-                                        circle {
-                                            key: "hp-{ri}",
-                                            cx: "{px}",
-                                            cy: "{py}",
-                                            r: "5.2",
-                                            fill: "{row.color}",
-                                            stroke: "var(--dx-chart-surface, #09090b)",
-                                            stroke_width: "2",
-                                        }
-                                    }
-                                }
-                            },
+                            }
                         }
                     }
                 }
+            }
+        }
+    }
+}
 
-                // Always-On Idle Peak Callout Arrow
-                if let Some(c) = peak_callout {
-                    g { "data-chart-callout": "",
-                        circle { cx: "{c.ax}", cy: "{c.ay}", r: "3.4", fill: "{c.color}" }
-                        line {
-                            x1: "{c.ax}",
-                            y1: "{c.ay}",
-                            x2: "{c.ex}",
-                            y2: "{c.ey}",
-                            stroke: "{c.color}",
-                            stroke_width: "1.3",
-                            stroke_dasharray: "2.5 2",
+/// Isolated reactive overlay component for hover crosshairs, active markers, and idle peak callouts.
+/// Subscribes to `hover_state`, `SyncGroup`, and `show_callouts` independently of `Canvas`
+/// so pointer motion never re-renders the static SVG scene layer.
+#[component]
+fn ChartHoverOverlay() -> Element {
+    let ctx = use_chart();
+    let scene = Rc::clone(&ctx.scene.read());
+    let hover = ctx.effective_hover();
+    let show_callouts = *ctx.show_callouts.read();
+
+    let peak_callout = if show_callouts && hover.is_none() {
+        compute_peak_callout(&scene)
+    } else {
+        None
+    };
+
+    rsx! {
+        if let Some(h) = hover.as_ref() {
+            g { "data-chart-overlay": "",
+                match scene.hit_mode {
+                    HitMode::CartesianX => rsx! {
+                        if let Some(bx) = h.bucket.x {
+                            line {
+                                "data-part": "crosshair",
+                                x1: "{bx}",
+                                y1: "{scene.plot_box.y}",
+                                x2: "{bx}",
+                                y2: "{scene.plot_box.y + scene.plot_box.h}",
+                                stroke: "currentColor",
+                                stroke_opacity: "0.28",
+                                stroke_width: "1.2",
+                                stroke_dasharray: "3 3",
+                            }
                         }
-                        rect {
-                            x: "{c.tx}",
-                            y: "{c.ty}",
-                            width: "{c.box_w}",
-                            height: "22",
-                            rx: "7",
-                            fill: "var(--dx-chart-surface, #09090b)",
-                            stroke: "{c.color}",
-                            stroke_width: "1.1",
+                        for (ri, row) in h.bucket.rows.iter().enumerate() {
+                            if let (Some(px), Some(py)) = (row.px, row.py) {
+                                circle {
+                                    key: "hr-{ri}",
+                                    "data-part": "hover-dot",
+                                    cx: "{px}",
+                                    cy: "{py}",
+                                    r: "4.8",
+                                    fill: "{row.color}",
+                                    stroke: "var(--dx-chart-surface, #09090b)",
+                                    stroke_width: "2",
+                                }
+                            }
                         }
-                        text {
-                            x: "{c.tx + c.box_w * 0.5}",
-                            y: "{c.ty + 14.5}",
-                            text_anchor: "middle",
-                            fill: "currentColor",
-                            font_size: "10",
-                            font_weight: "600",
-                            "{c.text}"
+                    },
+                    HitMode::CartesianY => rsx! {
+                        if let Some(by) = h.bucket.y {
+                            line {
+                                "data-part": "crosshair",
+                                x1: "{scene.plot_box.x}",
+                                y1: "{by}",
+                                x2: "{scene.plot_box.x + scene.plot_box.w}",
+                                y2: "{by}",
+                                stroke: "currentColor",
+                                stroke_opacity: "0.28",
+                                stroke_width: "1.2",
+                                stroke_dasharray: "3 3",
+                            }
                         }
-                    }
+                        for (ri, row) in h.bucket.rows.iter().enumerate() {
+                            if let (Some(px), Some(py)) = (row.px, row.py) {
+                                circle {
+                                    key: "hy-{ri}",
+                                    "data-part": "hover-dot",
+                                    cx: "{px}",
+                                    cy: "{py}",
+                                    r: "4.8",
+                                    fill: "{row.color}",
+                                    stroke: "var(--dx-chart-surface, #09090b)",
+                                    stroke_width: "2",
+                                }
+                            }
+                        }
+                    },
+                    HitMode::PolarSlice | HitMode::PolarRing | HitMode::PolarRadar => rsx! {
+                        for (ri, row) in h.bucket.rows.iter().enumerate() {
+                            if let (Some(px), Some(py)) = (row.px, row.py) {
+                                circle {
+                                    key: "hp-{ri}",
+                                    "data-part": "hover-dot",
+                                    cx: "{px}",
+                                    cy: "{py}",
+                                    r: "5.2",
+                                    fill: "{row.color}",
+                                    stroke: "var(--dx-chart-surface, #09090b)",
+                                    stroke_width: "2",
+                                }
+                            }
+                        }
+                    },
+                }
+            }
+        }
+
+        if let Some(c) = peak_callout {
+            g { "data-chart-callout": "",
+                circle { cx: "{c.ax}", cy: "{c.ay}", r: "3.4", fill: "{c.color}" }
+                line {
+                    x1: "{c.ax}",
+                    y1: "{c.ay}",
+                    x2: "{c.ex}",
+                    y2: "{c.ey}",
+                    stroke: "{c.color}",
+                    stroke_width: "1.3",
+                    stroke_dasharray: "2.5 2",
+                }
+                rect {
+                    x: "{c.tx}",
+                    y: "{c.ty}",
+                    width: "{c.box_w}",
+                    height: "22",
+                    rx: "7",
+                    fill: "var(--dx-chart-surface, #09090b)",
+                    stroke: "{c.color}",
+                    stroke_width: "1.1",
+                }
+                text {
+                    x: "{c.tx + c.box_w * 0.5}",
+                    y: "{c.ty + 14.5}",
+                    text_anchor: "middle",
+                    fill: "currentColor",
+                    font_size: "10",
+                    font_weight: "600",
+                    "{c.text}"
                 }
             }
         }

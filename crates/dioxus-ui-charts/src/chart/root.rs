@@ -1,6 +1,7 @@
-//! `chart::Root` and `chart::SyncGroup` — owns reactive `use_memo` Unified Scene IR and hover state.
+//! `chart::Root` and `chart::SyncGroup` — owns reactive `use_memo` `Rc<SceneIr>` and hover state.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use adoreka_charts::{
     Candle, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE, RendererMode, SceneConfig,
@@ -34,9 +35,11 @@ pub fn SyncGroup(#[props(default = true)] enabled: bool, children: Element) -> E
     }
 }
 
-/// Headless root container for any chart. Compiles `SceneIr` inside `use_memo` so
-/// 60fps pointer hover and keyboard navigation never recompute chart geometry,
-/// while syncing prop updates cleanly into reactive signals.
+/// Headless root container for any chart. Compiles `Rc<SceneIr>` inside `use_memo` so
+/// pointer hover and keyboard navigation never recompute or deep-clone chart geometry.
+///
+/// Note: `renderer` and `canvas_threshold` are accepted for forward compatibility;
+/// the active universal rendering backend is currently SVG (`"svg"`).
 #[component]
 pub fn Root(
     #[props(default)] kind: ChartKind,
@@ -135,7 +138,12 @@ pub fn Root(
 
     let scene = use_memo(move || {
         let cfg = cfg_sig.read();
-        build_chart_scene(&series.read(), &candles.read(), &hidden_series.read(), &cfg)
+        Rc::new(build_chart_scene(
+            &series.read(),
+            &candles.read(),
+            &hidden_series.read(),
+            &cfg,
+        ))
     });
 
     use_context_provider(|| ChartContext {

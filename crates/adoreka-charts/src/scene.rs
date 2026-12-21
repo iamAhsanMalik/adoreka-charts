@@ -818,7 +818,7 @@ pub fn build_chart_scene(
             };
             let cx = pad_l + (i as f64 + 0.5) * slot_w;
             let up = close >= open;
-            let col = if up { "#22c55e" } else { "#f43f5e" };
+            let col = if up { "var(--dx-chart-candle-up, #22c55e)" } else { "var(--dx-chart-candle-down, #f43f5e)" };
             ops.push(SceneOp::Line {
                 x1: cx,
                 y1: y_at(high),
@@ -1408,7 +1408,54 @@ pub fn build_chart_scene(
     }
 }
 
-/// O(1) / O(N_buckets) pointer hit-testing on a compiled [`SceneIr`].
+fn nearest_sorted_index(
+    buckets: &[HitBucket],
+    target: f64,
+    axis: fn(&HitBucket) -> f64,
+) -> Option<usize> {
+    if buckets.is_empty() {
+        return None;
+    }
+    let pos = buckets.partition_point(|b| axis(b) < target);
+    if pos == 0 {
+        return Some(0);
+    }
+    if pos >= buckets.len() {
+        return Some(buckets.len() - 1);
+    }
+    let d_prev = (axis(&buckets[pos - 1]) - target).abs();
+    let d_curr = (axis(&buckets[pos]) - target).abs();
+    Some(if d_prev <= d_curr { pos - 1 } else { pos })
+}
+
+/// Zero-clone pointer hit-testing returning the matching bucket index in `scene.hit_buckets`.
+/// Uses `O(log N)` binary search (`partition_point`) for sorted Cartesian axes.
+pub fn hit_test_scene_index(scene: &SceneIr, rel_x: f64, rel_y: f64) -> Option<usize> {
+    if scene.hit_buckets.is_empty() || !rel_x.is_finite() || !rel_y.is_finite() {
+        return None;
+    }
+    match scene.hit_mode {
+        HitMode::CartesianX => {
+            if rel_x < scene.plot_box.x - 10.0 || rel_x > scene.plot_box.x + scene.plot_box.w + 10.0
+            {
+                return None;
+            }
+            nearest_sorted_index(&scene.hit_buckets, rel_x, |b| b.x.unwrap_or(0.0))
+        }
+        HitMode::CartesianY => {
+            if rel_y < scene.plot_box.y - 10.0 || rel_y > scene.plot_box.y + scene.plot_box.h + 10.0
+            {
+                return None;
+            }
+            nearest_sorted_index(&scene.hit_buckets, rel_y, |b| b.y.unwrap_or(0.0))
+        }
+        _ => hit_test_scene(scene, rel_x, rel_y)
+            .and_then(|hit| scene.hit_buckets.iter().position(|b| b.index == hit.index)),
+    }
+}
+
+/// Pointer hit-testing on a compiled [`SceneIr`], returning a cloned [`HitBucket`].
+/// Uses `O(log N)` binary search for sorted Cartesian axes and linear scan for polar modes.
 pub fn hit_test_scene(scene: &SceneIr, rel_x: f64, rel_y: f64) -> Option<HitBucket> {
     if scene.hit_buckets.is_empty() || !rel_x.is_finite() || !rel_y.is_finite() {
         return None;
@@ -1419,30 +1466,16 @@ pub fn hit_test_scene(scene: &SceneIr, rel_x: f64, rel_y: f64) -> Option<HitBuck
             {
                 return None;
             }
-            scene
-                .hit_buckets
-                .iter()
-                .min_by(|a, b| {
-                    let da = (a.x.unwrap_or(0.0) - rel_x).abs();
-                    let db = (b.x.unwrap_or(0.0) - rel_x).abs();
-                    da.total_cmp(&db)
-                })
-                .cloned()
+            nearest_sorted_index(&scene.hit_buckets, rel_x, |b| b.x.unwrap_or(0.0))
+                .map(|i| scene.hit_buckets[i].clone())
         }
         HitMode::CartesianY => {
             if rel_y < scene.plot_box.y - 10.0 || rel_y > scene.plot_box.y + scene.plot_box.h + 10.0
             {
                 return None;
             }
-            scene
-                .hit_buckets
-                .iter()
-                .min_by(|a, b| {
-                    let da = (a.y.unwrap_or(0.0) - rel_y).abs();
-                    let db = (b.y.unwrap_or(0.0) - rel_y).abs();
-                    da.total_cmp(&db)
-                })
-                .cloned()
+            nearest_sorted_index(&scene.hit_buckets, rel_y, |b| b.y.unwrap_or(0.0))
+                .map(|i| scene.hit_buckets[i].clone())
         }
         HitMode::PolarSlice => {
             let dx = rel_x - scene.width * 0.5;
@@ -1826,5 +1859,97 @@ mod tests {
             vals,
             vec![TextAlign::Start, TextAlign::Middle, TextAlign::End]
         );
+    }
+
+    #[test]
+    fn all_15_chart_kinds_compile_without_nan_paths() {
+        let series = vec![
+            ChartSeries::new(
+                "A",
+                vec![
+                    DataPoint::new("Jan", 120.0),
+                    DataPoint::new("Feb", 180.0),
+                    DataPoint::new("Mar", 150.0),
+                    DataPoint::new("Apr", 220.0),
+                ],
+            ),
+            ChartSeries::new(
+                "B",
+                vec![
+                    DataPoint::new("Jan", 80.0),
+                    DataPoint::new("Feb", 95.0),
+                    DataPoint::new("Mar", 110.0),
+                    DataPoint::new("Apr", 130.0),
+                ],
+            ),
+        ];
+        let candles = vec![
+            Candle {
+                label: "D1".into(),
+                open: 100.0,
+                high: 120.0,
+                low: 95.0,
+                close: 115.0,
+            },
+            Candle {
+                label: "D2".into(),
+                open: 115.0,
+                high: 125.0,
+                low: 105.0,
+                close: 108.0,
+            },
+        ];
+        let kinds = [
+            ChartKind::Area,
+            ChartKind::StackedArea,
+            ChartKind::StackedAreaExpanded,
+            ChartKind::Line,
+            ChartKind::Bar,
+            ChartKind::StackedBar,
+            ChartKind::HorizontalBar,
+            ChartKind::DivergingBar,
+            ChartKind::Scatter,
+            ChartKind::Pie,
+            ChartKind::Donut,
+            ChartKind::Radar,
+            ChartKind::RadialBar,
+            ChartKind::Sparkline,
+            ChartKind::Candlestick,
+        ];
+        let hidden = BTreeSet::new();
+        for kind in kinds {
+            let cfg = SceneConfig {
+                kind,
+                ..SceneConfig::default()
+            };
+            let scene = build_chart_scene(&series, &candles, &hidden, &cfg);
+            assert!(!scene.ops.is_empty(), "{kind:?} produced empty ops");
+            for op in &scene.ops {
+                if let SceneOp::Path { d, .. } = op {
+                    assert!(
+                        !d.contains("NaN") && !d.contains("inf"),
+                        "{kind:?} path invalid: {d}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hit_test_scene_index_matches_cartesian_x() {
+        let series = vec![ChartSeries::new(
+            "Rev",
+            vec![
+                DataPoint::new("Q1", 10.0),
+                DataPoint::new("Q2", 40.0),
+                DataPoint::new("Q3", 25.0),
+                DataPoint::new("Q4", 80.0),
+            ],
+        )];
+        let scene = build_chart_scene(&series, &[], &BTreeSet::new(), &SceneConfig::default());
+        for (expected_idx, bucket) in scene.hit_buckets.iter().enumerate() {
+            let bx = bucket.x.unwrap();
+            assert_eq!(hit_test_scene_index(&scene, bx, 100.0), Some(expected_idx));
+        }
     }
 }

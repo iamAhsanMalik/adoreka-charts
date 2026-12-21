@@ -10,8 +10,8 @@ members = [
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/iamAhsanMalik/adoreka-charts"
-homepage = "https://iamahsanmalik.github.io/adoreka-charts"
+repository = "https://github.com/iamAhsanMalik/dioxus-charts"
+homepage = "https://iamahsanmalik.github.io/dioxus-charts"
 keywords = ["dioxus", "charts", "headless", "world-map", "svg"]
 categories = ["gui", "visualization", "wasm"]
 

@@ -1,4 +1,4 @@
-//! Strictly headless, accessible SVG & HiDPI Canvas charts and 3D WorldMap
+//! Strictly headless, accessible SVG charts and 3D WorldMap
 //! compound primitives for **Dioxus `0.8.0-alpha.4`**.
 //!
 //! Zero opinionated CSS — style via `data-*` attributes or your own design system.

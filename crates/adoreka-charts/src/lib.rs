@@ -1,5 +1,5 @@
-//! Pure-Rust geometry, Unified Scene IR, LTTB downsampling, curve synthesis,
-//! O(1) hit-testing, and 3D geospatial math for `dioxus-ui-charts`.
+//! Pure-Rust geometry, SVG Scene IR, LTTB downsampling, curve synthesis with NaN gap
+//! splitting, O(log N) binary-search hit-testing, and 3D geospatial math for `dioxus-ui-charts`.
 //!
 //! Zero Dioxus / DOM dependencies — runs identically on Native, WASM, SSR, and Blitz.
 
