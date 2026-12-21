@@ -1101,3 +1101,8 @@ body {
     width: 100%;
   }
 }
+
+/* Full-width span for odd trailing card (Sparkline) in 2-column chart grid */
+.grid-2 > .card:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}

@@ -5,7 +5,7 @@ use dioxus::prelude::*;
 use dioxus_ui_charts::prelude::*;
 
 use crate::docs_data::*;
-use dx_docs_kit::prelude::{PartsTable, PreviewWindow, PropsTable};
+use dx_docs_kit::prelude::{DocsHero, PartsTable, PreviewWindow, PropsTable};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ChartSuite {
@@ -634,26 +634,16 @@ pub fn OverviewShowcase(
 
     rsx! {
         div { class: "dx-doc-article",
-            section { id: "overview-hero", class: "dx-component-header",
-                span { class: "dx-kicker", "dioxus-ui-charts · v0.1.0 · Dioxus 0.8" }
-                h1 { class: "dx-h1", "Headless Charting & 3D WorldMap Primitives" }
-                p { class: "dx-lead",
-                    "Pure-Rust SVG Scene IR core (adoreka-charts) paired with strictly headless compound Dioxus 0.8 primitives — zero document::eval, all 15 ChartKinds, SyncGroup, WCAG 2.1 AA keyboard navigation, and Flat / 3D Globe WorldMap."
-                }
-                div { class: "overview-cta-row",
-                    button {
-                        r#type: "button",
-                        class: "dx-btn-primary",
-                        onclick: move |_| on_navigate.call("installation"),
-                        "Get Started"
-                    }
-                    button {
-                        r#type: "button",
-                        class: "btn",
-                        onclick: move |_| on_navigate.call("api-chart"),
-                        "Explore API Reference"
-                    }
-                    code { class: "dx-cli-pill", "cargo add dioxus-ui-charts --features full" }
+            div {
+                DocsHero {
+                    subtitle: "dioxus-ui-charts · v0.1.0 · Dioxus 0.8",
+                    title: "Headless Charting & 3D WorldMap Primitives",
+                    summary: "Pure-Rust SVG Scene IR core (adoreka-charts) paired with strictly headless compound Dioxus 0.8 primitives — zero document::eval, all 15 ChartKinds, SyncGroup, WCAG 2.1 AA keyboard navigation, and Flat / 3D Globe WorldMap.",
+                    command: "cargo add dioxus-ui-charts --features full",
+                    primary_label: "Get Started",
+                    on_primary: move |_| on_navigate.call("installation"),
+                    secondary_label: Some("Explore API Reference"),
+                    on_secondary: Some(EventHandler::new(move |_| on_navigate.call("api-chart"))),
                 }
             }
 
