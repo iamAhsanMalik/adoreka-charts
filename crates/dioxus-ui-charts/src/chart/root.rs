@@ -12,11 +12,25 @@ use crate::chart::context::{ChartContext, ChartSyncContext, HoverState};
 
 /// Synchronizes hover highlights across multiple sibling `chart::Root` instances.
 #[component]
-pub fn SyncGroup(children: Element) -> Element {
-    let active_label = use_signal(|| None::<String>);
-    use_context_provider(|| ChartSyncContext { active_label });
+pub fn SyncGroup(#[props(default = true)] enabled: bool, children: Element) -> Element {
+    let mut active_label = use_signal(|| None::<String>);
+    let mut enabled_sig = use_signal(|| enabled);
+    if *enabled_sig.peek() != enabled {
+        enabled_sig.set(enabled);
+        if !enabled {
+            active_label.set(None);
+        }
+    }
+    use_context_provider(|| ChartSyncContext {
+        active_label,
+        enabled: enabled_sig,
+    });
     rsx! {
-        div { "data-chart-sync-group": "", {children} }
+        div {
+            "data-chart-sync-group": "",
+            "data-sync-enabled": if enabled { "true" } else { "false" },
+            {children}
+        }
     }
 }
 

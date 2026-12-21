@@ -755,10 +755,13 @@ pub fn build_chart_scene(
         let pad_b = 28.0;
         let plot_w = (w - pad_l - pad_r).max(80.0);
         let plot_h = (h - pad_t - pad_b).max(40.0);
-        let lo = candles.iter().map(|c| c.low).fold(f64::INFINITY, f64::min);
+        let lo = candles
+            .iter()
+            .filter_map(|c| c.low.is_finite().then_some(c.low))
+            .fold(f64::INFINITY, f64::min);
         let hi = candles
             .iter()
-            .map(|c| c.high)
+            .filter_map(|c| c.high.is_finite().then_some(c.high))
             .fold(f64::NEG_INFINITY, f64::max);
         let ticks = nice_ticks(lo, hi, 4);
         let y_min = ticks.first().copied().unwrap_or(lo);
@@ -767,21 +770,66 @@ pub fn build_chart_scene(
         let slot_w = plot_w / (candles.len() as f64);
         let body_w = (slot_w * 0.56).clamp(4.0, 18.0);
 
+        if cfg.show_grid || cfg.show_axes {
+            for (ti, &t) in ticks.iter().enumerate() {
+                let y = y_at(t);
+                if cfg.show_grid {
+                    ops.push(SceneOp::Line {
+                        x1: pad_l,
+                        y1: y,
+                        x2: pad_l + plot_w,
+                        y2: y,
+                        stroke: if ti == 0 { "grid-strong" } else { "grid" }.into(),
+                        stroke_width: 1.0,
+                        dashed: ti > 0,
+                    });
+                }
+                if cfg.show_axes {
+                    ops.push(SceneOp::Text {
+                        x: pad_l - 8.0,
+                        y: y + 4.0,
+                        text: format_number(t),
+                        align: TextAlign::End,
+                        kind: TextKind::Axis,
+                    });
+                }
+            }
+        }
+
+        let max_x_labels = ((plot_w / 68.0).floor() as usize).max(2);
+        let x_step = if candles.len() > max_x_labels {
+            candles.len().div_ceil(max_x_labels)
+        } else {
+            1
+        };
+
         for (i, c) in candles.iter().enumerate() {
+            let open = if c.open.is_finite() { c.open } else { y_min };
+            let close = if c.close.is_finite() { c.close } else { y_min };
+            let high = if c.high.is_finite() {
+                c.high
+            } else {
+                open.max(close)
+            };
+            let low = if c.low.is_finite() {
+                c.low
+            } else {
+                open.min(close)
+            };
             let cx = pad_l + (i as f64 + 0.5) * slot_w;
-            let up = c.close >= c.open;
+            let up = close >= open;
             let col = if up { "#22c55e" } else { "#f43f5e" };
             ops.push(SceneOp::Line {
                 x1: cx,
-                y1: y_at(c.high),
+                y1: y_at(high),
                 x2: cx,
-                y2: y_at(c.low),
+                y2: y_at(low),
                 stroke: col.into(),
                 stroke_width: 1.5,
                 dashed: false,
             });
-            let top = y_at(c.open.max(c.close));
-            let bot = y_at(c.open.min(c.close));
+            let top = y_at(open.max(close));
+            let bot = y_at(open.min(close));
             ops.push(SceneOp::Path {
                 d: rounded_bar_path(cx - body_w * 0.5, top, body_w, (bot - top).max(2.0), 2.0),
                 fill: col.into(),
@@ -789,6 +837,24 @@ pub fn build_chart_scene(
                 stroke: "none".into(),
                 stroke_width: 0.0,
             });
+            if cfg.show_axes && i % x_step == 0 {
+                ops.push(SceneOp::Text {
+                    x: cx,
+                    y: h - 8.0,
+                    text: c.label.clone(),
+                    align: TextAlign::Middle,
+                    kind: TextKind::Axis,
+                });
+            }
+            if cfg.show_labels && candles.len() <= 12 {
+                ops.push(SceneOp::Text {
+                    x: cx,
+                    y: (y_at(high) - 6.0).max(pad_t + 10.0),
+                    text: format_number(close),
+                    align: TextAlign::Middle,
+                    kind: TextKind::Value,
+                });
+            }
             hit_buckets.push(HitBucket {
                 index: i,
                 label: c.label.clone(),
@@ -1299,8 +1365,15 @@ pub fn build_chart_scene(
                     } else {
                         pts.get(i).map(|p| p.value).unwrap_or(0.0)
                     };
+                    let (lx, align) = if n > 1 && i == 0 {
+                        (px + 4.0, TextAlign::Start)
+                    } else if n > 1 && i == n - 1 {
+                        (px - 4.0, TextAlign::End)
+                    } else {
+                        (px, TextAlign::Middle)
+                    };
                     ops.push(SceneOp::Text {
-                        x: px,
+                        x: lx,
                         y: (py - 9.0).max(pad_t + 10.0),
                         text: if is_expanded {
                             if totals[i] > 0.0 {
@@ -1311,7 +1384,7 @@ pub fn build_chart_scene(
                         } else {
                             format_number(val)
                         },
-                        align: TextAlign::Middle,
+                        align,
                         kind: TextKind::Value,
                     });
                 }
@@ -1558,12 +1631,12 @@ pub fn compute_peak_callout(scene: &SceneIr) -> Option<PeakCallout> {
                 ((text.chars().count() as f64) * 6.2 + 18.0).clamp(60.0_f64.min(max_bw), max_bw);
             let on_right = ax < scene.width * 0.62;
             let tx = (if on_right {
-                ax + 24.0
+                ax + 36.0
             } else {
-                ax - box_w - 24.0
+                ax - box_w - 44.0
             })
             .clamp(8.0, (scene.width - box_w - 8.0).max(8.0));
-            let ty = (ay - 30.0).clamp(6.0, (scene.height - 30.0).max(6.0));
+            let ty = (ay - 38.0).clamp(4.0, (scene.height - 30.0).max(4.0));
             Some(PeakCallout {
                 ax,
                 ay,
@@ -1644,5 +1717,114 @@ mod tests {
         let meta = compute_tooltip_analytics(&scene, &hit);
         assert_eq!(meta.rank, 1);
         assert!((meta.prev_pct.unwrap() - 100.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_candlestick_axes_gridlines_and_value_labels() {
+        let candles = vec![
+            Candle {
+                label: "Mon".into(),
+                open: 410.0,
+                high: 468.0,
+                low: 392.0,
+                close: 452.0,
+            },
+            Candle {
+                label: "Tue".into(),
+                open: 452.0,
+                high: 486.0,
+                low: 430.0,
+                close: 441.0,
+            },
+            Candle {
+                label: "Wed".into(),
+                open: 441.0,
+                high: 512.0,
+                low: 438.0,
+                close: 498.0,
+            },
+        ];
+        let cfg = SceneConfig {
+            kind: ChartKind::Candlestick,
+            show_grid: true,
+            show_axes: true,
+            show_labels: true,
+            ..Default::default()
+        };
+        let sc = build_chart_scene(&[], &candles, &BTreeSet::new(), &cfg);
+        let grid_lines = sc.ops.iter().filter(|op| matches!(op, SceneOp::Line { stroke, .. } if stroke == "grid" || stroke == "grid-strong")).count();
+        let axis_texts = sc
+            .ops
+            .iter()
+            .filter(|op| {
+                matches!(
+                    op,
+                    SceneOp::Text {
+                        kind: TextKind::Axis,
+                        ..
+                    }
+                )
+            })
+            .count();
+        let val_texts = sc
+            .ops
+            .iter()
+            .filter(|op| {
+                matches!(
+                    op,
+                    SceneOp::Text {
+                        kind: TextKind::Value,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert!(grid_lines >= 2);
+        assert!(axis_texts >= candles.len() + 2);
+        assert_eq!(val_texts, candles.len());
+    }
+
+    #[test]
+    fn test_stacked_area_edge_label_alignment() {
+        let s = vec![
+            ChartSeries::new(
+                "A",
+                vec![
+                    DataPoint::new("Jan", 100.0),
+                    DataPoint::new("Feb", 150.0),
+                    DataPoint::new("Mar", 200.0),
+                ],
+            ),
+            ChartSeries::new(
+                "B",
+                vec![
+                    DataPoint::new("Jan", 50.0),
+                    DataPoint::new("Feb", 75.0),
+                    DataPoint::new("Mar", 100.0),
+                ],
+            ),
+        ];
+        let cfg = SceneConfig {
+            kind: ChartKind::StackedArea,
+            show_labels: true,
+            ..Default::default()
+        };
+        let sc = build_chart_scene(&s, &[], &BTreeSet::new(), &cfg);
+        let vals: Vec<_> = sc
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                SceneOp::Text {
+                    align,
+                    kind: TextKind::Value,
+                    ..
+                } => Some(*align),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            vals,
+            vec![TextAlign::Start, TextAlign::Middle, TextAlign::End]
+        );
     }
 }

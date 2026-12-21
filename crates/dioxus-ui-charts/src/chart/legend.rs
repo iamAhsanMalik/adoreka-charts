@@ -1,6 +1,6 @@
 //! `chart::Header`, `chart::Title`, and accessible `chart::Legend` (`aria-pressed`).
 
-use adoreka_charts::DEFAULT_PALETTE;
+use adoreka_charts::{ChartKind, DEFAULT_PALETTE, format_number};
 use dioxus::prelude::*;
 
 use crate::chart::context::use_chart;
@@ -31,7 +31,53 @@ pub fn Title(
 #[component]
 pub fn Legend(#[props(default)] class: String) -> Element {
     let mut ctx = use_chart();
+    let kind = *ctx.kind.read();
     let series = ctx.series.read().clone();
+
+    // Point-level legend for single-series Pie, Donut, and RadialBar charts
+    if matches!(
+        kind,
+        ChartKind::Pie | ChartKind::Donut | ChartKind::RadialBar
+    ) && series.len() == 1
+        && !series[0].points.is_empty()
+    {
+        let pts = series[0].points.clone();
+        return rsx! {
+            div {
+                "data-chart-legend": "",
+                role: "group",
+                "aria-label": "Chart slices legend",
+                class: "{class}",
+                for (idx, pt) in pts.iter().enumerate() {
+                    {
+                        let color = pt
+                            .color
+                            .clone()
+                            .unwrap_or_else(|| DEFAULT_PALETTE[idx % DEFAULT_PALETTE.len()].to_string());
+                        let formatted = if kind == ChartKind::RadialBar {
+                            format!("{}%", format_number(pt.value))
+                        } else {
+                            format_number(pt.value)
+                        };
+                        rsx! {
+                            span {
+                                key: "pt-{idx}-{pt.label}",
+                                "data-chart-legend-item": "{pt.label}",
+                                "data-legend-static": "true",
+                                span {
+                                    "data-chart-legend-swatch": "",
+                                    "aria-hidden": "true",
+                                    style: "background:{color}"
+                                }
+                                "{pt.label} · {formatted}"
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    }
+
     if series.len() < 2 {
         return rsx! {};
     }

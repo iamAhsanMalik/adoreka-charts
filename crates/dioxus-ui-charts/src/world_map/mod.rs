@@ -38,7 +38,8 @@ pub fn Root(
     children: Element,
 ) -> Element {
     let projection = use_signal(|| initial_projection);
-    let camera = use_signal(|| initial_camera);
+    let resolved_cam = resolve_initial_camera(initial_projection, initial_camera);
+    let camera = use_signal(|| resolved_cam);
     let hover_enabled = use_signal(|| show_country_on_hover);
     let rotate = use_signal(|| auto_rotate);
     let hovered_region = use_signal(|| None::<String>);
@@ -69,6 +70,21 @@ pub fn Root(
             "data-hover-enabled": if *hover_enabled.read() { "true" } else { "false" },
             {children}
         }
+    }
+}
+
+fn resolve_initial_camera(
+    initial_projection: MapProjection,
+    initial_camera: MapCamera,
+) -> MapCamera {
+    if initial_projection == MapProjection::Flat && initial_camera == MapCamera::default() {
+        MapCamera {
+            lon: 5.0,
+            lat: 12.0,
+            zoom: 1.0,
+        }
+    } else {
+        initial_camera
     }
 }
 
@@ -109,11 +125,18 @@ fn layout_callouts(
         } else {
             30.0
         };
-        let on_right = p.x >= w * 0.5;
-        let bx = if on_right {
-            (p.x + 68.0).min((w - box_w - 8.0).max(8.0))
+        let prefer_right = p.x >= w * 0.5;
+        let can_right = p.x + 42.0 + box_w <= w - 8.0;
+        let can_left = p.x - 42.0 - box_w >= 8.0;
+        let on_right = if prefer_right {
+            can_right || !can_left
         } else {
-            (p.x - 68.0).max(box_w + 8.0)
+            !can_left && can_right
+        };
+        let bx = if on_right {
+            (p.x + 56.0).min((w - box_w - 8.0).max(8.0))
+        } else {
+            (p.x - 56.0).max(box_w + 8.0)
         };
         let tx = if on_right { bx } else { (bx - box_w).max(8.0) };
         let max_y = (h - box_h * 0.5 - 8.0).max(box_h * 0.5 + 8.0);
@@ -188,7 +211,11 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
     let pinned = ctx.pinned_callouts.read().clone();
     let w = *ctx.width.read();
     let h = *ctx.height.read();
-    let zoom = cam.zoom.clamp(0.5, 12.0);
+    let zoom = if cam.zoom.is_finite() {
+        cam.zoom.clamp(0.5, 12.0)
+    } else {
+        1.0
+    };
     let r = (w.min(h) * 0.44) * zoom;
     let view_box = format!("0 0 {w} {h}");
     let mut drag_anchor = use_signal(|| None::<(f64, f64, f64, f64)>);
@@ -369,7 +396,14 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                                         stroke_width: "1.3",
                                         stroke_dasharray: "3 2",
                                     }
-                                    circle { cx: "{item.px}", cy: "{item.py}", r: "3.8", fill: "{item.color}" }
+                                    circle {
+                                        cx: "{item.px}",
+                                        cy: "{item.py}",
+                                        r: "4.2",
+                                        fill: "{item.color}",
+                                        stroke: "var(--dx-chart-surface, #111114)",
+                                        stroke_width: "1.4",
+                                    }
                                     rect {
                                         x: "{item.tx}",
                                         y: "{item.ty}",
@@ -391,7 +425,8 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                                     text {
                                         x: "{item.tx + 8.0}",
                                         y: "{item.ty + 24.5}",
-                                        fill: "{item.color}",
+                                        fill: "currentColor",
+                                        fill_opacity: "0.92",
                                         font_size: "9.5",
                                         font_weight: "600",
                                         "{item.primary_metric}"
@@ -445,5 +480,39 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
                 "{region}"
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_flat_default_camera_override() {
+        let flat = resolve_initial_camera(MapProjection::Flat, MapCamera::default());
+        assert_eq!(flat.lon, 5.0);
+        assert_eq!(flat.lat, 12.0);
+        assert_eq!(flat.zoom, 1.0);
+        let globe = resolve_initial_camera(MapProjection::Globe, MapCamera::default());
+        assert_eq!(globe, MapCamera::default());
+    }
+
+    #[test]
+    fn test_us_callout_clearance_on_flat_map() {
+        let cam = resolve_initial_camera(MapProjection::Flat, MapCamera::default());
+        let us = PinnedCountryCallout {
+            name: "United States".into(),
+            code: "US".into(),
+            lon: -95.7129,
+            lat: 37.0902,
+            primary_metric: "$1.24M · 38.6k orders".into(),
+            secondary_metric: Some("+11.7% MoM".into()),
+            color: Some("#38bdf8".into()),
+        };
+        let placed = layout_callouts(&[us], MapProjection::Flat, cam, 880.0, 410.0);
+        assert_eq!(placed.len(), 1);
+        let c = &placed[0];
+        assert!(c.tx >= 8.0);
+        assert!(c.tx + c.box_w <= c.px - 40.0 || c.tx >= c.px + 40.0);
     }
 }

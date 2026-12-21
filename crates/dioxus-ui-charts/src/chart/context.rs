@@ -19,6 +19,7 @@ pub struct HoverState {
 #[derive(Clone, Copy)]
 pub struct ChartSyncContext {
     pub active_label: Signal<Option<String>>,
+    pub enabled: Signal<bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -52,7 +53,9 @@ impl ChartContext {
     }
 
     pub fn set_hover(&mut self, next: Option<HoverState>) {
-        if let Some(mut sync) = self.sync {
+        if let Some(mut sync) = self.sync
+            && *sync.enabled.read()
+        {
             match &next {
                 Some(h) => sync.active_label.set(Some(h.bucket.label.clone())),
                 None => {
@@ -76,6 +79,9 @@ impl ChartContext {
             return Some(local);
         }
         let sync = self.sync?;
+        if !*sync.enabled.read() {
+            return None;
+        }
         let active_label = sync.active_label.read().clone()?;
         let scene = self.scene.read();
         let bucket = scene

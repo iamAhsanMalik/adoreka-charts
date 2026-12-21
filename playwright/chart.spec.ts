@@ -10,7 +10,7 @@ test.describe("Headless Chart Primitives", () => {
     page,
   }) => {
     const charts = page.locator("[data-chart]");
-    await expect(charts).toHaveCount(8);
+    await expect(charts).toHaveCount(15);
 
     const areaChart = page.locator('[data-chart][data-kind="stacked-area"]');
     await expect(areaChart).toBeVisible();
