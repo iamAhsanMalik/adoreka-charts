@@ -9,22 +9,69 @@ use adoreka_charts::world_map::{
 };
 use dioxus::prelude::*;
 
+/// Reactive state shared across `world_map::Root`, `world_map::Canvas`, `world_map::Tooltip`,
+/// and custom control toolbars via [`use_world_map`].
 #[derive(Clone, Copy)]
 pub struct WorldMapContext {
+    /// Active map projection (`MapProjection::Globe` or `MapProjection::Flat`).
     pub projection: Signal<MapProjection>,
+    /// Active camera longitude, latitude, and zoom level.
     pub camera: Signal<MapCamera>,
+    /// Whether hovering or keyboard-focusing regions updates the status tooltip.
     pub show_country_on_hover: Signal<bool>,
+    /// Whether the 3D Globe continuously rotates when idle (paused while dragging).
     pub auto_rotate: Signal<bool>,
+    /// Internal drag state used to pause auto-rotation during pointer drags.
+    pub is_dragging: Signal<bool>,
+    /// Reactive list of pinned countries rendered with collision-free callout arrows.
     pub pinned_callouts: ReadSignal<Vec<PinnedCountryCallout>>,
+    /// Currently hovered or keyboard-selected region/country summary.
     pub hovered_region: Signal<Option<String>>,
+    /// Logical SVG viewport width.
     pub width: Signal<f64>,
+    /// Logical SVG viewport height.
     pub height: Signal<f64>,
 }
 
+impl WorldMapContext {
+    /// Smoothly centers/rotates the map camera onto a geographic coordinate `(lon, lat)`
+    /// and pauses auto-rotation so the focused country stays centered.
+    pub fn focus_country(&mut self, lon: f64, lat: f64) {
+        if !lon.is_finite() || !lat.is_finite() {
+            return;
+        }
+        self.auto_rotate.set(false);
+        let mut cam = *self.camera.read();
+        cam.lon = ((lon + 180.0).rem_euclid(360.0)) - 180.0;
+        cam.lat = lat.clamp(-55.0, 55.0);
+        self.camera.set(cam);
+    }
+
+    /// Adjusts camera zoom by a multiplicative factor, clamped safely to `[0.6, 4.0]`.
+    pub fn zoom_by(&mut self, factor: f64) {
+        if !factor.is_finite() || factor <= 0.0 {
+            return;
+        }
+        let mut cam = *self.camera.read();
+        let cur = if cam.zoom.is_finite() { cam.zoom } else { 1.0 };
+        cam.zoom = (cur * factor).clamp(0.6, 4.0);
+        self.camera.set(cam);
+    }
+
+    /// Resets the camera to the default framing for the active projection.
+    pub fn reset_view(&mut self) {
+        let proj = *self.projection.read();
+        self.camera
+            .set(resolve_initial_camera(proj, MapCamera::default()));
+    }
+}
+
+/// Escape-hatch hook to read or control the nearest ancestor `world_map::Root`.
 pub fn use_world_map() -> WorldMapContext {
     use_context::<WorldMapContext>()
 }
 
+/// Headless root container for the interactive 3D Orthographic Globe and Flat WorldMap.
 #[component]
 pub fn Root(
     #[props(default)] initial_projection: MapProjection,
@@ -42,6 +89,7 @@ pub fn Root(
     let camera = use_signal(|| resolved_cam);
     let hover_enabled = use_signal(|| show_country_on_hover);
     let rotate = use_signal(|| auto_rotate);
+    let is_dragging = use_signal(|| false);
     let hovered_region = use_signal(|| None::<String>);
     let mut width_sig = use_signal(|| width);
     if (*width_sig.peek() - width).abs() > 1e-6 {
@@ -52,11 +100,30 @@ pub fn Root(
         height_sig.set(height);
     }
 
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut cam_rot = camera;
+        use_future(move || async move {
+            loop {
+                gloo_timers::future::TimeoutFuture::new(50).await;
+                if *rotate.read()
+                    && !*is_dragging.read()
+                    && *projection.read() == MapProjection::Globe
+                {
+                    let mut c = *cam_rot.read();
+                    c.lon = (c.lon + 0.45 + 180.0).rem_euclid(360.0) - 180.0;
+                    cam_rot.set(c);
+                }
+            }
+        });
+    }
+
     use_context_provider(|| WorldMapContext {
         projection,
         camera,
         show_country_on_hover: hover_enabled,
         auto_rotate: rotate,
+        is_dragging,
         pinned_callouts,
         hovered_region,
         width: width_sig,
@@ -283,6 +350,7 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                     let pt = evt.client_coordinates();
                     let c = *ctx.camera.read();
                     drag_anchor.set(Some((pt.x, pt.y, c.lon, c.lat)));
+                    ctx.is_dragging.set(true);
                 },
                 onpointermove: move |evt| {
                     if let Some((sx, sy, start_lon, start_lat)) = *drag_anchor.read() {
@@ -295,10 +363,17 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                         ctx.camera.set(c);
                     }
                 },
-                onpointerup: move |_| drag_anchor.set(None),
-                onpointercancel: move |_| drag_anchor.set(None),
+                onpointerup: move |_| {
+                    drag_anchor.set(None);
+                    ctx.is_dragging.set(false);
+                },
+                onpointercancel: move |_| {
+                    drag_anchor.set(None);
+                    ctx.is_dragging.set(false);
+                },
                 onpointerleave: move |_| {
                     drag_anchor.set(None);
+                    ctx.is_dragging.set(false);
                     ctx.hovered_region.set(None);
                 },
 
@@ -452,6 +527,7 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
     }
 }
 
+/// Accessible `role="status"` live-region tooltip displaying the hovered or focused country.
 #[component]
 pub fn Tooltip(#[props(default)] class: String) -> Element {
     let ctx = use_world_map();

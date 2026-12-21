@@ -5,6 +5,7 @@ use dioxus::prelude::*;
 
 use crate::chart::context::use_chart;
 
+/// Flex header container pairing `chart::Title` and `chart::Legend`.
 #[component]
 pub fn Header(#[props(default)] class: String, children: Element) -> Element {
     rsx! {
@@ -12,6 +13,7 @@ pub fn Header(#[props(default)] class: String, children: Element) -> Element {
     }
 }
 
+/// Accessible chart heading (`<h3>`) with optional subtitle description.
 #[component]
 pub fn Title(
     #[props(default)] class: String,
@@ -28,6 +30,7 @@ pub fn Title(
     }
 }
 
+/// Interactive series legend (`aria-pressed`) or point-level slice/ring legend for Pie, Donut, and RadialBar.
 #[component]
 pub fn Legend(#[props(default)] class: String) -> Element {
     let mut ctx = use_chart();

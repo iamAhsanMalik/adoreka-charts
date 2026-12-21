@@ -8,6 +8,7 @@ use adoreka_charts::{
 };
 use dioxus::prelude::*;
 
+/// Active pointer or keyboard hover snapshot for a single chart.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HoverState {
     pub bucket: HitBucket,
@@ -16,12 +17,14 @@ pub struct HoverState {
     pub is_synced: bool,
 }
 
+/// Shared context provided by `chart::SyncGroup` to synchronize hover state across sibling charts.
 #[derive(Clone, Copy)]
 pub struct ChartSyncContext {
     pub active_label: Signal<Option<String>>,
     pub enabled: Signal<bool>,
 }
 
+/// Reactive chart state and compiled `SceneIr` exposed by `chart::Root` via [`use_chart`].
 #[derive(Clone, Copy)]
 pub struct ChartContext {
     pub kind: Signal<ChartKind>,
@@ -40,6 +43,7 @@ pub struct ChartContext {
 }
 
 impl ChartContext {
+    /// Toggles series visibility while guaranteeing at least one series remains visible.
     pub fn toggle_series(&mut self, name: &str) {
         let current_names: BTreeSet<String> =
             self.series.read().iter().map(|s| s.name.clone()).collect();
@@ -52,6 +56,7 @@ impl ChartContext {
         }
     }
 
+    /// Updates local hover state and broadcasts the active bucket label to `SyncGroup` if enabled.
     pub fn set_hover(&mut self, next: Option<HoverState>) {
         if let Some(mut sync) = self.sync
             && *sync.enabled.read()
@@ -97,6 +102,7 @@ impl ChartContext {
         })
     }
 
+    /// Computes rank, share, and period-over-period delta analytics for the active hover bucket.
     pub fn tooltip_analytics(&self) -> Option<TooltipAnalytics> {
         let hover = self.effective_hover()?;
         let scene = self.scene.read();
