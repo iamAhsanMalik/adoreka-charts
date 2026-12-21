@@ -2,10 +2,8 @@
 //! viewBox-scaled pointer hit-testing, 60fps hover overlays for all HitModes,
 //! SyncGroup support, idle peak callout arrows, and Dioxus 0.8 `NamedKey` keyboard navigation.
 
+use adoreka_charts::{HitMode, SceneOp, TextKind, compute_peak_callout, hit_test_scene};
 use dioxus::prelude::*;
-use adoreka_charts::{
-    HitMode, SceneOp, TextKind, compute_peak_callout, hit_test_scene,
-};
 
 use crate::chart::context::{HoverState, use_chart};
 

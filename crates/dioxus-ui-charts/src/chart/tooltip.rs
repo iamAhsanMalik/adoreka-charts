@@ -2,8 +2,8 @@
 //! with automatic Rank/Peak badge, % vs previous, % share, persistent ARIA live region,
 //! and SyncGroup support.
 
-use dioxus::prelude::*;
 use adoreka_charts::{HitMode, TooltipMode, format_number};
+use dioxus::prelude::*;
 
 use crate::chart::context::use_chart;
 

@@ -2,11 +2,11 @@
 
 use std::collections::BTreeSet;
 
-use dioxus::prelude::*;
 use adoreka_charts::{
     Candle, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE, RendererMode, SceneConfig,
     TooltipIndicator, TooltipMode, build_chart_scene,
 };
+use dioxus::prelude::*;
 
 use crate::chart::context::{ChartContext, ChartSyncContext, HoverState};
 
@@ -57,7 +57,10 @@ pub fn Root(
     let sync = try_use_context::<ChartSyncContext>();
 
     let resolved_palette = if palette.is_empty() {
-        DEFAULT_PALETTE.iter().map(|s| (*s).to_string()).collect::<Vec<_>>()
+        DEFAULT_PALETTE
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect::<Vec<_>>()
     } else {
         palette
     };

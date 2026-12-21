@@ -227,11 +227,41 @@ fn App() -> Element {
 
     let pos_candles = use_signal(|| {
         vec![
-            Candle { label: "Mon".into(), open: 410.0, high: 468.0, low: 392.0, close: 452.0 },
-            Candle { label: "Tue".into(), open: 452.0, high: 486.0, low: 430.0, close: 441.0 },
-            Candle { label: "Wed".into(), open: 441.0, high: 512.0, low: 438.0, close: 498.0 },
-            Candle { label: "Thu".into(), open: 498.0, high: 534.0, low: 472.0, close: 526.0 },
-            Candle { label: "Fri".into(), open: 526.0, high: 590.0, low: 518.0, close: 574.0 },
+            Candle {
+                label: "Mon".into(),
+                open: 410.0,
+                high: 468.0,
+                low: 392.0,
+                close: 452.0,
+            },
+            Candle {
+                label: "Tue".into(),
+                open: 452.0,
+                high: 486.0,
+                low: 430.0,
+                close: 441.0,
+            },
+            Candle {
+                label: "Wed".into(),
+                open: 441.0,
+                high: 512.0,
+                low: 438.0,
+                close: 498.0,
+            },
+            Candle {
+                label: "Thu".into(),
+                open: 498.0,
+                high: 534.0,
+                low: 472.0,
+                close: 526.0,
+            },
+            Candle {
+                label: "Fri".into(),
+                open: 526.0,
+                high: 590.0,
+                low: 518.0,
+                close: 574.0,
+            },
         ]
     });
 

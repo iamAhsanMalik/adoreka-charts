@@ -2,11 +2,11 @@
 
 use std::collections::BTreeSet;
 
-use dioxus::prelude::*;
 use adoreka_charts::{
     ChartKind, ChartSeries, CurveKind, HitBucket, SceneIr, TooltipAnalytics, TooltipIndicator,
     TooltipMode, compute_tooltip_analytics,
 };
+use dioxus::prelude::*;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct HoverState {
@@ -40,12 +40,8 @@ pub struct ChartContext {
 
 impl ChartContext {
     pub fn toggle_series(&mut self, name: &str) {
-        let current_names: BTreeSet<String> = self
-            .series
-            .read()
-            .iter()
-            .map(|s| s.name.clone())
-            .collect();
+        let current_names: BTreeSet<String> =
+            self.series.read().iter().map(|s| s.name.clone()).collect();
         let mut hidden = self.hidden_series.write();
         hidden.retain(|n| current_names.contains(n));
         if hidden.contains(name) {

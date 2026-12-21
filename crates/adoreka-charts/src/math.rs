@@ -232,7 +232,10 @@ pub fn build_curve_path(pts: &[(f64, f64)], curve: CurveKind) -> String {
                     let cp1y = y0 + t[i] * h;
                     let cp2x = x1 - h;
                     let cp2y = y1 - t[i + 1] * h;
-                    let _ = write!(d, " C{cp1x:.2} {cp1y:.2},{cp2x:.2} {cp2y:.2},{x1:.2} {y1:.2}");
+                    let _ = write!(
+                        d,
+                        " C{cp1x:.2} {cp1y:.2},{cp2x:.2} {cp2y:.2},{x1:.2} {y1:.2}"
+                    );
                 }
             }
             d
@@ -375,7 +378,11 @@ mod tests {
     fn test_lttb_preserves_endpoints_and_handles_nan() {
         let pts: Vec<DataPoint> = (0..200)
             .map(|i| {
-                let v = if i == 50 { f64::NAN } else { (i as f64).sin() * 100.0 };
+                let v = if i == 50 {
+                    f64::NAN
+                } else {
+                    (i as f64).sin() * 100.0
+                };
                 DataPoint::new(format!("P{i}"), v)
             })
             .collect();
@@ -389,15 +396,24 @@ mod tests {
 
     #[test]
     fn test_monotone_curve_handles_duplicates_and_non_monotonic() {
-        let path = build_curve_path(&[(0.0, 10.0), (50.0, 40.0), (100.0, 20.0)], CurveKind::Monotone);
+        let path = build_curve_path(
+            &[(0.0, 10.0), (50.0, 40.0), (100.0, 20.0)],
+            CurveKind::Monotone,
+        );
         assert!(path.starts_with("M0.00 10.00"));
         assert!(path.contains('C'));
 
-        let non_mono = build_curve_path(&[(0.0, 0.0), (20.0, 10.0), (10.0, 20.0)], CurveKind::Monotone);
+        let non_mono = build_curve_path(
+            &[(0.0, 0.0), (20.0, 10.0), (10.0, 20.0)],
+            CurveKind::Monotone,
+        );
         assert!(!non_mono.contains("NaN"));
         assert!(non_mono.contains('L'));
 
-        let dup_x = build_curve_path(&[(0.0, 0.0), (10.0, 100.0), (10.0, 0.0), (20.0, 50.0)], CurveKind::Monotone);
+        let dup_x = build_curve_path(
+            &[(0.0, 0.0), (10.0, 100.0), (10.0, 0.0), (20.0, 50.0)],
+            CurveKind::Monotone,
+        );
         assert!(!dup_x.contains("NaN"));
     }
 }

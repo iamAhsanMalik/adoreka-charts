@@ -3,9 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::data::{
-    Candle, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE, format_number,
-};
+use crate::data::{Candle, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE, format_number};
 use crate::math::{
     build_area_band_path, build_curve_path, donut_arc_path, lttb_downsample, nice_ticks,
     rounded_bar_path, rounded_right_bar_path,
@@ -245,7 +243,12 @@ pub fn build_chart_scene(
             return SceneIr {
                 width: w,
                 height: h,
-                plot_box: PlotBox { x: 0.0, y: 0.0, w, h },
+                plot_box: PlotBox {
+                    x: 0.0,
+                    y: 0.0,
+                    w,
+                    h,
+                },
                 ops,
                 gradients,
                 hit_buckets,
@@ -318,7 +321,12 @@ pub fn build_chart_scene(
         return SceneIr {
             width: w,
             height: h,
-            plot_box: PlotBox { x: 0.0, y: 0.0, w, h },
+            plot_box: PlotBox {
+                x: 0.0,
+                y: 0.0,
+                w,
+                h,
+            },
             ops,
             gradients,
             hit_buckets,
@@ -332,7 +340,12 @@ pub fn build_chart_scene(
             return SceneIr {
                 width: w,
                 height: h,
-                plot_box: PlotBox { x: 0.0, y: 0.0, w, h },
+                plot_box: PlotBox {
+                    x: 0.0,
+                    y: 0.0,
+                    w,
+                    h,
+                },
                 ops,
                 gradients,
                 hit_buckets,
@@ -463,7 +476,12 @@ pub fn build_chart_scene(
             return SceneIr {
                 width: w,
                 height: h,
-                plot_box: PlotBox { x: 0.0, y: 0.0, w, h },
+                plot_box: PlotBox {
+                    x: 0.0,
+                    y: 0.0,
+                    w,
+                    h,
+                },
                 ops,
                 gradients,
                 hit_buckets,
@@ -486,7 +504,12 @@ pub fn build_chart_scene(
                 let a = (i as f64 / n as f64) * std::f64::consts::TAU - std::f64::consts::FRAC_PI_2;
                 let px = cx + lr * a.cos();
                 let py = cy + lr * a.sin();
-                poly.push_str(&format!("{}{:.2} {:.2}", if i == 0 { "M" } else { " L" }, px, py));
+                poly.push_str(&format!(
+                    "{}{:.2} {:.2}",
+                    if i == 0 { "M" } else { " L" },
+                    px,
+                    py
+                ));
             }
             poly.push_str(" Z");
             ops.push(SceneOp::Path {
@@ -551,7 +574,12 @@ pub fn build_chart_scene(
                 let pr = (val / max_v).clamp(0.0, 1.0) * r;
                 let px = cx + pr * a.cos();
                 let py = cy + pr * a.sin();
-                poly.push_str(&format!("{}{:.2} {:.2}", if i == 0 { "M" } else { " L" }, px, py));
+                poly.push_str(&format!(
+                    "{}{:.2} {:.2}",
+                    if i == 0 { "M" } else { " L" },
+                    px,
+                    py
+                ));
             }
             poly.push_str(" Z");
             ops.push(SceneOp::Path {
@@ -566,7 +594,12 @@ pub fn build_chart_scene(
         return SceneIr {
             width: w,
             height: h,
-            plot_box: PlotBox { x: 0.0, y: 0.0, w, h },
+            plot_box: PlotBox {
+                x: 0.0,
+                y: 0.0,
+                w,
+                h,
+            },
             ops,
             gradients,
             hit_buckets,
@@ -580,7 +613,12 @@ pub fn build_chart_scene(
             return SceneIr {
                 width: w,
                 height: h,
-                plot_box: PlotBox { x: 0.0, y: 0.0, w, h },
+                plot_box: PlotBox {
+                    x: 0.0,
+                    y: 0.0,
+                    w,
+                    h,
+                },
                 ops,
                 gradients,
                 hit_buckets,
@@ -596,7 +634,13 @@ pub fn build_chart_scene(
         };
         let max_v = pts
             .iter()
-            .map(|p| if p.value.is_finite() { p.value.max(0.0) } else { 0.0 })
+            .map(|p| {
+                if p.value.is_finite() {
+                    p.value.max(0.0)
+                } else {
+                    0.0
+                }
+            })
             .fold(0.0_f64, f64::max)
             .max(1.0);
         let ring_count = pts.len().max(1);
@@ -619,7 +663,11 @@ pub fn build_chart_scene(
                 stroke: "none".into(),
                 stroke_width: 0.0,
             });
-            let v = if p.value.is_finite() { p.value.max(0.0) } else { 0.0 };
+            let v = if p.value.is_finite() {
+                p.value.max(0.0)
+            } else {
+                0.0
+            };
             let sweep = ((v / max_v) * full_sweep).clamp(0.5, full_sweep);
             ops.push(SceneOp::Path {
                 d: donut_arc_path(cx, cy, in_r, out_r, start_base, start_base + sweep),
@@ -689,7 +737,12 @@ pub fn build_chart_scene(
             return SceneIr {
                 width: w,
                 height: h,
-                plot_box: PlotBox { x: 0.0, y: 0.0, w, h },
+                plot_box: PlotBox {
+                    x: 0.0,
+                    y: 0.0,
+                    w,
+                    h,
+                },
                 ops,
                 gradients,
                 hit_buckets,
@@ -703,7 +756,10 @@ pub fn build_chart_scene(
         let plot_w = (w - pad_l - pad_r).max(80.0);
         let plot_h = (h - pad_t - pad_b).max(40.0);
         let lo = candles.iter().map(|c| c.low).fold(f64::INFINITY, f64::min);
-        let hi = candles.iter().map(|c| c.high).fold(f64::NEG_INFINITY, f64::max);
+        let hi = candles
+            .iter()
+            .map(|c| c.high)
+            .fold(f64::NEG_INFINITY, f64::max);
         let ticks = nice_ticks(lo, hi, 4);
         let y_min = ticks.first().copied().unwrap_or(lo);
         let y_max = ticks.last().copied().unwrap_or(hi).max(y_min + 1e-6);
@@ -743,17 +799,50 @@ pub fn build_chart_scene(
                 start_deg: None,
                 end_deg: None,
                 rows: vec![
-                    TooltipRow { name: "Open".into(), color: col.into(), raw: c.open, value: format_number(c.open), px: Some(cx), py: Some(y_at(c.open)) },
-                    TooltipRow { name: "High".into(), color: "#22c55e".into(), raw: c.high, value: format_number(c.high), px: Some(cx), py: Some(y_at(c.high)) },
-                    TooltipRow { name: "Low".into(), color: "#f43f5e".into(), raw: c.low, value: format_number(c.low), px: Some(cx), py: Some(y_at(c.low)) },
-                    TooltipRow { name: "Close".into(), color: col.into(), raw: c.close, value: format_number(c.close), px: Some(cx), py: Some(y_at(c.close)) },
+                    TooltipRow {
+                        name: "Open".into(),
+                        color: col.into(),
+                        raw: c.open,
+                        value: format_number(c.open),
+                        px: Some(cx),
+                        py: Some(y_at(c.open)),
+                    },
+                    TooltipRow {
+                        name: "High".into(),
+                        color: "#22c55e".into(),
+                        raw: c.high,
+                        value: format_number(c.high),
+                        px: Some(cx),
+                        py: Some(y_at(c.high)),
+                    },
+                    TooltipRow {
+                        name: "Low".into(),
+                        color: "#f43f5e".into(),
+                        raw: c.low,
+                        value: format_number(c.low),
+                        px: Some(cx),
+                        py: Some(y_at(c.low)),
+                    },
+                    TooltipRow {
+                        name: "Close".into(),
+                        color: col.into(),
+                        raw: c.close,
+                        value: format_number(c.close),
+                        px: Some(cx),
+                        py: Some(y_at(c.close)),
+                    },
                 ],
             });
         }
         return SceneIr {
             width: w,
             height: h,
-            plot_box: PlotBox { x: pad_l, y: pad_t, w: plot_w, h: plot_h },
+            plot_box: PlotBox {
+                x: pad_l,
+                y: pad_t,
+                w: plot_w,
+                h: plot_h,
+            },
             ops,
             gradients,
             hit_buckets,
@@ -764,17 +853,32 @@ pub fn build_chart_scene(
     // 5. CARTESIAN (Area, StackedArea, ExpandedArea, Line, Bar, StackedBar, DivergingBar, Scatter, Sparkline)
     let is_spark = cfg.kind == ChartKind::Sparkline;
     let is_expanded = cfg.kind == ChartKind::StackedAreaExpanded;
-    let is_stacked_area = matches!(cfg.kind, ChartKind::StackedArea | ChartKind::StackedAreaExpanded);
+    let is_stacked_area = matches!(
+        cfg.kind,
+        ChartKind::StackedArea | ChartKind::StackedAreaExpanded
+    );
     let is_stacked_bar = cfg.kind == ChartKind::StackedBar;
     let is_diverging = cfg.kind == ChartKind::DivergingBar;
-    let is_bar = matches!(cfg.kind, ChartKind::Bar | ChartKind::StackedBar | ChartKind::DivergingBar);
+    let is_bar = matches!(
+        cfg.kind,
+        ChartKind::Bar | ChartKind::StackedBar | ChartKind::DivergingBar
+    );
 
-    let n = visible.iter().map(|(_, _, pts)| pts.len()).max().unwrap_or(0);
+    let n = visible
+        .iter()
+        .map(|(_, _, pts)| pts.len())
+        .max()
+        .unwrap_or(0);
     if n == 0 {
         return SceneIr {
             width: w,
             height: h,
-            plot_box: PlotBox { x: 0.0, y: 0.0, w, h },
+            plot_box: PlotBox {
+                x: 0.0,
+                y: 0.0,
+                w,
+                h,
+            },
             ops,
             gradients,
             hit_buckets,
@@ -782,10 +886,22 @@ pub fn build_chart_scene(
         };
     }
 
-    let pad_l = if is_spark { 4.0 } else if cfg.show_axes { 48.0 } else { 14.0 };
+    let pad_l = if is_spark {
+        4.0
+    } else if cfg.show_axes {
+        48.0
+    } else {
+        14.0
+    };
     let pad_r = if is_spark { 4.0 } else { 16.0 };
     let pad_t = if is_spark { 4.0 } else { 20.0 };
-    let pad_b = if is_spark { 4.0 } else if cfg.show_axes { 28.0 } else { 10.0 };
+    let pad_b = if is_spark {
+        4.0
+    } else if cfg.show_axes {
+        28.0
+    } else {
+        10.0
+    };
     let plot_w = (w - pad_l - pad_r).max(40.0);
     let plot_h = (h - pad_t - pad_b).max(30.0);
 
@@ -863,7 +979,11 @@ pub fn build_chart_scene(
                 ops.push(SceneOp::Text {
                     x: pad_l - 8.0,
                     y: y + 4.0,
-                    text: if is_expanded { format!("{}%", t.round() as i64) } else { format_number(t) },
+                    text: if is_expanded {
+                        format!("{}%", t.round() as i64)
+                    } else {
+                        format_number(t)
+                    },
                     align: TextAlign::End,
                     kind: TextKind::Axis,
                 });
@@ -873,7 +993,11 @@ pub fn build_chart_scene(
 
     if !is_spark && cfg.show_axes {
         let max_labels = ((plot_w / 68.0).floor() as usize).max(2);
-        let step = if n > max_labels { n.div_ceil(max_labels) } else { 1 };
+        let step = if n > max_labels {
+            n.div_ceil(max_labels)
+        } else {
+            1
+        };
         let mut i = 0;
         while i < n {
             ops.push(SceneOp::Text {
@@ -913,19 +1037,37 @@ pub fn build_chart_scene(
                     let x = x_at(i) - bar_w * 0.5;
                     let y_val = y_at(p.value);
                     let bh = zero_y - y_val;
-                    let color = if p.value >= 0.0 { pos_col.clone() } else { neg_col.clone() };
+                    let color = if p.value >= 0.0 {
+                        pos_col.clone()
+                    } else {
+                        neg_col.clone()
+                    };
                     ops.push(SceneOp::Path {
-                        d: rounded_bar_path(x, if p.value >= 0.0 { y_val } else { zero_y }, bar_w, bh, 5.0),
+                        d: rounded_bar_path(
+                            x,
+                            if p.value >= 0.0 { y_val } else { zero_y },
+                            bar_w,
+                            bh,
+                            5.0,
+                        ),
                         fill: color.clone(),
                         fill_opacity: 1.0,
                         stroke: "none".into(),
                         stroke_width: 0.0,
                     });
-                    let txt = format!("{}{}", if p.value > 0.0 { "+" } else { "" }, format_number(p.value));
+                    let txt = format!(
+                        "{}{}",
+                        if p.value > 0.0 { "+" } else { "" },
+                        format_number(p.value)
+                    );
                     if cfg.show_labels {
                         ops.push(SceneOp::Text {
                             x: x_at(i),
-                            y: if p.value >= 0.0 { (y_val - 6.0).max(pad_t + 10.0) } else { (y_val + 13.0).min(pad_t + plot_h - 4.0) },
+                            y: if p.value >= 0.0 {
+                                (y_val - 6.0).max(pad_t + 10.0)
+                            } else {
+                                (y_val + 13.0).min(pad_t + plot_h - 4.0)
+                            },
                             text: txt.clone(),
                             align: TextAlign::Middle,
                             kind: TextKind::Value,
@@ -948,7 +1090,11 @@ pub fn build_chart_scene(
                 let mut acc = 0.0;
                 for (si, (s_name, s_color, pts)) in visible.iter().enumerate() {
                     let raw_v = pts.get(i).map(|p| p.value).unwrap_or(0.0);
-                    let v = if raw_v.is_finite() { raw_v.max(0.0) } else { 0.0 };
+                    let v = if raw_v.is_finite() {
+                        raw_v.max(0.0)
+                    } else {
+                        0.0
+                    };
                     let y_top = y_at(acc + v);
                     let y_bot = y_at(acc);
                     let top_si = visible
@@ -1047,7 +1193,10 @@ pub fn build_chart_scene(
         let mut cum = vec![0.0_f64; n];
         let has_area = matches!(
             cfg.kind,
-            ChartKind::Area | ChartKind::StackedArea | ChartKind::StackedAreaExpanded | ChartKind::Sparkline
+            ChartKind::Area
+                | ChartKind::StackedArea
+                | ChartKind::StackedAreaExpanded
+                | ChartKind::Sparkline
         );
         for (si, (s_name, s_color, pts)) in visible.iter().enumerate() {
             let mut top_pts = Vec::with_capacity(n);
@@ -1062,7 +1211,11 @@ pub fn build_chart_scene(
                     raw_in
                 };
                 let v = if is_expanded {
-                    if totals[i] > 0.0 { (raw / totals[i]) * 100.0 } else { 0.0 }
+                    if totals[i] > 0.0 {
+                        (raw / totals[i]) * 100.0
+                    } else {
+                        0.0
+                    }
                 } else {
                     raw
                 };
@@ -1075,12 +1228,20 @@ pub fn build_chart_scene(
                 let py = y_at(t_val);
                 top_pts.push((px, py));
                 bot_pts.push((px, y_at(b_val)));
-                let pct = if totals[i] > 0.0 { ((raw / totals[i]) * 100.0).round() as i64 } else { 0 };
+                let pct = if totals[i] > 0.0 {
+                    ((raw / totals[i]) * 100.0).round() as i64
+                } else {
+                    0
+                };
                 hit_buckets[i].rows.push(TooltipRow {
                     name: s_name.clone(),
                     color: s_color.clone(),
                     raw,
-                    value: if is_expanded { format!("{pct}%") } else { format_number(raw) },
+                    value: if is_expanded {
+                        format!("{pct}%")
+                    } else {
+                        format_number(raw)
+                    },
                     px: Some(px),
                     py: Some(py),
                 });
@@ -1115,9 +1276,17 @@ pub fn build_chart_scene(
                     ops.push(SceneOp::Circle {
                         cx: px,
                         cy: py,
-                        r: if cfg.kind == ChartKind::Scatter { 4.8 } else { 3.8 },
+                        r: if cfg.kind == ChartKind::Scatter {
+                            4.8
+                        } else {
+                            3.8
+                        },
                         fill: s_color.clone(),
-                        fill_opacity: if cfg.kind == ChartKind::Scatter { 0.88 } else { 1.0 },
+                        fill_opacity: if cfg.kind == ChartKind::Scatter {
+                            0.88
+                        } else {
+                            1.0
+                        },
                         stroke: "surface".into(),
                         stroke_width: 1.8,
                     });
@@ -1133,7 +1302,15 @@ pub fn build_chart_scene(
                     ops.push(SceneOp::Text {
                         x: px,
                         y: (py - 9.0).max(pad_t + 10.0),
-                        text: if is_expanded { if totals[i] > 0.0 { "100%".into() } else { "0%".into() } } else { format_number(val) },
+                        text: if is_expanded {
+                            if totals[i] > 0.0 {
+                                "100%".into()
+                            } else {
+                                "0%".into()
+                            }
+                        } else {
+                            format_number(val)
+                        },
                         align: TextAlign::Middle,
                         kind: TextKind::Value,
                     });
@@ -1165,7 +1342,8 @@ pub fn hit_test_scene(scene: &SceneIr, rel_x: f64, rel_y: f64) -> Option<HitBuck
     }
     match scene.hit_mode {
         HitMode::CartesianX => {
-            if rel_x < scene.plot_box.x - 10.0 || rel_x > scene.plot_box.x + scene.plot_box.w + 10.0 {
+            if rel_x < scene.plot_box.x - 10.0 || rel_x > scene.plot_box.x + scene.plot_box.w + 10.0
+            {
                 return None;
             }
             scene
@@ -1179,7 +1357,8 @@ pub fn hit_test_scene(scene: &SceneIr, rel_x: f64, rel_y: f64) -> Option<HitBuck
                 .cloned()
         }
         HitMode::CartesianY => {
-            if rel_y < scene.plot_box.y - 10.0 || rel_y > scene.plot_box.y + scene.plot_box.h + 10.0 {
+            if rel_y < scene.plot_box.y - 10.0 || rel_y > scene.plot_box.y + scene.plot_box.h + 10.0
+            {
                 return None;
             }
             scene
@@ -1213,8 +1392,16 @@ pub fn hit_test_scene(scene: &SceneIr, rel_x: f64, rel_y: f64) -> Option<HitBuck
                 .cloned()
         }
         HitMode::PolarRing => {
-            let cx = if scene.plot_box.w > 0.0 { scene.plot_box.x } else { scene.width * 0.5 };
-            let cy = if scene.plot_box.h > 0.0 { scene.plot_box.y } else { scene.height * 0.5 };
+            let cx = if scene.plot_box.w > 0.0 {
+                scene.plot_box.x
+            } else {
+                scene.width * 0.5
+            };
+            let cy = if scene.plot_box.h > 0.0 {
+                scene.plot_box.y
+            } else {
+                scene.height * 0.5
+            };
             let dist = (rel_x - cx).hypot(rel_y - cy);
             let max_r = if scene.plot_box.w > 0.0 {
                 scene.plot_box.w * 0.5 + 12.0
@@ -1264,11 +1451,19 @@ pub fn hit_test_scene(scene: &SceneIr, rel_x: f64, rel_y: f64) -> Option<HitBuck
 /// Computes rich tooltip analytics (rank, % delta vs prev, % share, vs average) for any hovered bucket.
 pub fn compute_tooltip_analytics(scene: &SceneIr, bucket: &HitBucket) -> TooltipAnalytics {
     let bucket_total = |b: &HitBucket| -> f64 {
-        b.rows.iter().map(|r| if r.raw.is_finite() { r.raw } else { 0.0 }).sum()
+        b.rows
+            .iter()
+            .map(|r| if r.raw.is_finite() { r.raw } else { 0.0 })
+            .sum()
     };
     let totals: Vec<f64> = scene.hit_buckets.iter().map(bucket_total).collect();
-    let cur_idx = scene.hit_buckets.iter().position(|b| b.index == bucket.index);
-    let cur_total = cur_idx.map(|i| totals[i]).unwrap_or_else(|| bucket_total(bucket));
+    let cur_idx = scene
+        .hit_buckets
+        .iter()
+        .position(|b| b.index == bucket.index);
+    let cur_total = cur_idx
+        .map(|i| totals[i])
+        .unwrap_or_else(|| bucket_total(bucket));
     let sum_all: f64 = totals.iter().map(|v| v.abs()).sum();
     let avg_all = if totals.is_empty() {
         0.0
@@ -1325,7 +1520,12 @@ pub fn compute_peak_callout(scene: &SceneIr) -> Option<PeakCallout> {
     if scene.hit_buckets.is_empty() {
         return None;
     }
-    let sum_b = |b: &HitBucket| -> f64 { b.rows.iter().map(|r| if r.raw.is_finite() { r.raw } else { 0.0 }).sum() };
+    let sum_b = |b: &HitBucket| -> f64 {
+        b.rows
+            .iter()
+            .map(|r| if r.raw.is_finite() { r.raw } else { 0.0 })
+            .sum()
+    };
     let total_all: f64 = scene.hit_buckets.iter().map(|b| sum_b(b).abs()).sum();
     let best = scene
         .hit_buckets
@@ -1347,13 +1547,22 @@ pub fn compute_peak_callout(scene: &SceneIr) -> Option<PeakCallout> {
                 .iter()
                 .filter_map(|r| r.py)
                 .fold(f64::INFINITY, f64::min);
-            let ay = if ay.is_finite() { ay } else { scene.plot_box.y + 28.0 };
+            let ay = if ay.is_finite() {
+                ay
+            } else {
+                scene.plot_box.y + 28.0
+            };
             let text = format!("Peak: {short_lbl} · {}", format_number(best_val));
             let max_bw = (scene.width - 16.0).clamp(60.0, 176.0);
-            let box_w = ((text.chars().count() as f64) * 6.2 + 18.0).clamp(60.0_f64.min(max_bw), max_bw);
+            let box_w =
+                ((text.chars().count() as f64) * 6.2 + 18.0).clamp(60.0_f64.min(max_bw), max_bw);
             let on_right = ax < scene.width * 0.62;
-            let tx = (if on_right { ax + 24.0 } else { ax - box_w - 24.0 })
-                .clamp(8.0, (scene.width - box_w - 8.0).max(8.0));
+            let tx = (if on_right {
+                ax + 24.0
+            } else {
+                ax - box_w - 24.0
+            })
+            .clamp(8.0, (scene.width - box_w - 8.0).max(8.0));
             let ty = (ay - 30.0).clamp(6.0, (scene.height - 30.0).max(6.0));
             Some(PeakCallout {
                 ax,
@@ -1385,10 +1594,15 @@ pub fn compute_peak_callout(scene: &SceneIr) -> Option<PeakCallout> {
             };
             let text = format!("{short_lbl} · {share}%");
             let max_bw = (scene.width - 16.0).clamp(60.0, 156.0);
-            let box_w = ((text.chars().count() as f64) * 6.3 + 16.0).clamp(60.0_f64.min(max_bw), max_bw);
+            let box_w =
+                ((text.chars().count() as f64) * 6.3 + 16.0).clamp(60.0_f64.min(max_bw), max_bw);
             let on_right = mid_rad.cos() >= 0.0;
-            let tx = (if on_right { kx + 10.0 } else { kx - box_w - 10.0 })
-                .clamp(6.0, (scene.width - box_w - 6.0).max(6.0));
+            let tx = (if on_right {
+                kx + 10.0
+            } else {
+                kx - box_w - 10.0
+            })
+            .clamp(6.0, (scene.width - box_w - 6.0).max(6.0));
             let ty = (ky - 11.0).clamp(6.0, (scene.height - 26.0).max(6.0));
             Some(PeakCallout {
                 ax,

@@ -3,11 +3,11 @@
 //! A11y navigation, collision-avoiding search-driven `pinned_callouts`, and
 //! `show_country_on_hover` toggle.
 
-use dioxus::prelude::*;
 use adoreka_charts::world_map::{
     MapCamera, MapProjection, PinnedCountryCallout, continent_polygons, project_point,
     project_ring_path,
 };
+use dioxus::prelude::*;
 
 #[derive(Clone, Copy)]
 pub struct WorldMapContext {
@@ -104,7 +104,11 @@ fn layout_callouts(
         if !p.visible {
             continue;
         }
-        let box_h = if item.secondary_metric.is_some() { 42.0 } else { 30.0 };
+        let box_h = if item.secondary_metric.is_some() {
+            42.0
+        } else {
+            30.0
+        };
         let on_right = p.x >= w * 0.5;
         let bx = if on_right {
             (p.x + 68.0).min((w - box_w - 8.0).max(8.0))
@@ -231,8 +235,10 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
         if let Some(idx) = next {
             active_pin_idx.set(Some(idx));
             let c = &list[idx];
-            ctx.hovered_region
-                .set(Some(format!("{} ({}) — {}", c.name, c.code, c.primary_metric)));
+            ctx.hovered_region.set(Some(format!(
+                "{} ({}) — {}",
+                c.name, c.code, c.primary_metric
+            )));
         }
     };
 

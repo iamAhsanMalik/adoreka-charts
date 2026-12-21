@@ -205,7 +205,11 @@ pub fn format_number(val: f64) -> String {
         format!("{rounded}")
     } else if abs < 0.1 {
         let s = format!("{val:.3}");
-        if s == "-0.000" { "0.000".to_string() } else { s }
+        if s == "-0.000" {
+            "0.000".to_string()
+        } else {
+            s
+        }
     } else {
         let s = format!("{val:.1}");
         if s == "-0.0" { "0.0".to_string() } else { s }
