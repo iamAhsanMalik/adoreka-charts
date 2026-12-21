@@ -1,8 +1,9 @@
-//! GPUI-style preview window chrome and dedicated documentation pages
-//! mirroring `iamahsanmalik.github.io/dioxus-ui/`.
+//! Documentation pages powered by `dx-docs-kit`'s shared `PreviewWindow`,
+//! `CodeBlock`, `PropsTable`, and `PartsTable`.
 
 use dioxus::prelude::*;
 use dioxus_ui_charts::prelude::*;
+use dx_docs_kit::prelude::{CodeBlock, PartRow, PartsTable, PreviewWindow, PropsTable};
 
 use crate::docs_data::*;
 use crate::showcase::{
@@ -11,166 +12,17 @@ use crate::showcase::{
 };
 
 #[component]
-pub fn PreviewWindow(
-    title: &'static str,
-    code: &'static str,
-    #[props(default)] on_reset: Option<EventHandler<()>>,
-    children: Element,
-) -> Element {
-    let mut tab = use_signal(|| "preview");
-    let mut fullscreen = use_signal(|| false);
-
-    let is_code = *tab.read() == "code";
-    let is_fs = *fullscreen.read();
-
-    rsx! {
-        div {
-            class: if is_fs { "gpui-window gpui-window--fullscreen" } else { "gpui-window" },
-            tabindex: if is_fs { "0" } else { "-1" },
-            onkeydown: move |evt| {
-                if is_fs && evt.key() == Key::Named(NamedKey::Escape) {
-                    fullscreen.set(false);
-                }
-            },
-            div { class: "gpui-window-bar",
-                div { class: "gpui-window-left",
-                    div { class: "gpui-dots", "aria-hidden": "true",
-                        span { class: "gpui-dot gpui-dot--red" }
-                        span { class: "gpui-dot gpui-dot--yellow" }
-                        span { class: "gpui-dot gpui-dot--green" }
-                    }
-                    span { class: "gpui-window-title", "{title}" }
-                }
-                div { class: "gpui-window-actions",
-                    div {
-                        class: "gpui-tabs",
-                        role: "tablist",
-                        "aria-label": "Preview or Code",
-                        button {
-                            r#type: "button",
-                            role: "tab",
-                            class: "gpui-tab",
-                            "aria-selected": if !is_code { "true" } else { "false" },
-                            onclick: move |_| tab.set("preview"),
-                            "Preview"
-                        }
-                        button {
-                            r#type: "button",
-                            role: "tab",
-                            class: "gpui-tab",
-                            "aria-selected": if is_code { "true" } else { "false" },
-                            onclick: move |_| tab.set("code"),
-                            "Code"
-                        }
-                    }
-                    if let Some(reset_cb) = on_reset {
-                        button {
-                            r#type: "button",
-                            class: "gpui-icon-btn",
-                            title: "Reset demo state",
-                            onclick: move |_| reset_cb.call(()),
-                            "Reset"
-                        }
-                    }
-                    button {
-                        r#type: "button",
-                        class: "gpui-icon-btn",
-                        title: if is_fs { "Exit fullscreen (Esc)" } else { "Fullscreen preview" },
-                        "aria-pressed": if is_fs { "true" } else { "false" },
-                        onclick: move |_| {
-                            let next = !*fullscreen.read();
-                            fullscreen.set(next);
-                        },
-                        if is_fs { "Exit (Esc)" } else { "Expand" }
-                    }
-                }
-            }
-            div { class: "gpui-window-body",
-                if is_code {
-                    pre { class: "code-block",
-                        code { "{code}" }
-                    }
-                } else {
-                    {children}
-                }
-            }
-        }
-    }
-}
-
-#[component]
 pub fn DocHeader(eyebrow: &'static str, title: &'static str, lead: &'static str) -> Element {
     rsx! {
-        div { class: "doc-header",
-            span { class: "doc-eyebrow", "{eyebrow}" }
-            h1 { class: "doc-title", "{title}" }
-            p { class: "doc-lead", "{lead}" }
-        }
-    }
-}
-
-#[component]
-pub fn CodeBlock(title: &'static str, code: &'static str) -> Element {
-    rsx! {
-        div { class: "code-card",
-            div { class: "code-card-head", "{title}" }
-            pre { class: "code-block",
-                code { "{code}" }
+        div { class: "dx-component-header",
+            div { class: "dx-component-header-top",
+                div {
+                    span { class: "dx-kicker", "{eyebrow}" }
+                    h1 { class: "dx-h1", "{title}" }
+                }
+                code { class: "dx-cli-pill", "cargo add dioxus-ui-charts --features full" }
             }
-        }
-    }
-}
-
-#[component]
-pub fn PropsTable(rows: &'static [PropRow]) -> Element {
-    rsx! {
-        div { class: "doc-table-wrap",
-            table { class: "doc-table",
-                thead {
-                    tr {
-                        th { "Prop / Method" }
-                        th { "Type" }
-                        th { "Default" }
-                        th { "Description" }
-                    }
-                }
-                tbody {
-                    for row in rows.iter() {
-                        tr { key: "{row.name}",
-                            td { code { class: "inline-code", "{row.name}" } }
-                            td { code { class: "inline-code inline-code--type", "{row.ty}" } }
-                            td { code { class: "inline-code", "{row.default}" } }
-                            td { "{row.desc}" }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[component]
-pub fn PartsTable(rows: &'static [PartRow]) -> Element {
-    rsx! {
-        div { class: "doc-table-wrap",
-            table { class: "doc-table",
-                thead {
-                    tr {
-                        th { "Name" }
-                        th { "Role / Group" }
-                        th { "Description" }
-                    }
-                }
-                tbody {
-                    for row in rows.iter() {
-                        tr { key: "{row.name}",
-                            td { code { class: "inline-code", "{row.name}" } }
-                            td { span { class: "doc-pill", "{row.role}" } }
-                            td { "{row.desc}" }
-                        }
-                    }
-                }
-            }
+            p { class: "dx-lead", "{lead}" }
         }
     }
 }
@@ -178,27 +30,27 @@ pub fn PartsTable(rows: &'static [PartRow]) -> Element {
 #[component]
 pub fn TokensTable(rows: &'static [TokenRow]) -> Element {
     rsx! {
-        div { class: "doc-table-wrap",
-            table { class: "doc-table",
+        div { class: "kit-table-scroll",
+            table { class: "kit-api-table",
                 thead {
                     tr {
-                        th { "CSS Token" }
-                        th { "Dark" }
-                        th { "Light" }
-                        th { "Usage" }
+                        th { "CSS TOKEN" }
+                        th { "DARK" }
+                        th { "LIGHT" }
+                        th { "USAGE" }
                     }
                 }
                 tbody {
                     for row in rows.iter() {
                         tr { key: "{row.token}",
-                            td { code { class: "inline-code", "{row.token}" } }
+                            td { code { class: "kit-inline-code", "{row.token}" } }
                             td {
-                                span { class: "swatch", style: "background:{row.dark}", "aria-hidden": "true" }
-                                code { class: "inline-code", "{row.dark}" }
+                                span { class: "dx-token-swatch", style: "background:{row.dark}", "aria-hidden": "true" }
+                                code { class: "kit-inline-code", "{row.dark}" }
                             }
                             td {
-                                span { class: "swatch", style: "background:{row.light}", "aria-hidden": "true" }
-                                code { class: "inline-code", "{row.light}" }
+                                span { class: "dx-token-swatch", style: "background:{row.light}", "aria-hidden": "true" }
+                                code { class: "kit-inline-code", "{row.light}" }
                             }
                             td { "{row.usage}" }
                         }
@@ -212,20 +64,20 @@ pub fn TokensTable(rows: &'static [TokenRow]) -> Element {
 #[component]
 pub fn KeyTable(rows: &'static [KeyRow]) -> Element {
     rsx! {
-        div { class: "doc-table-wrap",
-            table { class: "doc-table",
+        div { class: "kit-table-scroll",
+            table { class: "kit-api-table",
                 thead {
                     tr {
-                        th { "Key" }
-                        th { "Scope" }
-                        th { "Behavior" }
+                        th { "KEY" }
+                        th { "SCOPE" }
+                        th { "BEHAVIOR" }
                     }
                 }
                 tbody {
                     for row in rows.iter() {
                         tr { key: "{row.key}",
-                            td { kbd { class: "kbd", "{row.key}" } }
-                            td { code { class: "inline-code", "{row.scope}" } }
+                            td { kbd { class: "dx-kbd", "{row.key}" } }
+                            td { code { class: "kit-inline-code", "{row.scope}" } }
                             td { "{row.behavior}" }
                         }
                     }
@@ -238,19 +90,19 @@ pub fn KeyTable(rows: &'static [KeyRow]) -> Element {
 #[component]
 pub fn InstallationView() -> Element {
     rsx! {
-        article { class: "doc-article",
+        article { class: "dx-doc-article",
             DocHeader {
-                eyebrow: "Getting Started",
+                eyebrow: "GETTING STARTED",
                 title: "Installation & Setup",
                 lead: "Two-crate architecture: pure-Rust adoreka-charts core + strictly headless dioxus-ui-charts primitives for Dioxus 0.8 (zero document::eval)."
             }
-            section { id: "install-crates", class: "doc-section",
-                h2 { "Crate Setup" }
-                p { "Add dioxus-ui-charts to your Cargo.toml. Enable the full feature to include all 15 ChartKinds alongside Flat and 3D Globe WorldMap primitives." }
+            section { id: "install-crates", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Crate Setup" }
+                p { class: "dx-p", "Add dioxus-ui-charts to your Cargo.toml. Enable the full feature to include all 15 ChartKinds alongside Flat and 3D Globe WorldMap primitives." }
                 CodeBlock { title: "Cargo.toml", code: CODE_INSTALL }
             }
-            section { id: "feature-flags", class: "doc-section",
-                h2 { "Feature Flags" }
+            section { id: "feature-flags", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Feature Flags" }
                 PartsTable {
                     rows: &[
                         PartRow { name: "svg (default)", role: "Core", desc: "Enables all 15 ChartKinds with pure-Rust SVG Scene IR, Legend, Tooltip, and SyncGroup." },
@@ -259,12 +111,12 @@ pub fn InstallationView() -> Element {
                     ]
                 }
             }
-            section { id: "first-chart", class: "doc-section",
-                h2 { "Your First Chart" }
+            section { id: "first-chart", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Your First Chart" }
                 CodeBlock { title: "src/main.rs", code: CODE_QUICKSTART }
             }
-            section { id: "dx-serve", class: "doc-section",
-                h2 { "Running Locally" }
+            section { id: "dx-serve", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Running Locally" }
                 CodeBlock {
                     title: "Terminal",
                     code: "dx serve --package preview --platform web\ncargo test --workspace --all-features\nRUSTDOCFLAGS=\"-Dwarnings\" cargo doc --workspace --no-deps --all-features"
@@ -277,23 +129,23 @@ pub fn InstallationView() -> Element {
 #[component]
 pub fn ThemingView() -> Element {
     rsx! {
-        article { class: "doc-article",
+        article { class: "dx-doc-article",
             DocHeader {
-                eyebrow: "Getting Started",
+                eyebrow: "GETTING STARTED",
                 title: "Theming & CSS Tokens",
                 lead: "Every chart and map primitive is 100% headless: style any surface, legend button, tooltip, or ocean fill with --dx-* CSS tokens and data-* selectors."
             }
-            section { id: "headless-model", class: "doc-section",
-                h2 { "Headless Styling Model" }
-                p { "No runtime CSS-in-JS or document::eval. Components expose semantic data-* state attributes and inherit --dx-* custom properties cleanly across light and dark modes." }
+            section { id: "headless-model", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Headless Styling Model" }
+                p { class: "dx-p", "No runtime CSS-in-JS or document::eval. Components expose semantic data-* state attributes and inherit --dx-* custom properties cleanly across light and dark modes." }
                 CodeBlock { title: "styles.css", code: CODE_THEMING }
             }
-            section { id: "css-tokens", class: "doc-section",
-                h2 { "CSS Custom Properties" }
+            section { id: "css-tokens", class: "dx-doc-section",
+                h2 { class: "dx-h2", "CSS Custom Properties" }
                 TokensTable { rows: CSS_TOKENS }
             }
-            section { id: "data-attrs", class: "doc-section",
-                h2 { "Data Attribute Hooks" }
+            section { id: "data-attrs", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Data Attribute Hooks" }
                 PartsTable {
                     rows: &[
                         PartRow { name: "[data-chart][data-kind=\"...\"]", role: "chart::Root", desc: "Targets specific chart kinds (stacked-area, bar, donut, candlestick, etc.)." },
@@ -309,7 +161,7 @@ pub fn ThemingView() -> Element {
 
 #[component]
 pub fn ChartCategoryView(
-    page: DocPage,
+    page_id: &'static str,
     show_values: ReadSignal<bool>,
     show_callouts: ReadSignal<bool>,
 ) -> Element {
@@ -320,26 +172,26 @@ pub fn ChartCategoryView(
     let velocity = use_signal(sample_velocity);
     let candles = use_signal(sample_candles);
 
-    let (title, lead, kind, code) = match page {
-        DocPage::ChartsArea => (
+    let (title, lead, kind, code) = match page_id {
+        "charts-area" => (
             "Area & Stacked Area",
             "Smooth or linear cumulative trends with automatic peak callouts, edge label alignment, and 100% expanded channel mix.",
             ChartKind::StackedArea,
             CODE_QUICKSTART,
         ),
-        DocPage::ChartsBar => (
+        "charts-bar" => (
             "Bar, Horizontal, Stacked & Diverging",
             "Vertical, horizontal, stacked, and zero-baseline diverging bar charts with accessible value labels.",
             ChartKind::DivergingBar,
             CODE_BAR,
         ),
-        DocPage::ChartsRadial => (
+        "charts-radial" => (
             "Pie, Donut & RadialBar",
             "Proportional slices and semi-circle KPI gauges with point-level chart::Legend toggles.",
             ChartKind::Donut,
             CODE_RADIAL,
         ),
-        DocPage::ChartsLine => (
+        "charts-line" => (
             "Line, Scatter & Sparkline",
             "Multi-series trend lines, correlation scatter plots, and compact KPI sparklines.",
             ChartKind::Line,
@@ -358,10 +210,10 @@ pub fn ChartCategoryView(
     let tick = *reset_tick.read();
 
     rsx! {
-        article { class: "doc-article",
-            DocHeader { eyebrow: "Chart Primitives", title: title, lead: lead }
-            section { id: "live-preview", class: "doc-section",
-                h2 { "Live Preview & Code" }
+        article { class: "dx-doc-article",
+            DocHeader { eyebrow: "COMPONENT", title: title, lead: lead }
+            section { id: "live-preview", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Preview" }
                 PreviewWindow {
                     title: title,
                     code: code,
@@ -431,12 +283,12 @@ pub fn ChartCategoryView(
                     }
                 }
             }
-            section { id: "anatomy", class: "doc-section",
-                h2 { "Component Anatomy" }
+            section { id: "anatomy", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Component Parts" }
                 PartsTable { rows: CHART_PARTS }
             }
-            section { id: "props-ref", class: "doc-section",
-                h2 { "Props Reference" }
+            section { id: "props-ref", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Props & API Reference" }
                 PropsTable { rows: CHART_ROOT_PROPS }
             }
         }
@@ -450,16 +302,16 @@ pub fn WorldMapDocView() -> Element {
     let tick = *reset_tick.read();
 
     rsx! {
-        article { class: "doc-article",
+        article { class: "dx-doc-article",
             DocHeader {
-                eyebrow: "Geo Visualization",
+                eyebrow: "COMPONENT",
                 title: "WorldMap (Flat & 3D Globe)",
                 lead: "Pure-Rust SVG world map supporting Equirectangular Flat and Orthographic 3D Globe projections, country search focus, drag rotation, auto-rotate, and pinned callouts."
             }
-            section { id: "worldmap-preview", class: "doc-section",
-                h2 { "Live Preview & Code" }
+            section { id: "worldmap-preview", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Preview" }
                 PreviewWindow {
-                    title: "world_map::Root — Interactive Globe & Flat Map",
+                    title: "WorldMap — Dioxus Charts",
                     code: CODE_WORLDMAP,
                     on_reset: Some(EventHandler::new(move |_| {
                         pinned.set(default_pinned_countries());
@@ -479,16 +331,16 @@ pub fn WorldMapDocView() -> Element {
                     }
                 }
             }
-            section { id: "worldmap-parts", class: "doc-section",
-                h2 { "Parts & Hooks" }
+            section { id: "worldmap-parts", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Component Parts" }
                 PartsTable { rows: WORLD_MAP_PARTS }
             }
-            section { id: "worldmap-props", class: "doc-section",
-                h2 { "Root Props" }
+            section { id: "worldmap-props", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Props & API Reference" }
                 PropsTable { rows: WORLD_MAP_ROOT_PROPS }
             }
-            section { id: "worldmap-methods", class: "doc-section",
-                h2 { "WorldMapContext Methods" }
+            section { id: "worldmap-methods", class: "dx-doc-section",
+                h2 { class: "dx-h2", "WorldMapContext Methods" }
                 PropsTable { rows: WORLD_MAP_METHODS }
             }
         }
@@ -498,22 +350,22 @@ pub fn WorldMapDocView() -> Element {
 #[component]
 pub fn ApiChartView() -> Element {
     rsx! {
-        article { class: "doc-article",
+        article { class: "dx-doc-article",
             DocHeader {
-                eyebrow: "API Reference",
+                eyebrow: "API REFERENCE",
                 title: "chart::* Reference",
                 lead: "Complete source-grounded reference for all 15 ChartKinds, compound parts, and chart::Root properties."
             }
-            section { id: "chart-kinds", class: "doc-section",
-                h2 { "All 15 ChartKinds" }
+            section { id: "chart-kinds", class: "dx-doc-section",
+                h2 { class: "dx-h2", "All 15 ChartKinds" }
                 PartsTable { rows: CHART_KINDS_TABLE }
             }
-            section { id: "chart-parts", class: "doc-section",
-                h2 { "Compound Parts" }
+            section { id: "chart-parts", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Component Parts" }
                 PartsTable { rows: CHART_PARTS }
             }
-            section { id: "chart-root-props", class: "doc-section",
-                h2 { "chart::Root Props" }
+            section { id: "chart-root-props", class: "dx-doc-section",
+                h2 { class: "dx-h2", "chart::Root Props" }
                 PropsTable { rows: CHART_ROOT_PROPS }
             }
         }
@@ -523,22 +375,22 @@ pub fn ApiChartView() -> Element {
 #[component]
 pub fn ApiWorldMapView() -> Element {
     rsx! {
-        article { class: "doc-article",
+        article { class: "dx-doc-article",
             DocHeader {
-                eyebrow: "API Reference",
+                eyebrow: "API REFERENCE",
                 title: "world_map::* Reference",
                 lead: "Complete API reference for world_map::Root, Canvas, Tooltip, and use_world_map() camera controls."
             }
-            section { id: "wm-parts", class: "doc-section",
-                h2 { "Compound Parts" }
+            section { id: "wm-parts", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Component Parts" }
                 PartsTable { rows: WORLD_MAP_PARTS }
             }
-            section { id: "wm-root-props", class: "doc-section",
-                h2 { "world_map::Root Props" }
+            section { id: "wm-root-props", class: "dx-doc-section",
+                h2 { class: "dx-h2", "world_map::Root Props" }
                 PropsTable { rows: WORLD_MAP_ROOT_PROPS }
             }
-            section { id: "wm-context", class: "doc-section",
-                h2 { "use_world_map() Methods" }
+            section { id: "wm-context", class: "dx-doc-section",
+                h2 { class: "dx-h2", "use_world_map() Methods" }
                 PropsTable { rows: WORLD_MAP_METHODS }
             }
         }
@@ -548,22 +400,22 @@ pub fn ApiWorldMapView() -> Element {
 #[component]
 pub fn ApiSyncView() -> Element {
     rsx! {
-        article { class: "doc-article",
+        article { class: "dx-doc-article",
             DocHeader {
-                eyebrow: "API Reference",
+                eyebrow: "API REFERENCE",
                 title: "SyncGroup & Hooks",
                 lead: "Link hover and keyboard focus across sibling charts with zero boilerplate using chart::SyncGroup and typed context hooks."
             }
-            section { id: "sync-overview", class: "doc-section",
-                h2 { "Cross-Chart SyncGroup" }
-                p { "Wrap any number of chart::Root components inside chart::SyncGroup {{ enabled: true, .. }}. Hovering or arrow-keying a category label (e.g. \"Mar\") automatically highlights the matching category in every sibling chart." }
+            section { id: "sync-overview", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Cross-Chart SyncGroup" }
+                p { class: "dx-p", "Wrap any number of chart::Root components inside chart::SyncGroup {{ enabled: true, .. }}. Hovering or arrow-keying a category label (e.g. \"Mar\") automatically highlights the matching category in every sibling chart." }
             }
-            section { id: "sync-code", class: "doc-section",
-                h2 { "Usage Example" }
+            section { id: "sync-code", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Usage Example" }
                 CodeBlock { title: "SyncGroup Example", code: CODE_SYNCGROUP }
             }
-            section { id: "hooks-table", class: "doc-section",
-                h2 { "Context Hooks" }
+            section { id: "hooks-table", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Context Hooks" }
                 PartsTable { rows: HOOKS_ROWS }
             }
         }
@@ -573,22 +425,22 @@ pub fn ApiSyncView() -> Element {
 #[component]
 pub fn AccessibilityView() -> Element {
     rsx! {
-        article { class: "doc-article",
+        article { class: "dx-doc-article",
             DocHeader {
-                eyebrow: "API Reference",
+                eyebrow: "API REFERENCE",
                 title: "Accessibility & ARIA",
                 lead: "Verified against WCAG 2.1 AA with Axe-core across Chromium, Firefox, and WebKit — zero critical or serious violations."
             }
-            section { id: "wcag-summary", class: "doc-section",
-                h2 { "WCAG 2.1 AA Compliance" }
-                p { "All interactive canvases are keyboard-focusable (tabindex=\"0\"), tooltips announce updates through aria-live=\"polite\" status regions, and legend toggles expose aria-pressed while preventing all series from being hidden simultaneously." }
+            section { id: "wcag-summary", class: "dx-doc-section",
+                h2 { class: "dx-h2", "WCAG 2.1 AA Compliance" }
+                p { class: "dx-p", "All interactive canvases are keyboard-focusable (tabindex=\"0\"), tooltips announce updates through aria-live=\"polite\" status regions, and legend toggles expose aria-pressed while preventing all series from being hidden simultaneously." }
             }
-            section { id: "keyboard-nav", class: "doc-section",
-                h2 { "Keyboard Shortcuts" }
+            section { id: "keyboard-nav", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Keyboard Shortcuts" }
                 KeyTable { rows: KEYBOARD_ROWS }
             }
-            section { id: "aria-roles", class: "doc-section",
-                h2 { "ARIA & Live Regions" }
+            section { id: "aria-roles", class: "dx-doc-section",
+                h2 { class: "dx-h2", "ARIA & Live Regions" }
                 PartsTable {
                     rows: &[
                         PartRow { name: "role=\"figure\" + tabindex=\"0\"", role: "Canvas", desc: "Makes every chart and map reachable via Tab and navigable via Arrow/Home/End keys." },

@@ -5,7 +5,7 @@ use dioxus::prelude::*;
 use dioxus_ui_charts::prelude::*;
 
 use crate::docs_data::*;
-use crate::docs_views::{PartsTable, PreviewWindow, PropsTable};
+use dx_docs_kit::prelude::{PartsTable, PreviewWindow, PropsTable};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ChartSuite {
@@ -447,7 +447,7 @@ pub fn OverviewShowcase(
     show_values: ReadSignal<bool>,
     show_callouts: ReadSignal<bool>,
     sync_enabled: ReadSignal<bool>,
-    on_navigate: EventHandler<DocPage>,
+    on_navigate: EventHandler<&'static str>,
 ) -> Element {
     let mut active_suite = use_signal(|| ChartSuite::All);
     let mut pinned_countries = use_signal(default_pinned_countries);
@@ -633,33 +633,33 @@ pub fn OverviewShowcase(
     let wm_tick = *map_reset_tick.read();
 
     rsx! {
-        div { class: "doc-article",
-            section { id: "overview-hero", class: "overview-hero",
-                span { class: "doc-eyebrow", "dioxus-ui-charts · v0.1.0 · Dioxus 0.8" }
-                h1 { class: "doc-title", "Headless Charting & 3D WorldMap Primitives" }
-                p { class: "doc-lead",
+        div { class: "dx-doc-article",
+            section { id: "overview-hero", class: "dx-component-header",
+                span { class: "dx-kicker", "dioxus-ui-charts · v0.1.0 · Dioxus 0.8" }
+                h1 { class: "dx-h1", "Headless Charting & 3D WorldMap Primitives" }
+                p { class: "dx-lead",
                     "Pure-Rust SVG Scene IR core (adoreka-charts) paired with strictly headless compound Dioxus 0.8 primitives — zero document::eval, all 15 ChartKinds, SyncGroup, WCAG 2.1 AA keyboard navigation, and Flat / 3D Globe WorldMap."
                 }
                 div { class: "overview-cta-row",
                     button {
                         r#type: "button",
-                        class: "btn btn--primary",
-                        onclick: move |_| on_navigate.call(DocPage::Installation),
+                        class: "dx-btn-primary",
+                        onclick: move |_| on_navigate.call("installation"),
                         "Get Started"
                     }
                     button {
                         r#type: "button",
                         class: "btn",
-                        onclick: move |_| on_navigate.call(DocPage::ApiChart),
+                        onclick: move |_| on_navigate.call("api-chart"),
                         "Explore API Reference"
                     }
-                    code { class: "install-pill", "cargo add dioxus-ui-charts --features full" }
+                    code { class: "dx-cli-pill", "cargo add dioxus-ui-charts --features full" }
                 }
             }
 
-            section { id: "world-map-demo", class: "doc-section", "aria-label": "Global Sales World Map",
+            section { id: "world-map-demo", class: "dx-doc-section", "aria-label": "Global Sales World Map",
                 PreviewWindow {
-                    title: "world_map::Root — Flat & 3D Globe Showcase",
+                    title: "WorldMap — Dioxus Charts",
                     code: CODE_WORLDMAP,
                     on_reset: Some(EventHandler::new(move |_| {
                         pinned_countries.set(default_pinned_countries());
@@ -680,10 +680,10 @@ pub fn OverviewShowcase(
                 }
             }
 
-            section { id: "charts-showcase", class: "doc-section",
+            section { id: "charts-showcase", class: "dx-doc-section",
                 div { class: "section-head-row",
-                    h2 { "All 15 ChartKinds Showcase" }
-                    span { class: "doc-pill", "SVG Scene IR · Headless" }
+                    h2 { class: "dx-h2", "All 15 ChartKinds Showcase" }
+                    span { class: "dx-role-pill", "SVG Scene IR · Headless" }
                 }
                 div {
                     class: "suite-tabs",
@@ -1039,13 +1039,13 @@ pub fn OverviewShowcase(
                 }
             }
 
-            section { id: "quick-api", class: "doc-section",
+            section { id: "quick-api", class: "dx-doc-section",
                 div { class: "section-head-row",
-                    h2 { "Quick API Reference" }
+                    h2 { class: "dx-h2", "Quick API Reference" }
                     button {
                         r#type: "button",
                         class: "btn",
-                        onclick: move |_| on_navigate.call(DocPage::ApiChart),
+                        onclick: move |_| on_navigate.call("api-chart"),
                         "Full API Docs →"
                     }
                 }

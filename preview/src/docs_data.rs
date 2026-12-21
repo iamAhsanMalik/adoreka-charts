@@ -1,51 +1,7 @@
-//! Source-grounded API reference data, code snippets, and TOC metadata
-//! for the `dioxus-ui`-style documentation site.
+//! Source-grounded API reference data, navigation entries, and code snippets
+//! powered by `dx-docs-kit`.
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum DocPage {
-    Overview,
-    Installation,
-    Theming,
-    ChartsArea,
-    ChartsBar,
-    ChartsRadial,
-    ChartsLine,
-    ChartsFinancial,
-    WorldMapDoc,
-    ApiChart,
-    ApiWorldMap,
-    ApiSync,
-    Accessibility,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct NavItem {
-    pub page: DocPage,
-    pub label: &'static str,
-    pub group: &'static str,
-    pub badge: Option<&'static str>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct TocItem {
-    pub id: &'static str,
-    pub label: &'static str,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct PropRow {
-    pub name: &'static str,
-    pub ty: &'static str,
-    pub default: &'static str,
-    pub desc: &'static str,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct PartRow {
-    pub name: &'static str,
-    pub role: &'static str,
-    pub desc: &'static str,
-}
+use dx_docs_kit::prelude::{NavEntry, PartRow, PropRow, SnapshotStat, TocEntry};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct TokenRow {
@@ -69,227 +25,242 @@ pub const NAV_GROUPS: &[&str] = &[
     "API Reference",
 ];
 
-pub const NAV_ITEMS: &[NavItem] = &[
-    NavItem {
-        page: DocPage::Overview,
+pub const NAV_ITEMS: &[NavEntry] = &[
+    NavEntry {
+        id: "overview",
         label: "Overview & Showcase",
         group: "Getting Started",
         badge: Some("15+1"),
     },
-    NavItem {
-        page: DocPage::Installation,
+    NavEntry {
+        id: "installation",
         label: "Installation & Setup",
         group: "Getting Started",
         badge: None,
     },
-    NavItem {
-        page: DocPage::Theming,
+    NavEntry {
+        id: "theming",
         label: "Theming & CSS Tokens",
         group: "Getting Started",
         badge: None,
     },
-    NavItem {
-        page: DocPage::ChartsArea,
+    NavEntry {
+        id: "charts-area",
         label: "Area & Stacked Area",
         group: "Chart Primitives",
         badge: Some("3"),
     },
-    NavItem {
-        page: DocPage::ChartsBar,
+    NavEntry {
+        id: "charts-bar",
         label: "Bar & Diverging Bar",
         group: "Chart Primitives",
         badge: Some("4"),
     },
-    NavItem {
-        page: DocPage::ChartsRadial,
+    NavEntry {
+        id: "charts-radial",
         label: "Pie, Donut & Radial",
         group: "Chart Primitives",
         badge: Some("3"),
     },
-    NavItem {
-        page: DocPage::ChartsLine,
+    NavEntry {
+        id: "charts-line",
         label: "Line, Scatter & Sparkline",
         group: "Chart Primitives",
         badge: Some("3"),
     },
-    NavItem {
-        page: DocPage::ChartsFinancial,
+    NavEntry {
+        id: "charts-financial",
         label: "Radar & Candlestick",
         group: "Chart Primitives",
         badge: Some("2"),
     },
-    NavItem {
-        page: DocPage::WorldMapDoc,
+    NavEntry {
+        id: "world-map",
         label: "WorldMap (Flat & 3D)",
         group: "Geo Visualization",
         badge: Some("3D"),
     },
-    NavItem {
-        page: DocPage::ApiChart,
+    NavEntry {
+        id: "api-chart",
         label: "chart::* Reference",
         group: "API Reference",
         badge: None,
     },
-    NavItem {
-        page: DocPage::ApiWorldMap,
+    NavEntry {
+        id: "api-world-map",
         label: "world_map::* Reference",
         group: "API Reference",
         badge: None,
     },
-    NavItem {
-        page: DocPage::ApiSync,
+    NavEntry {
+        id: "api-sync",
         label: "SyncGroup & Hooks",
         group: "API Reference",
         badge: None,
     },
-    NavItem {
-        page: DocPage::Accessibility,
+    NavEntry {
+        id: "accessibility",
         label: "Accessibility & ARIA",
         group: "API Reference",
         badge: Some("AA"),
     },
 ];
 
-pub fn toc_for(page: DocPage) -> &'static [TocItem] {
-    match page {
-        DocPage::Overview => &[
-            TocItem {
+pub const SNAPSHOT_STATS: &[SnapshotStat] = &[
+    SnapshotStat {
+        label: "ChartKinds",
+        value: "15",
+    },
+    SnapshotStat {
+        label: "WorldMap",
+        value: "Flat + 3D",
+    },
+    SnapshotStat {
+        label: "document::eval",
+        value: "0",
+    },
+    SnapshotStat {
+        label: "Dioxus",
+        value: "0.8",
+    },
+];
+
+pub fn toc_for(id: &str) -> &'static [TocEntry] {
+    match id {
+        "overview" => &[
+            TocEntry {
                 id: "overview-hero",
                 label: "Overview",
             },
-            TocItem {
+            TocEntry {
                 id: "world-map-demo",
                 label: "WorldMap Showcase",
             },
-            TocItem {
+            TocEntry {
                 id: "charts-showcase",
                 label: "All 15 ChartKinds",
             },
-            TocItem {
+            TocEntry {
                 id: "quick-api",
                 label: "Quick API Reference",
             },
         ],
-        DocPage::Installation => &[
-            TocItem {
+        "installation" => &[
+            TocEntry {
                 id: "install-crates",
                 label: "Crate Setup",
             },
-            TocItem {
+            TocEntry {
                 id: "feature-flags",
                 label: "Feature Flags",
             },
-            TocItem {
+            TocEntry {
                 id: "first-chart",
                 label: "Your First Chart",
             },
-            TocItem {
+            TocEntry {
                 id: "dx-serve",
                 label: "Running Locally",
             },
         ],
-        DocPage::Theming => &[
-            TocItem {
+        "theming" => &[
+            TocEntry {
                 id: "headless-model",
                 label: "Headless Styling Model",
             },
-            TocItem {
+            TocEntry {
                 id: "css-tokens",
                 label: "CSS Custom Properties",
             },
-            TocItem {
+            TocEntry {
                 id: "data-attrs",
                 label: "Data Attribute Hooks",
             },
         ],
-        DocPage::ChartsArea
-        | DocPage::ChartsBar
-        | DocPage::ChartsRadial
-        | DocPage::ChartsLine
-        | DocPage::ChartsFinancial => &[
-            TocItem {
+        "charts-area" | "charts-bar" | "charts-radial" | "charts-line" | "charts-financial" => &[
+            TocEntry {
                 id: "live-preview",
-                label: "Live Preview & Code",
+                label: "Preview",
             },
-            TocItem {
+            TocEntry {
                 id: "anatomy",
-                label: "Component Anatomy",
+                label: "Component Parts",
             },
-            TocItem {
+            TocEntry {
                 id: "props-ref",
-                label: "Props Reference",
+                label: "Props & API Reference",
             },
         ],
-        DocPage::WorldMapDoc => &[
-            TocItem {
+        "world-map" => &[
+            TocEntry {
                 id: "worldmap-preview",
-                label: "Live Preview & Code",
+                label: "Preview",
             },
-            TocItem {
+            TocEntry {
                 id: "worldmap-parts",
-                label: "Parts & Hooks",
+                label: "Component Parts",
             },
-            TocItem {
+            TocEntry {
                 id: "worldmap-props",
-                label: "Root Props",
+                label: "Props & API Reference",
             },
-            TocItem {
+            TocEntry {
                 id: "worldmap-methods",
                 label: "WorldMapContext Methods",
             },
         ],
-        DocPage::ApiChart => &[
-            TocItem {
+        "api-chart" => &[
+            TocEntry {
                 id: "chart-kinds",
                 label: "All 15 ChartKinds",
             },
-            TocItem {
+            TocEntry {
                 id: "chart-parts",
-                label: "Compound Parts",
+                label: "Component Parts",
             },
-            TocItem {
+            TocEntry {
                 id: "chart-root-props",
                 label: "chart::Root Props",
             },
         ],
-        DocPage::ApiWorldMap => &[
-            TocItem {
+        "api-world-map" => &[
+            TocEntry {
                 id: "wm-parts",
-                label: "Compound Parts",
+                label: "Component Parts",
             },
-            TocItem {
+            TocEntry {
                 id: "wm-root-props",
                 label: "world_map::Root Props",
             },
-            TocItem {
+            TocEntry {
                 id: "wm-context",
                 label: "use_world_map() Methods",
             },
         ],
-        DocPage::ApiSync => &[
-            TocItem {
+        "api-sync" => &[
+            TocEntry {
                 id: "sync-overview",
                 label: "Cross-Chart SyncGroup",
             },
-            TocItem {
+            TocEntry {
                 id: "sync-code",
                 label: "Usage Example",
             },
-            TocItem {
+            TocEntry {
                 id: "hooks-table",
                 label: "Context Hooks",
             },
         ],
-        DocPage::Accessibility => &[
-            TocItem {
+        _ => &[
+            TocEntry {
                 id: "wcag-summary",
                 label: "WCAG 2.1 AA Compliance",
             },
-            TocItem {
+            TocEntry {
                 id: "keyboard-nav",
                 label: "Keyboard Shortcuts",
             },
-            TocItem {
+            TocEntry {
                 id: "aria-roles",
                 label: "ARIA & Live Regions",
             },
@@ -379,27 +350,27 @@ pub const CHART_PARTS: &[PartRow] = &[
     PartRow {
         name: "chart::SyncGroup",
         role: "Context provider",
-        desc: "Coordinates shared active_label across multiple sibling chart::Root instances when enabled: true.",
+        desc: "Coordinates shared active_label across multiple sibling chart::Root instances.",
     },
     PartRow {
         name: "chart::Root",
         role: "data-chart container",
-        desc: "Owns ChartKind, series/candles, layout flags, and provides ChartContext to child parts.",
+        desc: "Owns ChartKind, series/candles, layout flags, and provides ChartContext.",
     },
     PartRow {
         name: "chart::Legend",
         role: "group / aria-pressed",
-        desc: "Interactive toggle buttons for series (or slices on Pie/Donut/RadialBar); guards last visible series.",
+        desc: "Interactive toggle buttons for series (or slices on Pie/Donut/RadialBar).",
     },
     PartRow {
         name: "chart::Canvas",
         role: "figure / tabindex=0",
-        desc: "Renders pure-Rust SVG Scene IR, hit zones, peak callouts, and handles pointer + keyboard events.",
+        desc: "Renders pure-Rust SVG Scene IR, hit zones, peak callouts, and keyboard nav.",
     },
     PartRow {
         name: "chart::Tooltip",
         role: "status / aria-live=polite",
-        desc: "Headless active-point readout with category label, series values, rank badge, and optional total.",
+        desc: "Headless active-point readout with category label, values, rank badge, and total.",
     },
 ];
 
@@ -471,22 +442,10 @@ pub const CHART_ROOT_PROPS: &[PropRow] = &[
         desc: "Renders RadialBar as a 180-degree semi-circle gauge.",
     },
     PropRow {
-        name: "renderer / canvas_threshold",
-        ty: "RendererMode / usize",
-        default: "Auto / 1500",
-        desc: "Controls SVG vs high-density rendering strategy.",
-    },
-    PropRow {
         name: "tooltip_mode / tooltip_indicator",
         ty: "TooltipMode / TooltipIndicator",
         default: "Default",
-        desc: "Configures tooltip aggregation and swatch shape (Dot, Line, Dashed).",
-    },
-    PropRow {
-        name: "show_tooltip_total / hide_tooltip_label",
-        ty: "bool",
-        default: "true / false",
-        desc: "Displays sum row or hides category header inside chart::Tooltip.",
+        desc: "Configures tooltip aggregation and swatch shape.",
     },
 ];
 
@@ -499,12 +458,12 @@ pub const WORLD_MAP_PARTS: &[PartRow] = &[
     PartRow {
         name: "world_map::Canvas",
         role: "figure / tabindex=0",
-        desc: "Renders Equirectangular Flat or Orthographic 3D Globe SVG landmasses, graticule, and callout connectors.",
+        desc: "Renders Equirectangular Flat or Orthographic 3D Globe SVG landmasses and callouts.",
     },
     PartRow {
         name: "world_map::Tooltip",
         role: "status / aria-live=polite",
-        desc: "Displays hovered or keyboard-focused region metrics when show_country_on_hover is enabled.",
+        desc: "Displays hovered or keyboard-focused region metrics when hover is enabled.",
     },
 ];
 
@@ -596,38 +555,32 @@ pub const CSS_TOKENS: &[TokenRow] = &[
     TokenRow {
         token: "--dx-bg",
         dark: "#09090b",
-        light: "#f8fafc",
+        light: "#ffffff",
         usage: "Page background surface",
     },
     TokenRow {
         token: "--dx-surface",
-        dark: "#111114",
-        light: "#ffffff",
+        dark: "#101013",
+        light: "#fafafa",
         usage: "Card and panel fill",
     },
     TokenRow {
         token: "--dx-fg",
         dark: "#fafafa",
-        light: "#0f172a",
+        light: "#09090b",
         usage: "Primary text & SVG labels",
     },
     TokenRow {
         token: "--dx-muted",
-        dark: "#a1a1aa",
-        light: "#475569",
+        dark: "#8b8b96",
+        light: "#52525b",
         usage: "Secondary copy & axis ticks",
     },
     TokenRow {
         token: "--dx-accent",
-        dark: "#4f46e5",
-        light: "#4338ca",
+        dark: "#5e6ad2",
+        light: "#4f46e5",
         usage: "Active tabs, focus rings, pins",
-    },
-    TokenRow {
-        token: "--dx-chart-grid",
-        dark: "#e4e4e7",
-        light: "#0f172a",
-        usage: "Gridlines (applied with low opacity)",
     },
     TokenRow {
         token: "--dx-map-ocean",
@@ -771,8 +724,8 @@ pub const CODE_SYNCGROUP: &str = r##"chart::SyncGroup {
 
 pub const CODE_THEMING: &str = r##"/* Customize via CSS custom properties & data-* hooks */
 :root {
-  --dx-accent: #4f46e5;
-  --dx-chart-surface: #111114;
+  --dx-accent: #5e6ad2;
+  --dx-chart-surface: #101013;
   --dx-map-ocean: #0b1220;
   --dx-map-land: #1e293b;
 }
@@ -780,9 +733,4 @@ pub const CODE_THEMING: &str = r##"/* Customize via CSS custom properties & data
 [data-chart-legend-item][data-hidden="true"] {
   opacity: 0.45;
   text-decoration: line-through;
-}
-
-[data-chart-tooltip][data-active="true"] {
-  border: 1px solid var(--dx-border);
-  background: var(--dx-tooltip-bg);
 }"##;

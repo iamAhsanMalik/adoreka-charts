@@ -966,6 +966,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
+name = "dx-docs-kit"
+version = "0.1.0"
+source = "git+https://github.com/iamAhsanMalik/docs-kit?branch=main#4a2b92c36070c578697616c32caeb2bd8881ea0c"
+dependencies = [
+ "dioxus",
+]
+
+[[package]]
 name = "dx-env"
 version = "0.8.0-alpha.4"
 source = "git+https://github.com/DioxusLabs/dioxus?rev=d2a18ae3dc7a4cf51ed684e074e38590a46334ee#d2a18ae3dc7a4cf51ed684e074e38590a46334ee"
@@ -2026,6 +2034,7 @@ version = "0.1.0"
 dependencies = [
  "dioxus",
  "dioxus-ui-charts",
+ "dx-docs-kit",
 ]
 
 [[package]]
