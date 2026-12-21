@@ -1,5 +1,5 @@
-//! Documentation pages powered by `dx-docs-kit`'s shared `PreviewWindow`,
-//! `CodeBlock`, `PropsTable`, and `PartsTable`.
+//! Base UI-inspired documentation pages powered by `dx-docs-kit`'s shared
+//! `PreviewWindow`, `CodeBlock`, `PropsTable`, and `PartsTable`.
 
 use dioxus::prelude::*;
 use dioxus_ui_charts::prelude::*;
@@ -23,6 +23,34 @@ pub fn DocHeader(eyebrow: &'static str, title: &'static str, lead: &'static str)
                 code { class: "dx-cli-pill", "cargo add dioxus-ui-charts --features full" }
             }
             p { class: "dx-lead", "{lead}" }
+        }
+    }
+}
+
+#[component]
+pub fn DataAttrsTable(rows: &'static [DataAttrRow]) -> Element {
+    rsx! {
+        div { class: "kit-table-scroll",
+            table { class: "kit-api-table",
+                thead {
+                    tr {
+                        th { "ATTRIBUTE" }
+                        th { "VALUES" }
+                        th { "ELEMENT" }
+                        th { "DESCRIPTION" }
+                    }
+                }
+                tbody {
+                    for row in rows.iter() {
+                        tr { key: "{row.attr}",
+                            td { code { class: "kit-inline-code", "{row.attr}" } }
+                            td { code { class: "kit-inline-code", "{row.values}" } }
+                            td { code { class: "kit-inline-code", "{row.target}" } }
+                            td { "{row.desc}" }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -107,8 +135,30 @@ pub fn InstallationView() -> Element {
                     rows: &[
                         PartRow { name: "svg (default)", role: "Core", desc: "Enables all 15 ChartKinds with pure-Rust SVG Scene IR, Legend, Tooltip, and SyncGroup." },
                         PartRow { name: "world-map", role: "Geo", desc: "Enables world_map::Root, Canvas, Tooltip, Equirectangular Flat, and Orthographic 3D Globe." },
-                        PartRow { name: "full", role: "Bundle", desc: "Activates both svg and world-map for complete visualization coverage." },
+                        PartRow { name: "serde", role: "Data", desc: "Derives Serialize and Deserialize on core data and scene types." },
+                        PartRow { name: "full", role: "Bundle", desc: "Activates svg, world-map, and serde for complete visualization coverage." },
                     ]
+                }
+            }
+            section { id: "perf-arch", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Performance Architecture" }
+                div { class: "dx-perf-grid",
+                    div { class: "dx-perf-card",
+                        strong { "Memo<Rc<SceneIr>>" }
+                        p { "Chart geometry compiles once per data/config change and shares an Rc pointer, making pointer/keyboard reads O(1) with zero deep clones." }
+                    }
+                    div { class: "dx-perf-card",
+                        strong { "Isolated ChartHoverOverlay" }
+                        p { "Hover crosshairs, active dots, and idle peak callouts live in a dedicated child component so pointer movement never re-renders static SVG paths." }
+                    }
+                    div { class: "dx-perf-card",
+                        strong { "O(log N) Binary Search" }
+                        p { "CartesianX and CartesianY hit-testing uses partition_point binary search on sorted buckets instead of linear scans." }
+                    }
+                    div { class: "dx-perf-card",
+                        strong { "Zero Idle Map Timers" }
+                        p { "WorldMap auto_rotate defaults to false (WCAG 2.2.2) and cancels its wasm32 rotation timer immediately when paused, dragging, or in Flat view." }
+                    }
                 }
             }
             section { id: "first-chart", class: "dx-doc-section",
@@ -133,11 +183,11 @@ pub fn ThemingView() -> Element {
             DocHeader {
                 eyebrow: "GETTING STARTED",
                 title: "Theming & CSS Tokens",
-                lead: "Every chart and map primitive is 100% headless: style any surface, legend button, tooltip, or ocean fill with --dx-* CSS tokens and data-* selectors."
+                lead: "Every chart and map primitive is 100% headless: style any surface, mark, candlestick, legend button, tooltip, or ocean fill with --dx-* CSS tokens and data-* selectors."
             }
             section { id: "headless-model", class: "dx-doc-section",
                 h2 { class: "dx-h2", "Headless Styling Model" }
-                p { class: "dx-p", "No runtime CSS-in-JS or document::eval. Components expose semantic data-* state attributes and inherit --dx-* custom properties cleanly across light and dark modes." }
+                p { class: "dx-p", "No runtime CSS-in-JS or document::eval. Components expose semantic data-* state attributes, SVG data-part hooks, and --dx-* custom properties cleanly across light and dark modes." }
                 CodeBlock { title: "styles.css", code: CODE_THEMING }
             }
             section { id: "css-tokens", class: "dx-doc-section",
@@ -145,15 +195,10 @@ pub fn ThemingView() -> Element {
                 TokensTable { rows: CSS_TOKENS }
             }
             section { id: "data-attrs", class: "dx-doc-section",
-                h2 { class: "dx-h2", "Data Attribute Hooks" }
-                PartsTable {
-                    rows: &[
-                        PartRow { name: "[data-chart][data-kind=\"...\"]", role: "chart::Root", desc: "Targets specific chart kinds (stacked-area, bar, donut, candlestick, etc.)." },
-                        PartRow { name: "[data-chart-legend-item][data-hidden=\"true\"]", role: "chart::Legend", desc: "Styles hidden series buttons while keeping keyboard focus intact." },
-                        PartRow { name: "[data-chart-tooltip][data-active=\"true\"]", role: "chart::Tooltip", desc: "Visible only when pointer hover or keyboard navigation activates a point." },
-                        PartRow { name: "[data-world-map][data-hover-enabled]", role: "world_map::Root", desc: "Reflects whether region hover tooltips are currently active." },
-                    ]
-                }
+                h2 { class: "dx-h2", "Data Attributes" }
+                p { class: "dx-p", "Chart primitives (`chart::*`) and geospatial primitives (`world_map::*`) expose stable `data-*` hooks:" }
+                DataAttrsTable { rows: CHART_DATA_ATTRS }
+                DataAttrsTable { rows: WORLD_MAP_DATA_ATTRS }
             }
         }
     }
@@ -175,7 +220,7 @@ pub fn ChartCategoryView(
     let (title, lead, kind, code) = match page_id {
         "charts-area" => (
             "Area & Stacked Area",
-            "Smooth or linear cumulative trends with automatic peak callouts, edge label alignment, and 100% expanded channel mix.",
+            "Seam-free monotone or linear cumulative trends with automatic peak callouts, NaN gap splitting, and 100% expanded channel mix.",
             ChartKind::StackedArea,
             CODE_QUICKSTART,
         ),
@@ -193,13 +238,13 @@ pub fn ChartCategoryView(
         ),
         "charts-line" => (
             "Line, Scatter & Sparkline",
-            "Multi-series trend lines, correlation scatter plots, and compact KPI sparklines.",
+            "Multi-series trend lines with NaN gap splitting, category-indexed scatter plots, and compact KPI sparklines.",
             ChartKind::Line,
             CODE_SYNCGROUP,
         ),
         _ => (
             "Radar & Candlestick",
-            "Multi-axis polar radar webs and financial OHLC candlesticks with Y-axis gridlines and close labels.",
+            "Multi-axis polar radar webs and financial OHLC candlesticks with CSS-token bullish/bearish theming.",
             ChartKind::Candlestick,
             CODE_FINANCIAL,
         ),
@@ -284,12 +329,22 @@ pub fn ChartCategoryView(
                 }
             }
             section { id: "anatomy", class: "dx-doc-section",
-                h2 { class: "dx-h2", "Component Parts" }
+                h2 { class: "dx-h2", "Anatomy & Parts" }
+                p { class: "dx-p", "Compose chart primitives declaratively in any order inside chart::Root. Static geometry stays memoized while ChartHoverOverlay and chart::Tooltip react independently." }
+                CodeBlock { title: "Anatomy", code: CHART_ANATOMY }
                 PartsTable { rows: CHART_PARTS }
             }
             section { id: "props-ref", class: "dx-doc-section",
-                h2 { class: "dx-h2", "Props & API Reference" }
+                h2 { class: "dx-h2", "Props Reference" }
                 PropsTable { rows: CHART_ROOT_PROPS }
+            }
+            section { id: "data-attributes", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Data Attributes" }
+                DataAttrsTable { rows: CHART_DATA_ATTRS }
+            }
+            section { id: "css-variables", class: "dx-doc-section",
+                h2 { class: "dx-h2", "CSS Variables" }
+                TokensTable { rows: CSS_TOKENS }
             }
         }
     }
@@ -306,7 +361,7 @@ pub fn WorldMapDocView() -> Element {
             DocHeader {
                 eyebrow: "COMPONENT",
                 title: "WorldMap (Flat & 3D Globe)",
-                lead: "Pure-Rust SVG world map supporting Equirectangular Flat and Orthographic 3D Globe projections, country search focus, drag rotation, auto-rotate, and pinned callouts."
+                lead: "Pure-Rust SVG world map supporting Equirectangular Flat and Orthographic 3D Globe projections, continent landmasses, country search focus, drag rotation, opt-in auto-rotate, and pinned callouts."
             }
             section { id: "worldmap-preview", class: "dx-doc-section",
                 h2 { class: "dx-h2", "Preview" }
@@ -322,7 +377,7 @@ pub fn WorldMapDocView() -> Element {
                         world_map::Root {
                             initial_projection: MapProjection::Globe,
                             show_country_on_hover: true,
-                            auto_rotate: true,
+                            auto_rotate: false,
                             pinned_callouts: pinned,
                             WorldMapControls { pinned: pinned }
                             world_map::Canvas {}
@@ -332,12 +387,17 @@ pub fn WorldMapDocView() -> Element {
                 }
             }
             section { id: "worldmap-parts", class: "dx-doc-section",
-                h2 { class: "dx-h2", "Component Parts" }
+                h2 { class: "dx-h2", "Anatomy & Parts" }
+                CodeBlock { title: "Anatomy", code: WORLD_MAP_ANATOMY }
                 PartsTable { rows: WORLD_MAP_PARTS }
             }
             section { id: "worldmap-props", class: "dx-doc-section",
-                h2 { class: "dx-h2", "Props & API Reference" }
+                h2 { class: "dx-h2", "Props Reference" }
                 PropsTable { rows: WORLD_MAP_ROOT_PROPS }
+            }
+            section { id: "worldmap-attrs", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Data Attributes" }
+                DataAttrsTable { rows: WORLD_MAP_DATA_ATTRS }
             }
             section { id: "worldmap-methods", class: "dx-doc-section",
                 h2 { class: "dx-h2", "WorldMapContext Methods" }
@@ -354,19 +414,24 @@ pub fn ApiChartView() -> Element {
             DocHeader {
                 eyebrow: "API REFERENCE",
                 title: "chart::* Reference",
-                lead: "Complete source-grounded reference for all 15 ChartKinds, compound parts, and chart::Root properties."
+                lead: "Complete source-grounded reference for all 15 ChartKinds, compound anatomy, chart::Root props, and data attributes."
             }
             section { id: "chart-kinds", class: "dx-doc-section",
                 h2 { class: "dx-h2", "All 15 ChartKinds" }
                 PartsTable { rows: CHART_KINDS_TABLE }
             }
             section { id: "chart-parts", class: "dx-doc-section",
-                h2 { class: "dx-h2", "Component Parts" }
+                h2 { class: "dx-h2", "Anatomy & Parts" }
+                CodeBlock { title: "Anatomy", code: CHART_ANATOMY }
                 PartsTable { rows: CHART_PARTS }
             }
             section { id: "chart-root-props", class: "dx-doc-section",
                 h2 { class: "dx-h2", "chart::Root Props" }
                 PropsTable { rows: CHART_ROOT_PROPS }
+            }
+            section { id: "chart-data-attrs", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Data Attributes" }
+                DataAttrsTable { rows: CHART_DATA_ATTRS }
             }
         }
     }
@@ -379,15 +444,20 @@ pub fn ApiWorldMapView() -> Element {
             DocHeader {
                 eyebrow: "API REFERENCE",
                 title: "world_map::* Reference",
-                lead: "Complete API reference for world_map::Root, Canvas, Tooltip, and use_world_map() camera controls."
+                lead: "Complete API reference for world_map::Root, Canvas, Tooltip, data attributes, and use_world_map() camera controls."
             }
             section { id: "wm-parts", class: "dx-doc-section",
-                h2 { class: "dx-h2", "Component Parts" }
+                h2 { class: "dx-h2", "Anatomy & Parts" }
+                CodeBlock { title: "Anatomy", code: WORLD_MAP_ANATOMY }
                 PartsTable { rows: WORLD_MAP_PARTS }
             }
             section { id: "wm-root-props", class: "dx-doc-section",
                 h2 { class: "dx-h2", "world_map::Root Props" }
                 PropsTable { rows: WORLD_MAP_ROOT_PROPS }
+            }
+            section { id: "wm-attrs", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Data Attributes" }
+                DataAttrsTable { rows: WORLD_MAP_DATA_ATTRS }
             }
             section { id: "wm-context", class: "dx-doc-section",
                 h2 { class: "dx-h2", "use_world_map() Methods" }
@@ -429,23 +499,24 @@ pub fn AccessibilityView() -> Element {
             DocHeader {
                 eyebrow: "API REFERENCE",
                 title: "Accessibility & ARIA",
-                lead: "Verified against WCAG 2.1 AA with Axe-core across Chromium, Firefox, and WebKit — zero critical or serious violations."
+                lead: "Keyboard-navigable canvases, screen-reader data tables, WCAG 2.2.2 opt-in map motion, and Axe-core CI verification on the preview showcase."
             }
             section { id: "wcag-summary", class: "dx-doc-section",
                 h2 { class: "dx-h2", "WCAG 2.1 AA Compliance" }
-                p { class: "dx-p", "All interactive canvases are keyboard-focusable (tabindex=\"0\"), tooltips announce updates through aria-live=\"polite\" status regions, and legend toggles expose aria-pressed while preventing all series from being hidden simultaneously." }
+                p { class: "dx-p", "All interactive canvases are keyboard-focusable (tabindex=\"0\"), tooltips announce updates through persistent aria-live=\"polite\" status regions, WorldMap auto_rotate defaults to false (WCAG 2.2.2), and every chart::Canvas ships a visually-hidden semantic <table> fallback for assistive technologies." }
             }
             section { id: "keyboard-nav", class: "dx-doc-section",
                 h2 { class: "dx-h2", "Keyboard Shortcuts" }
                 KeyTable { rows: KEYBOARD_ROWS }
             }
             section { id: "aria-roles", class: "dx-doc-section",
-                h2 { class: "dx-h2", "ARIA & Live Regions" }
+                h2 { class: "dx-h2", "ARIA & Screen Reader Table" }
                 PartsTable {
                     rows: &[
-                        PartRow { name: "role=\"figure\" + tabindex=\"0\"", role: "Canvas", desc: "Makes every chart and map reachable via Tab and navigable via Arrow/Home/End keys." },
+                        PartRow { name: "role=\"img\" + aria-roledescription + tabindex=\"0\"", role: "Canvas", desc: "Makes every chart and map reachable via Tab and navigable via Arrow/Home/End/Escape keys." },
+                        PartRow { name: "table[data-chart-a11y-table]", role: "Canvas", desc: "Visually-hidden semantic data table with <caption>, <thead>, and row headers for screen readers." },
                         PartRow { name: "role=\"status\" + aria-live=\"polite\"", role: "Tooltip", desc: "Announces active category/region values to screen readers without stealing focus." },
-                        PartRow { name: "aria-pressed=\"true|false\"", role: "Legend & Toggles", desc: "Communicates toggle state for series filters, map pins, projection, and auto-rotate." },
+                        PartRow { name: "aria-pressed=\"true|false\"", role: "Legend & Toggles", desc: "Communicates toggle state for series filters, map pins, projection, and opt-in auto-rotate." },
                     ]
                 }
             }

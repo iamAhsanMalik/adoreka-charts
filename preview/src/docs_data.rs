@@ -1,5 +1,5 @@
-//! Source-grounded API reference data, navigation entries, and code snippets
-//! powered by `dx-docs-kit`.
+//! Source-grounded Base UI-style API reference data, anatomy diagrams, data attributes,
+//! CSS tokens, navigation entries, and code snippets powered by `dx-docs-kit`.
 
 use dx_docs_kit::prelude::{NavEntry, PartRow, PropRow, SnapshotStat, TocEntry};
 
@@ -16,6 +16,14 @@ pub struct KeyRow {
     pub key: &'static str,
     pub scope: &'static str,
     pub behavior: &'static str,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct DataAttrRow {
+    pub attr: &'static str,
+    pub values: &'static str,
+    pub target: &'static str,
+    pub desc: &'static str,
 }
 
 pub const NAV_GROUPS: &[&str] = &[
@@ -116,6 +124,10 @@ pub const SNAPSHOT_STATS: &[SnapshotStat] = &[
         value: "Flat + 3D",
     },
     SnapshotStat {
+        label: "Hit-Testing",
+        value: "O(log N)",
+    },
+    SnapshotStat {
         label: "document::eval",
         value: "0",
     },
@@ -155,6 +167,10 @@ pub fn toc_for(id: &str) -> &'static [TocEntry] {
                 label: "Feature Flags",
             },
             TocEntry {
+                id: "perf-arch",
+                label: "Performance Architecture",
+            },
+            TocEntry {
                 id: "first-chart",
                 label: "Your First Chart",
             },
@@ -174,7 +190,7 @@ pub fn toc_for(id: &str) -> &'static [TocEntry] {
             },
             TocEntry {
                 id: "data-attrs",
-                label: "Data Attribute Hooks",
+                label: "Data Attributes",
             },
         ],
         "charts-area" | "charts-bar" | "charts-radial" | "charts-line" | "charts-financial" => &[
@@ -184,11 +200,19 @@ pub fn toc_for(id: &str) -> &'static [TocEntry] {
             },
             TocEntry {
                 id: "anatomy",
-                label: "Component Parts",
+                label: "Anatomy & Parts",
             },
             TocEntry {
                 id: "props-ref",
-                label: "Props & API Reference",
+                label: "Props Reference",
+            },
+            TocEntry {
+                id: "data-attributes",
+                label: "Data Attributes",
+            },
+            TocEntry {
+                id: "css-variables",
+                label: "CSS Variables",
             },
         ],
         "world-map" => &[
@@ -198,11 +222,15 @@ pub fn toc_for(id: &str) -> &'static [TocEntry] {
             },
             TocEntry {
                 id: "worldmap-parts",
-                label: "Component Parts",
+                label: "Anatomy & Parts",
             },
             TocEntry {
                 id: "worldmap-props",
-                label: "Props & API Reference",
+                label: "Props Reference",
+            },
+            TocEntry {
+                id: "worldmap-attrs",
+                label: "Data Attributes",
             },
             TocEntry {
                 id: "worldmap-methods",
@@ -216,21 +244,29 @@ pub fn toc_for(id: &str) -> &'static [TocEntry] {
             },
             TocEntry {
                 id: "chart-parts",
-                label: "Component Parts",
+                label: "Anatomy & Parts",
             },
             TocEntry {
                 id: "chart-root-props",
                 label: "chart::Root Props",
             },
+            TocEntry {
+                id: "chart-data-attrs",
+                label: "Data Attributes",
+            },
         ],
         "api-world-map" => &[
             TocEntry {
                 id: "wm-parts",
-                label: "Component Parts",
+                label: "Anatomy & Parts",
             },
             TocEntry {
                 id: "wm-root-props",
                 label: "world_map::Root Props",
+            },
+            TocEntry {
+                id: "wm-attrs",
+                label: "Data Attributes",
             },
             TocEntry {
                 id: "wm-context",
@@ -262,22 +298,39 @@ pub fn toc_for(id: &str) -> &'static [TocEntry] {
             },
             TocEntry {
                 id: "aria-roles",
-                label: "ARIA & Live Regions",
+                label: "ARIA & Screen Reader Table",
             },
         ],
     }
 }
 
+pub const CHART_ANATOMY: &str = r##"chart::SyncGroup {          // Optional cross-chart hover coordination
+    chart::Root {           // Owns Memo<Rc<SceneIr>>, signals & ChartContext
+        chart::Header {     // Optional layout wrapper for title + legend
+            chart::Title { description: Some("...") , "Title" }
+            chart::Legend {} // Interactive aria-pressed series toggles
+        }
+        chart::Canvas {}    // Static SVG layer + isolated ChartHoverOverlay + a11y table
+        chart::Tooltip {}   // role="status" aria-live="polite" readout
+    }
+}"##;
+
+pub const WORLD_MAP_ANATOMY: &str = r##"world_map::Root {           // Owns projection, camera, drag state & WorldMapContext
+    /* Custom controls via use_world_map() */
+    world_map::Canvas {}    // SVG globe/flat surface, continents & pinned callouts
+    world_map::Tooltip {}   // role="status" aria-live="polite" region readout
+}"##;
+
 pub const CHART_KINDS_TABLE: &[PartRow] = &[
     PartRow {
         name: "ChartKind::StackedArea",
         role: "Area",
-        desc: "Cumulative stacked areas with smooth/linear splines and peak callouts.",
+        desc: "Cumulative stacked areas with seam-free reversed monotone cubics and peak callouts.",
     },
     PartRow {
         name: "ChartKind::Area",
         role: "Area",
-        desc: "Single or multi-series translucent area curves.",
+        desc: "Single or multi-series translucent gradient area curves with NaN gap splitting.",
     },
     PartRow {
         name: "ChartKind::StackedAreaExpanded",
@@ -287,7 +340,7 @@ pub const CHART_KINDS_TABLE: &[PartRow] = &[
     PartRow {
         name: "ChartKind::Bar",
         role: "Bar",
-        desc: "Vertical grouped bars with value labels and baseline support.",
+        desc: "Vertical grouped bars with value labels and zero baseline support.",
     },
     PartRow {
         name: "ChartKind::HorizontalBar",
@@ -307,12 +360,12 @@ pub const CHART_KINDS_TABLE: &[PartRow] = &[
     PartRow {
         name: "ChartKind::Line",
         role: "Line",
-        desc: "Multi-series trend lines with optional data dots.",
+        desc: "Multi-series trend lines with Linear, Monotone, or Step curves and NaN gap splitting.",
     },
     PartRow {
         name: "ChartKind::Scatter",
         role: "Line",
-        desc: "Point distribution plot for correlation and lift analysis.",
+        desc: "Category-indexed point distribution plot with hover highlights.",
     },
     PartRow {
         name: "ChartKind::Sparkline",
@@ -342,7 +395,7 @@ pub const CHART_KINDS_TABLE: &[PartRow] = &[
     PartRow {
         name: "ChartKind::Candlestick",
         role: "Financial",
-        desc: "OHLC price bars with bullish/bearish coloring and Y-axis grid.",
+        desc: "OHLC price wicks & bodies themed via --dx-chart-candle-up / --dx-chart-candle-down.",
     },
 ];
 
@@ -354,23 +407,28 @@ pub const CHART_PARTS: &[PartRow] = &[
     },
     PartRow {
         name: "chart::Root",
-        role: "data-chart container",
-        desc: "Owns ChartKind, series/candles, layout flags, and provides ChartContext.",
+        role: "<figure data-chart>",
+        desc: "Compiles Memo<Rc<SceneIr>>, owns reactive props/signals, and provides ChartContext.",
+    },
+    PartRow {
+        name: "chart::Header / Title",
+        role: "<div> / <h3>",
+        desc: "Optional header container and accessible heading with optional subtitle description.",
     },
     PartRow {
         name: "chart::Legend",
         role: "group / aria-pressed",
-        desc: "Interactive toggle buttons for series (or slices on Pie/Donut/RadialBar).",
+        desc: "Interactive toggle buttons for series (or slices on Pie/Donut/RadialBar); keeps >= 1 visible.",
     },
     PartRow {
         name: "chart::Canvas",
-        role: "figure / tabindex=0",
-        desc: "Renders pure-Rust SVG Scene IR, hit zones, peak callouts, and keyboard nav.",
+        role: "<svg role=\"img\" tabindex=\"0\">",
+        desc: "Renders static SVG Scene IR, isolated ChartHoverOverlay, data-part hooks, and sr-only data table.",
     },
     PartRow {
         name: "chart::Tooltip",
         role: "status / aria-live=polite",
-        desc: "Headless active-point readout with category label, values, rank badge, and total.",
+        desc: "Headless active-point readout with category label, values, rank badge, % delta, and total.",
     },
 ];
 
@@ -378,14 +436,14 @@ pub const CHART_ROOT_PROPS: &[PropRow] = &[
     PropRow {
         name: "kind",
         ty: "ChartKind",
-        default: "Bar",
-        desc: "Chart geometry (StackedArea, Bar, Donut, Candlestick, Radar, etc.).",
+        default: "ChartKind::Bar",
+        desc: "Selects one of the 15 chart geometries (StackedArea, Bar, Donut, Candlestick, Radar, etc.).",
     },
     PropRow {
         name: "series",
         ty: "ReadSignal<Vec<ChartSeries>>",
         default: "vec![]",
-        desc: "Reactive dataset of named series and DataPoint values.",
+        desc: "Reactive dataset of named series and DataPoint values (non-finite values split gaps).",
     },
     PropRow {
         name: "candles",
@@ -394,15 +452,21 @@ pub const CHART_ROOT_PROPS: &[PropRow] = &[
         desc: "OHLC dataset used when kind == ChartKind::Candlestick.",
     },
     PropRow {
+        name: "palette",
+        ty: "Vec<String>",
+        default: "DEFAULT_PALETTE",
+        desc: "Custom color fallback palette applied when a series omits an explicit color.",
+    },
+    PropRow {
         name: "width / height",
         ty: "f64",
         default: "560.0 / 240.0",
-        desc: "SVG viewBox coordinate dimensions (scales fluidly via CSS).",
+        desc: "Logical SVG viewBox coordinate dimensions (scales fluidly via CSS).",
     },
     PropRow {
         name: "curve",
         ty: "CurveKind",
-        default: "Monotone",
+        default: "CurveKind::Monotone",
         desc: "Path interpolation for Line/Area (Linear, Monotone, Step).",
     },
     PropRow {
@@ -415,55 +479,118 @@ pub const CHART_ROOT_PROPS: &[PropRow] = &[
         name: "show_values / show_dots",
         ty: "bool",
         default: "true / false",
-        desc: "Shows direct value labels or line point markers.",
+        desc: "Shows direct inline value labels or line point markers.",
     },
     PropRow {
         name: "show_callouts",
         ty: "bool",
         default: "true",
-        desc: "Annotates peak data points with collision-checked callout badges.",
+        desc: "Annotates peak data points with collision-checked callout badges when idle.",
     },
     PropRow {
         name: "inner_radius",
         ty: "f64",
         default: "0.62",
-        desc: "Hole ratio [0.0..0.9] for Donut and RadialBar charts.",
+        desc: "Hole ratio [0.0..0.85] for Donut charts.",
     },
     PropRow {
         name: "center_label / center_sublabel",
         ty: "String",
         default: "\"\"",
-        desc: "KPI readout rendered inside Donut center.",
+        desc: "KPI readout rendered inside Donut and RadialBar centers.",
     },
     PropRow {
         name: "radial_semi",
         ty: "bool",
         default: "true",
-        desc: "Renders RadialBar as a 180-degree semi-circle gauge.",
+        desc: "Renders RadialBar as a 180-degree semi-circle gauge instead of 360 degrees.",
     },
     PropRow {
-        name: "tooltip_mode / tooltip_indicator",
-        ty: "TooltipMode / TooltipIndicator",
-        default: "Default",
-        desc: "Configures tooltip aggregation and swatch shape.",
+        name: "max_points",
+        ty: "Option<usize>",
+        default: "None",
+        desc: "Optional LTTB (Largest-Triangle-Three-Buckets) downsampling threshold for large series.",
+    },
+    PropRow {
+        name: "tooltip_mode",
+        ty: "TooltipMode",
+        default: "TooltipMode::Cursor",
+        desc: "Controls tooltip layout: Cursor, Pinned, Inline, or Off.",
+    },
+    PropRow {
+        name: "tooltip_indicator",
+        ty: "TooltipIndicator",
+        default: "TooltipIndicator::Dot",
+        desc: "Controls tooltip swatch shape: Dot, Line, or Dashed.",
+    },
+    PropRow {
+        name: "show_tooltip_total / hide_tooltip_label",
+        ty: "bool",
+        default: "true / false",
+        desc: "Toggles summed multi-series footer total and header category label in tooltips.",
+    },
+    PropRow {
+        name: "renderer / canvas_threshold",
+        ty: "RendererMode / usize",
+        default: "Auto / 1500",
+        desc: "Forward-compatibility props reserved for a future Canvas2D backend (currently SVG only).",
+    },
+];
+
+pub const CHART_DATA_ATTRS: &[DataAttrRow] = &[
+    DataAttrRow {
+        attr: "data-chart",
+        values: "present",
+        target: "chart::Root (<figure>)",
+        desc: "Root container hook for card framing, borders, and surface background.",
+    },
+    DataAttrRow {
+        attr: "data-kind",
+        values: "\"stacked-area\" | \"bar\" | \"donut\" | ...",
+        target: "chart::Root",
+        desc: "Identifies the active ChartKind in kebab-case for kind-specific styling.",
+    },
+    DataAttrRow {
+        attr: "data-part",
+        values: "\"grid\" | \"mark\" | \"point\" | \"label\" | \"crosshair\" | \"hover-dot\"",
+        target: "SVG primitives in Canvas",
+        desc: "Targets individual SVG marks, gridlines, axis labels, and hover indicators headlessly.",
+    },
+    DataAttrRow {
+        attr: "data-chart-legend-item",
+        values: "data-hidden=\"true\" | \"false\"",
+        target: "chart::Legend (<button>)",
+        desc: "Reflects active/hidden visibility state of each legend series toggle.",
+    },
+    DataAttrRow {
+        attr: "data-chart-tooltip",
+        values: "data-active=\"true|false\", data-mode",
+        target: "chart::Tooltip",
+        desc: "Controls tooltip visibility and positioning by active state and TooltipMode.",
+    },
+    DataAttrRow {
+        attr: "data-chart-a11y-table",
+        values: "present",
+        target: "chart::Canvas (<table>)",
+        desc: "Visually-hidden semantic data table exposing all buckets to screen readers.",
     },
 ];
 
 pub const WORLD_MAP_PARTS: &[PartRow] = &[
     PartRow {
         name: "world_map::Root",
-        role: "data-world-map container",
-        desc: "Owns projection, camera (lon/lat/zoom), drag state, auto-rotate loop, and pinned callouts.",
+        role: "<div data-world-map>",
+        desc: "Owns projection, camera (lon/lat/zoom), drag state, opt-in auto-rotate loop, and pinned callouts.",
     },
     PartRow {
         name: "world_map::Canvas",
-        role: "figure / tabindex=0",
-        desc: "Renders Equirectangular Flat or Orthographic 3D Globe SVG landmasses and callouts.",
+        role: "<svg role=\"img\" tabindex=\"0\">",
+        desc: "Renders Equirectangular Flat or Orthographic 3D Globe continent landmasses and pinned country callouts.",
     },
     PartRow {
         name: "world_map::Tooltip",
         role: "status / aria-live=polite",
-        desc: "Displays hovered or keyboard-focused region metrics when hover is enabled.",
+        desc: "Displays hovered continent or keyboard-focused pinned country metrics; clears cleanly on ocean leave.",
     },
 ];
 
@@ -471,8 +598,8 @@ pub const WORLD_MAP_ROOT_PROPS: &[PropRow] = &[
     PropRow {
         name: "initial_projection",
         ty: "MapProjection",
-        default: "Flat",
-        desc: "Starting projection: MapProjection::Flat or MapProjection::Globe.",
+        default: "MapProjection::Flat",
+        desc: "Starting projection: MapProjection::Flat (Equirectangular) or MapProjection::Globe (3D Orthographic).",
     },
     PropRow {
         name: "initial_camera",
@@ -484,7 +611,7 @@ pub const WORLD_MAP_ROOT_PROPS: &[PropRow] = &[
         name: "pinned_callouts",
         ty: "ReadSignal<Vec<PinnedCountryCallout>>",
         default: "vec![]",
-        desc: "Callout cards with connector arrows pinned to country lon/lat.",
+        desc: "Callout cards with collision-avoiding leader arrows pinned to country lon/lat.",
     },
     PropRow {
         name: "show_country_on_hover",
@@ -495,8 +622,8 @@ pub const WORLD_MAP_ROOT_PROPS: &[PropRow] = &[
     PropRow {
         name: "auto_rotate",
         ty: "bool",
-        default: "true",
-        desc: "Continuously rotates 3D Globe (+0.45 deg / 50ms) when not dragging.",
+        default: "false",
+        desc: "Opt-in 3D Globe rotation (+0.45 deg / 50ms on wasm32 when enabled & not dragging; off by default per WCAG 2.2.2).",
     },
     PropRow {
         name: "width / height",
@@ -506,24 +633,51 @@ pub const WORLD_MAP_ROOT_PROPS: &[PropRow] = &[
     },
 ];
 
+pub const WORLD_MAP_DATA_ATTRS: &[DataAttrRow] = &[
+    DataAttrRow {
+        attr: "data-world-map",
+        values: "data-hover-enabled=\"true|false\"",
+        target: "world_map::Root",
+        desc: "Root container hook reflecting whether hover region readouts are enabled.",
+    },
+    DataAttrRow {
+        attr: "data-world-map-land",
+        values: "child path[data-part=\"continent\"]",
+        target: "world_map::Canvas (<g>)",
+        desc: "Targets projected continent landmass polygons for fill, stroke, and hover transitions.",
+    },
+    DataAttrRow {
+        attr: "data-world-map-callout",
+        values: "ISO code (e.g. \"MY\", \"PK\", \"US\")",
+        target: "world_map::Canvas (<g>)",
+        desc: "Targets individual pinned country callout badges and leader lines.",
+    },
+    DataAttrRow {
+        attr: "data-world-map-tooltip",
+        values: "data-active=\"true|false\"",
+        target: "world_map::Tooltip",
+        desc: "Live-region readout active only while hovering a continent/callout or stepping via keyboard.",
+    },
+];
+
 pub const WORLD_MAP_METHODS: &[PropRow] = &[
     PropRow {
         name: "map.focus_country(lon, lat)",
         ty: "fn(&mut self, f64, f64)",
         default: "—",
-        desc: "Centers camera on target country, zooms in (>= 1.45x), and pauses auto-rotate.",
+        desc: "Centers camera on target country coordinate and pauses auto-rotate.",
     },
     PropRow {
         name: "map.zoom_by(factor)",
         ty: "fn(&mut self, f64)",
         default: "—",
-        desc: "Multiplies camera zoom clamped safely to [0.65, 4.0].",
+        desc: "Multiplies camera zoom clamped safely to [0.6, 4.0].",
     },
     PropRow {
         name: "map.reset_view()",
         ty: "fn(&mut self)",
         default: "—",
-        desc: "Restores default projection camera (Flat: 5, 12, 1.0x; Globe: 76, 18, 1.0x).",
+        desc: "Restores default projection camera (Flat: 5, 12, 1.0x; Globe: default).",
     },
     PropRow {
         name: "map.projection / map.auto_rotate",
@@ -537,12 +691,12 @@ pub const HOOKS_ROWS: &[PartRow] = &[
     PartRow {
         name: "use_chart() -> ChartContext",
         role: "Inside chart::Root",
-        desc: "Accesses active_index, hidden_series, toggle_series(), and computed Scene IR.",
+        desc: "Accesses Memo<Rc<SceneIr>>, hover_state, hidden_series, toggle_series(), set_hover(), and tooltip_analytics().",
     },
     PartRow {
         name: "use_world_map() -> WorldMapContext",
         role: "Inside world_map::Root",
-        desc: "Accesses camera, projection, auto_rotate, hovered_region, focus_country(), zoom_by(), reset_view().",
+        desc: "Accesses camera, projection, auto_rotate, hovered_region, focus_country(), zoom_by(), and reset_view().",
     },
     PartRow {
         name: "try_use_context::<ChartSyncContext>()",
@@ -583,10 +737,46 @@ pub const CSS_TOKENS: &[TokenRow] = &[
         usage: "Active tabs, focus rings, pins",
     },
     TokenRow {
+        token: "--dx-chart-surface",
+        dark: "#111114",
+        light: "#ffffff",
+        usage: "Stroke cutout around bars, dots, and callout badges",
+    },
+    TokenRow {
+        token: "--dx-chart-grid",
+        dark: "#e4e4e7",
+        light: "#0f172a",
+        usage: "Subtle chart reference gridlines",
+    },
+    TokenRow {
+        token: "--dx-chart-candle-up",
+        dark: "#22c55e",
+        light: "#16a34a",
+        usage: "Bullish OHLC candlestick wick & body fill",
+    },
+    TokenRow {
+        token: "--dx-chart-candle-down",
+        dark: "#f43f5e",
+        light: "#e11d48",
+        usage: "Bearish OHLC candlestick wick & body fill",
+    },
+    TokenRow {
         token: "--dx-map-ocean",
         dark: "#0b1220",
         light: "#e0f2fe",
         usage: "WorldMap ocean & Globe sphere",
+    },
+    TokenRow {
+        token: "--dx-chart-grid-strong",
+        dark: "#f4f4f5",
+        light: "#0f172a",
+        usage: "Zero-baseline and emphasized axis reference lines",
+    },
+    TokenRow {
+        token: "--dx-tooltip-bg",
+        dark: "#09090b",
+        light: "#ffffff",
+        usage: "Floating and pinned tooltip card background",
     },
     TokenRow {
         token: "--dx-map-land",
@@ -594,23 +784,35 @@ pub const CSS_TOKENS: &[TokenRow] = &[
         light: "#cbd5e1",
         usage: "WorldMap continent polygons",
     },
+    TokenRow {
+        token: "--dx-map-land-stroke",
+        dark: "#475569",
+        light: "#64748b",
+        usage: "WorldMap continent outline stroke",
+    },
+    TokenRow {
+        token: "--dx-map-border",
+        dark: "#52525b",
+        light: "#94a3b8",
+        usage: "WorldMap sphere/frame border and graticule parallels",
+    },
 ];
 
 pub const KEYBOARD_ROWS: &[KeyRow] = &[
     KeyRow {
         key: "ArrowRight / ArrowDown",
         scope: "chart::Canvas & world_map::Canvas",
-        behavior: "Step forward to next data category or region.",
+        behavior: "Step forward to next data category or pinned country.",
     },
     KeyRow {
         key: "ArrowLeft / ArrowUp",
         scope: "chart::Canvas & world_map::Canvas",
-        behavior: "Step backward to previous category or region.",
+        behavior: "Step backward to previous category or pinned country.",
     },
     KeyRow {
         key: "Home / End",
-        scope: "chart::Canvas",
-        behavior: "Jump directly to first or last data category.",
+        scope: "chart::Canvas & world_map::Canvas",
+        behavior: "Jump directly to first or last data category / pinned country.",
     },
     KeyRow {
         key: "Escape",
@@ -629,9 +831,10 @@ dioxus = { version = "0.8.0-alpha.4", features = ["web"] }
 dioxus-ui-charts = { version = "0.1.0", features = ["full"] }
 
 # Feature flags:
-# - default = ["svg"]
+# - default = ["svg", "area", "bar", "line", "pie", "radar", "radial", "candlestick", "scatter", "sparkline"]
 # - "world-map" (Flat & 3D Globe WorldMap primitives)
-# - "full" (all 15 ChartKinds + WorldMap)"##;
+# - "serde"     (Serialize/Deserialize on core data & scene structs)
+# - "full"      (all 15 ChartKinds + WorldMap + serde)"##;
 
 pub const CODE_QUICKSTART: &str = r##"use dioxus::prelude::*;
 use dioxus_ui_charts::prelude::*;
@@ -691,7 +894,7 @@ pub const CODE_FINANCIAL: &str = r##"chart::Root {
 pub const CODE_WORLDMAP: &str = r##"world_map::Root {
     initial_projection: MapProjection::Globe,
     show_country_on_hover: true,
-    auto_rotate: true,
+    auto_rotate: false,
     pinned_callouts: pinned_countries,
     WorldMapToolbar {}
     world_map::Canvas {}
@@ -700,7 +903,7 @@ pub const CODE_WORLDMAP: &str = r##"world_map::Root {
 
 // Inside a child component:
 let mut map = use_world_map();
-map.focus_country(101.9758, 4.2105); // Rotate & zoom to Malaysia
+map.focus_country(101.9758, 4.2105); // Center on Malaysia & pause spin
 map.zoom_by(1.22);                   // Zoom in
 map.reset_view();                    // Reset camera"##;
 
@@ -726,6 +929,8 @@ pub const CODE_THEMING: &str = r##"/* Customize via CSS custom properties & data
 :root {
   --dx-accent: #5e6ad2;
   --dx-chart-surface: #101013;
+  --dx-chart-candle-up: #22c55e;
+  --dx-chart-candle-down: #f43f5e;
   --dx-map-ocean: #0b1220;
   --dx-map-land: #1e293b;
 }
@@ -733,4 +938,8 @@ pub const CODE_THEMING: &str = r##"/* Customize via CSS custom properties & data
 [data-chart-legend-item][data-hidden="true"] {
   opacity: 0.45;
   text-decoration: line-through;
+}
+
+[data-chart-canvas] [data-part="mark"] {
+  transition: opacity 150ms ease;
 }"##;

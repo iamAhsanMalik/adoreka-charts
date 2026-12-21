@@ -1,13 +1,13 @@
-# Adoreka Charts (`adoreka-charts` + `dioxus-ui-charts`)
+# Dioxus Charts (`adoreka-charts` + `dioxus-ui-charts`)
 
-Pure-Rust, zero-JS-eval charting engine and headless, WCAG 2.1 AA accessible compound primitives for **Dioxus 0.8** (Web, Desktop, Mobile, SSR, and Blitz).
+Pure-Rust, zero-JS-eval SVG charting engine and headless compound primitives for **Dioxus 0.8** (Web, Desktop, Mobile, SSR, and Blitz).
 
 ## Architecture
 
 | Crate | Purpose | Dependencies |
 |---|---|---|
-| `adoreka-charts` | Framework-agnostic pure-Rust geometry, LTTB downsampling, monotone/step/linear curves, 15 `ChartKind` Unified Scene IR, hit-testing, peak callouts, tooltip analytics, and 3D Orthographic / Flat WorldMap projections | Zero UI deps (`serde` optional) |
-| `dioxus-ui-charts` | Strictly headless Dioxus 0.8 compound primitives (`chart::*`, `world_map::*`), `use_memo` Scene IR caching, `SyncGroup`, keyboard A11y, and `--dx-*` / `data-*` theming hooks | `dioxus = 0.8.0-alpha.4`, `adoreka-charts` |
+| `adoreka-charts` | Framework-agnostic pure-Rust geometry, LTTB downsampling, monotone/step/linear curves (with NaN gap splitting), 15 `ChartKind` SVG Scene IR, O(log N) binary-search hit-testing for sorted Cartesian axes, peak callouts, tooltip analytics, and 3D Orthographic / Flat WorldMap projections | Zero UI deps (`serde` optional) |
+| `dioxus-ui-charts` | Strictly headless Dioxus 0.8 compound primitives (`chart::*`, `world_map::*`), `Memo<Rc<SceneIr>>` caching, isolated `ChartHoverOverlay`, `SyncGroup`, keyboard & screen-reader A11y, and `--dx-*` / `data-*` theming hooks | `dioxus = 0.8.0-alpha.4`, `adoreka-charts` |
 
 ## Installation & Feature Flags
 
@@ -24,8 +24,6 @@ dioxus-ui-charts = { version = "0.1.0", features = ["full"] }
 | `serde` | No (`full`) | Enables `Serialize` / `Deserialize` on core data and scene types |
 | `full` | No | Enables all default features + `world-map` + `serde` |
 
----
-
 ## All 15 `ChartKind`s
 
 | `ChartKind` | Data Prop | Primary Use Case |
@@ -36,17 +34,22 @@ dioxus-ui-charts = { version = "0.1.0", features = ["full"] }
 | `ChartKind::DivergingBar` | `series` | Positive vs. negative variance around zero baseline |
 | `ChartKind::Line` | `series` | Multi-series trends with `Linear`, `Monotone`, or `Step` curves |
 | `ChartKind::Area` | `series` | Gradient-filled single/multi-series area trends |
-| `ChartKind::StackedArea` | `series` | Cumulative stacked multi-series volume |
+| `ChartKind::StackedArea` | `series` | Cumulative stacked multi-series volume with seam-free monotone bands |
 | `ChartKind::StackedAreaExpanded` | `series` | 100% normalized share mix over time |
-| `ChartKind::Scatter` | `series` | Point correlation plots |
+| `ChartKind::Scatter` | `series` | Category-indexed point distribution plots |
 | `ChartKind::Pie` | `series` | Proportional part-to-whole slices (with point-level legend) |
 | `ChartKind::Donut` | `series` | Ring slices with `center_label` & `center_sublabel` KPI |
 | `ChartKind::Radar` | `series` | Multi-axis spider/radar polygons |
 | `ChartKind::RadialBar` | `series` | Concentric progress/SLA rings with center KPI |
-| `ChartKind::Candlestick` | `candles` | Financial/settlement OHLC wicks & bodies with grid/axes |
+| `ChartKind::Candlestick` | `candles` | Financial/settlement OHLC wicks & bodies with themeable `--dx-chart-candle-up`/`down` vars |
 | `ChartKind::Sparkline` | `series` | Compact inline trendlines without axes |
 
----
+## Performance Architecture
+
+- **`Memo<Rc<SceneIr>>`**: Geometry compiles inside `use_memo` and is wrapped in `Rc`, so hot-path pointer and keyboard handlers perform an O(1) reference-count clone instead of deep-copying scene ops, strings, or hit buckets.
+- **Isolated `ChartHoverOverlay`**: Crosshair lines, active hover markers, and idle peak callouts live in a dedicated child component so pointer movement never re-renders the static `<g data-chart-scene>` SVG layer.
+- **O(log N) Hit-Testing**: `hit_test_scene_index` uses `partition_point` binary search on sorted `CartesianX` and `CartesianY` buckets (falling back cleanly to polar angular/radial checks for Pie/Donut/Radial/Radar).
+- **Zero Idle Map Timers**: `world_map::Root` defaults `auto_rotate` to `false` (WCAG 2.2.2) and only runs its `wasm32` animation loop while `auto_rotate` is enabled, not dragging, and in `MapProjection::Globe` mode.
 
 ## Chart Compound API (`dioxus_ui_charts::chart`)
 
@@ -95,7 +98,7 @@ fn Dashboard() -> Element {
 | Prop | Type | Default | Description |
 |---|---|---|---|
 | `kind` | `ChartKind` | `ChartKind::Bar` | Selects one of the 15 chart types |
-| `curve` | `CurveKind` | `CurveKind::Monotone` | `Linear`, `Monotone`, or `Step` interpolation |
+| `curve` | `CurveKind` | `CurveKind::Monotone` | `Linear`, `Monotone`, or `Step` interpolation (splits gaps on `NaN`) |
 | `series` | `ReadSignal<Vec<ChartSeries>>` | `[]` | Series data for all non-candlestick charts |
 | `candles` | `ReadSignal<Vec<Candle>>` | `[]` | OHLC data for `ChartKind::Candlestick` |
 | `palette` | `Vec<String>` | `DEFAULT_PALETTE` | Custom hex/CSS color fallback list |
@@ -111,17 +114,11 @@ fn Dashboard() -> Element {
 | `tooltip_indicator` | `TooltipIndicator` | `TooltipIndicator::Dot` | `Dot`, `Line`, or `Dashed` |
 | `show_tooltip_total` | `bool` | `true` | Show aggregated total row in multi-series tooltips |
 | `hide_tooltip_label` | `bool` | `false` | Hide header bucket label in tooltips |
-
-### Escape-Hatch Hooks & Sub-Components
-- **`chart::SyncGroup { enabled: bool, children }`** — Synchronizes hover/keyboard selection across sibling charts sharing bucket labels.
-- **`chart::Header` / `chart::Title` / `chart::Legend`** — Accessible heading (`<h3>`) and interactive series toggle (`aria-pressed`, keeps at least 1 series visible) or point-level legend for `Pie`/`Donut`/`RadialBar`.
-- **`chart::Canvas`** — Responsive SVG with `use_memo` Scene IR, 60fps pointer hit-testing, and keyboard navigation (`ArrowLeft`/`ArrowRight`/`ArrowUp`/`ArrowDown`/`Home`/`End`/`Escape`).
-- **`chart::Tooltip`** — Persistent `role="status"` ARIA live region with Rank/Peak badges, `% vs previous`, and `% share`.
-- **`use_chart() -> ChartContext`** — Access `scene`, `hover_state`, `toggle_series()`, `set_hover()`, and `tooltip_analytics()` from custom child components.
-
----
+| `renderer` / `canvas_threshold` | `RendererMode` / `usize` | `Auto` / `1500` | Forward-compatibility props reserved for a future Canvas2D backend (currently SVG only) |
 
 ## WorldMap API (`dioxus_ui_charts::world_map`, requires `world-map` feature)
+
+Renders built-in continent polygons in Equirectangular Flat or Orthographic 3D Globe projections with collision-avoiding pinned country callout arrows.
 
 ```rust
 use dioxus::prelude::*;
@@ -144,7 +141,7 @@ fn GlobalMap() -> Element {
     rsx! {
         world_map::Root {
             initial_projection: MapProjection::Globe,
-            auto_rotate: true,
+            auto_rotate: false,
             show_country_on_hover: true,
             pinned_callouts: pinned,
             world_map::Canvas {}
@@ -154,21 +151,13 @@ fn GlobalMap() -> Element {
 }
 ```
 
-### `use_world_map() -> WorldMapContext` Methods & Signals
-- `projection: Signal<MapProjection>` — Switch between `MapProjection::Globe` (3D Orthographic) and `MapProjection::Flat` (Equirectangular).
-- `camera: Signal<MapCamera>` — `{ lon, lat, zoom }` camera state.
-- `auto_rotate: Signal<bool>` — Continuous 3D Globe spin (automatically pauses while dragging).
-- `show_country_on_hover: Signal<bool>` — Toggle hover/focus region tooltip.
-- `focus_country(lon, lat)` — Smoothly centers/rotates the map onto a searched or selected country and pauses auto-rotation.
-- `zoom_by(factor)` / `reset_view()` — Clamped zoom control (`0.6`–`4.0`) and projection-aware view reset.
-
----
-
 ## Headless Theming (`--dx-*` CSS Tokens & `data-*` Hooks)
 
-All visual styling is controlled by your stylesheet using CSS variables (`--dx-bg`, `--dx-surface`, `--dx-fg`, `--dx-muted`, `--dx-chart-surface`, `--dx-chart-grid`, `--dx-chart-grid-strong`, `--dx-map-ocean`, `--dx-map-land`, `--dx-map-land-stroke`, `--dx-map-border`, `--dx-tooltip-bg`) and semantic attributes (`[data-chart]`, `[data-kind]`, `[data-chart-canvas]`, `[data-chart-legend-item][data-hidden="true"]`, `[data-chart-tooltip][data-active="true"]`, `[data-world-map]`, `[data-world-map-callout]`).
+All visual styling is controlled by your stylesheet using CSS variables (`--dx-bg`, `--dx-surface`, `--dx-fg`, `--dx-muted`, `--dx-chart-surface`, `--dx-chart-grid`, `--dx-chart-grid-strong`, `--dx-chart-candle-up`, `--dx-chart-candle-down`, `--dx-map-ocean`, `--dx-map-land`, `--dx-map-land-stroke`, `--dx-map-border`, `--dx-tooltip-bg`) and semantic attributes (`[data-chart]`, `[data-kind]`, `[data-chart-canvas]`, `[data-part="grid|mark|point|label|crosshair|hover-dot"]`, `[data-chart-legend-item][data-hidden="true"]`, `[data-chart-tooltip][data-active="true"]`, `[data-world-map]`, `[data-world-map-callout]`).
 
-## Keyboard & WCAG 2.1 AA Support
-- **Charts (`[data-chart-canvas]`):** `Tab` to focus, `ArrowRight`/`ArrowDown` next point, `ArrowLeft`/`ArrowUp` previous point, `Home`/`End` first/last point, `Escape` clear selection.
-- **WorldMap (`[data-world-map-canvas]`):** Drag to rotate, `Arrow`/`Home`/`End`/`Escape` to cycle pinned countries; country search supports `Enter` to pin & rotate directly to the matched country.
+## Keyboard & Accessibility
+
+- **Charts (`[data-chart-canvas]`):** `Tab` to focus, `ArrowRight`/`ArrowDown` next point, `ArrowLeft`/`ArrowUp` previous point, `Home`/`End` first/last point, `Escape` clear selection, plus a visually-hidden `table[data-chart-a11y-table]` for screen readers.
+- **WorldMap (`[data-world-map-canvas]`):** Drag to rotate, `Arrow`/`Home`/`End`/`Escape` to cycle pinned countries; `auto_rotate` defaults to `false` (WCAG 2.2.2).
+- **Axe-core CI Check:** The preview showcase is audited with `@axe-core/playwright` (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`) with zero critical or serious violations.
 - **Zero `document::eval`:** 100% pure Rust/Dioxus signals and native SVG events.
