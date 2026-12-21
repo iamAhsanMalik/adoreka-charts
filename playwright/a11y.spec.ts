@@ -9,6 +9,12 @@ test.describe("WCAG 2.1 AA Accessibility (Axe-core)", () => {
     await expect(page.locator("[data-chart]").first()).toBeVisible();
     await expect(page.locator("[data-world-map]")).toBeVisible();
 
+    // Wait for async Dioxus Stylesheet (preview.css) to apply before Axe contrast checks
+    await page.waitForFunction(() => {
+      const wrap = document.querySelector(".page-wrap");
+      return wrap !== null && getComputedStyle(wrap).backgroundColor === "rgb(9, 9, 11)";
+    });
+
     const results = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
       .analyze();
