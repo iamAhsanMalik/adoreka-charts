@@ -99,11 +99,7 @@ pub fn PreviewWindow(
 }
 
 #[component]
-pub fn DocHeader(
-    eyebrow: &'static str,
-    title: &'static str,
-    lead: &'static str,
-) -> Element {
+pub fn DocHeader(eyebrow: &'static str, title: &'static str, lead: &'static str) -> Element {
     rsx! {
         div { class: "doc-header",
             span { class: "doc-eyebrow", "{eyebrow}" }
@@ -560,7 +556,7 @@ pub fn ApiSyncView() -> Element {
             }
             section { id: "sync-overview", class: "doc-section",
                 h2 { "Cross-Chart SyncGroup" }
-                p { "Wrap any number of chart::Root components inside chart::SyncGroup { enabled: true, .. }. Hovering or arrow-keying a category label (e.g. \"Mar\") automatically highlights the matching category in every sibling chart." }
+                p { "Wrap any number of chart::Root components inside chart::SyncGroup {{ enabled: true, .. }}. Hovering or arrow-keying a category label (e.g. \"Mar\") automatically highlights the matching category in every sibling chart." }
             }
             section { id: "sync-code", class: "doc-section",
                 h2 { "Usage Example" }
