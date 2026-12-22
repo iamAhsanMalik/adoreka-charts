@@ -516,7 +516,11 @@ mod tests {
 
         // Extract cubic segments before the closing L (top edge) vs after L (bottom edge)
         let lower_top_part = lower_band.split(" L").next().unwrap();
-        let upper_bot_part = upper_band.split(" L").nth(1).unwrap().trim_end_matches(" Z");
+        let upper_bot_part = upper_band
+            .split(" L")
+            .nth(1)
+            .unwrap()
+            .trim_end_matches(" Z");
 
         let parse_cubics = |segment: &str| -> Vec<[(f64, f64); 3]> {
             segment
