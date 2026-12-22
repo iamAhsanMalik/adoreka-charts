@@ -129,7 +129,10 @@ fn unsorted_time_series_sorts_buckets_and_hits_exact_date() {
 fn invalid_dates_fall_back_gracefully_without_1970_epoch() {
     let s = ChartSeries::new(
         "Metrics",
-        vec![DataPoint::new("NotADate", 10.0), DataPoint::new("AlsoBad", 20.0)],
+        vec![
+            DataPoint::new("NotADate", 10.0),
+            DataPoint::new("AlsoBad", 20.0),
+        ],
     );
     let scene = build_chart_scene(
         &[s],
@@ -194,7 +197,10 @@ fn log_bar_gives_smallest_bar_nonzero_height_and_time_bars_stay_in_plot_box() {
     );
     let first_x = tb_scene.hit_buckets[0].x.unwrap();
     let last_x = tb_scene.hit_buckets[2].x.unwrap();
-    assert!(first_x > tb_scene.plot_box.x + 1.0, "first bar must be inset");
+    assert!(
+        first_x > tb_scene.plot_box.x + 1.0,
+        "first bar must be inset"
+    );
     assert!(
         last_x < tb_scene.plot_box.x + tb_scene.plot_box.w - 1.0,
         "last bar must be inset"
@@ -218,5 +224,8 @@ fn stacked_bar_preserves_negative_values_below_zero() {
     assert_eq!(scene.hit_buckets[0].rows[1].raw, -40.0);
     let py_pos = scene.hit_buckets[0].rows[0].py.unwrap();
     let py_neg = scene.hit_buckets[0].rows[1].py.unwrap();
-    assert!(py_neg > py_pos, "negative stack must extend below positive stack");
+    assert!(
+        py_neg > py_pos,
+        "negative stack must extend below positive stack"
+    );
 }
