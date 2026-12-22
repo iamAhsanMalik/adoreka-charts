@@ -3,9 +3,25 @@ name: Rust CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE*'
+      - 'playwright/**'
+      - '.github/workflows/pages.yml'
+      - '.github/workflows/playwright.yml'
+      - '.github/workflows/web.yml'
+      - '.github/workflows/benchmarks.yml'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE*'
+      - 'playwright/**'
+      - '.github/workflows/pages.yml'
+      - '.github/workflows/playwright.yml'
+      - '.github/workflows/web.yml'
+      - '.github/workflows/benchmarks.yml'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -24,26 +40,25 @@ jobs:
           targets: x86_64-unknown-linux-gnu,wasm32-unknown-unknown
           components: rustfmt, clippy
           cache: "false"
+      - name: Rustfmt (fail fast)
+        run: cargo fmt --all -- --check
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           cache-all-crates: "true"
-      - name: Check Workspace (All Features)
-        run: cargo check --workspace --all-features
-      - name: Check Feature Matrix (No Default Features)
+          cache-on-failure: "true"
+      - name: Check Feature Matrix (No Default Features & WASM)
         run: |
           cargo check -p adoreka-charts --no-default-features
           cargo check -p dioxus-ui-charts --no-default-features
           cargo check -p adoreka-charts --target wasm32-unknown-unknown --all-features
           cargo check -p dioxus-ui-charts --target wasm32-unknown-unknown --all-features
+      - name: Clippy
+        run: cargo clippy --workspace --all-features --all-targets -- -D warnings
       - name: Unit Tests (Default & All Features)
         run: |
           cargo test --workspace
           cargo test --workspace --all-features
-      - name: Clippy
-        run: cargo clippy --workspace --all-features --all-targets -- -D warnings
       - name: Rustdoc
         env:
           RUSTDOCFLAGS: -Dwarnings
         run: cargo doc --workspace --no-deps --all-features
-      - name: Rustfmt
-        run: cargo fmt --all -- --check

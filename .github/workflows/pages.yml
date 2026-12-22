@@ -3,6 +3,12 @@ name: Pages
 on:
   push:
     branches: [main]
+    paths:
+      - crates/**
+      - preview/**
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/pages.yml
   workflow_dispatch:
 
 permissions:
@@ -21,8 +27,24 @@ jobs:
         with:
           toolchain: 1.98.1
           targets: x86_64-unknown-linux-gnu,wasm32-unknown-unknown
+          cache: "false"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: dx-web-release
+          cache-all-crates: "true"
           cache-on-failure: "true"
-      - uses: DioxusLabs/dioxus-ci/actions/install-dioxus-cli@v0.1.0
+          cache-directories: target/dx
+      - name: Cache dioxus-cli & wasm tools
+        id: cache-dx
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/dx
+            ~/.local/share/dioxus
+            ~/.cache/dioxus
+          key: ${{ runner.os }}-dx-cli-0.7.9-v1
+      - if: steps.cache-dx.outputs.cache-hit != 'true'
+        uses: DioxusLabs/dioxus-ci/actions/install-dioxus-cli@v0.1.0
         with:
           version: 0.7.9
       - name: Configure base_path for GitHub Pages
@@ -42,6 +64,7 @@ jobs:
           mkdir -p dist-pages
           cp -r "$PUBLIC_DIR"/. dist-pages/
           cp dist-pages/index.html dist-pages/404.html
+          touch dist-pages/.nojekyll
       - name: Publish to gh-pages branch
         uses: peaceiris/actions-gh-pages@v4
         with:
