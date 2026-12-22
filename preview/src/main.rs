@@ -18,6 +18,7 @@ use crate::perf_lab::{PERF_LAB_TOC, PerfLabView};
 use crate::showcase::OverviewShowcase;
 
 const PREVIEW_CSS: Asset = asset!("/assets/preview.css");
+const WORLD_MAP_V2_CSS: Asset = asset!("/assets/world_map_v2.css");
 
 fn main() {
     dioxus::launch(App);
@@ -42,6 +43,7 @@ fn App() -> Element {
 
     rsx! {
         document::Stylesheet { href: PREVIEW_CSS }
+        document::Stylesheet { href: WORLD_MAP_V2_CSS }
         DocsShell {
             brand_name: "Dioxus Charts",
             version: "v0.8",

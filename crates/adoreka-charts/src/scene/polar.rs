@@ -1,9 +1,7 @@
 //! Polar chart scene builders: Pie, Donut, Radar, and RadialBar.
 
-use std::fmt::Write as _;
-
 use crate::data::{ChartKind, format_number};
-use crate::math::donut_arc_path;
+use crate::math::{donut_arc_path, push_f64_2};
 
 use super::{
     HitBucket, HitMode, Paint, PlotBox, SceneConfig, SceneIr, SceneOp, TextAlign, TextKind,
@@ -11,7 +9,7 @@ use super::{
 };
 
 pub(crate) fn build_pie_donut_scene(
-    visible: &[VisibleSeries],
+    visible: &[VisibleSeries<'_>],
     w: f64,
     h: f64,
     cfg: &SceneConfig,
@@ -102,11 +100,11 @@ pub(crate) fn build_pie_donut_scene(
     }
 }
 
-pub(crate) fn build_radar_scene(visible: &[VisibleSeries], w: f64, h: f64) -> SceneIr {
-    let axes: Vec<String> = visible
+pub(crate) fn build_radar_scene(visible: &[VisibleSeries<'_>], w: f64, h: f64) -> SceneIr {
+    let axes: Vec<&str> = visible
         .iter()
         .find(|(_, _, pts)| !pts.is_empty())
-        .map(|(_, _, pts)| pts.iter().map(|p| p.label.clone()).collect())
+        .map(|(_, _, pts)| pts.iter().map(|p| p.label.as_str()).collect())
         .unwrap_or_default();
     if visible.is_empty() || axes.is_empty() {
         return empty_scene(w, h, HitMode::PolarRadar);
@@ -121,17 +119,24 @@ pub(crate) fn build_radar_scene(visible: &[VisibleSeries], w: f64, h: f64) -> Sc
         .flat_map(|(_, _, pts)| pts.iter().map(|p| p.value))
         .fold(10.0_f64, f64::max);
 
+    let angles: Vec<(f64, f64)> = (0..n)
+        .map(|i| {
+            let a = (i as f64 / n as f64) * std::f64::consts::TAU - std::f64::consts::FRAC_PI_2;
+            a.sin_cos()
+        })
+        .collect();
+
     let mut ops = Vec::with_capacity(4 + n * 2 + visible.len());
     let mut hit_buckets = Vec::with_capacity(n);
 
     for level in 1..=4 {
         let lr = r * (level as f64 / 4.0);
         let mut poly = String::with_capacity(n * 18 + 2);
-        for i in 0..n {
-            let a = (i as f64 / n as f64) * std::f64::consts::TAU - std::f64::consts::FRAC_PI_2;
-            let px = cx + lr * a.cos();
-            let py = cy + lr * a.sin();
-            let _ = write!(poly, "{}{px:.2} {py:.2}", if i == 0 { "M" } else { " L" });
+        for (i, &(sa, ca)) in angles.iter().enumerate() {
+            poly.push_str(if i == 0 { "M" } else { " L" });
+            push_f64_2(&mut poly, cx + lr * ca);
+            poly.push(' ');
+            push_f64_2(&mut poly, cy + lr * sa);
         }
         poly.push_str(" Z");
         ops.push(SceneOp::Path {
@@ -143,10 +148,10 @@ pub(crate) fn build_radar_scene(visible: &[VisibleSeries], w: f64, h: f64) -> Sc
         });
     }
 
-    for (i, label) in axes.iter().enumerate() {
-        let a = (i as f64 / n as f64) * std::f64::consts::TAU - std::f64::consts::FRAC_PI_2;
-        let ex = cx + r * a.cos();
-        let ey = cy + r * a.sin();
+    for (i, &label) in axes.iter().enumerate() {
+        let (sa, ca) = angles[i];
+        let ex = cx + r * ca;
+        let ey = cy + r * sa;
         ops.push(SceneOp::Line {
             x1: cx,
             y1: cy,
@@ -157,9 +162,9 @@ pub(crate) fn build_radar_scene(visible: &[VisibleSeries], w: f64, h: f64) -> Sc
             dashed: false,
         });
         ops.push(SceneOp::Text {
-            x: cx + (r + 16.0) * a.cos(),
-            y: cy + (r + 16.0) * a.sin() + 4.0,
-            text: label.clone(),
+            x: cx + (r + 16.0) * ca,
+            y: cy + (r + 16.0) * sa + 4.0,
+            text: label.to_string(),
             align: TextAlign::Middle,
             kind: TextKind::Axis,
         });
@@ -167,7 +172,7 @@ pub(crate) fn build_radar_scene(visible: &[VisibleSeries], w: f64, h: f64) -> Sc
         for (name, color, pts) in visible {
             let val = pts.get(i).map(|p| p.value).unwrap_or(0.0);
             rows.push(TooltipRow {
-                name: name.clone(),
+                name: (*name).to_string(),
                 color: color.clone(),
                 raw: val,
                 value: format_number(val),
@@ -177,7 +182,7 @@ pub(crate) fn build_radar_scene(visible: &[VisibleSeries], w: f64, h: f64) -> Sc
         }
         hit_buckets.push(HitBucket {
             index: i,
-            label: label.clone(),
+            label: label.to_string(),
             x: Some(ex),
             y: Some(ey),
             in_r: None,
@@ -190,13 +195,13 @@ pub(crate) fn build_radar_scene(visible: &[VisibleSeries], w: f64, h: f64) -> Sc
 
     for (_, color, pts) in visible {
         let mut poly = String::with_capacity(n * 18 + 2);
-        for i in 0..n {
+        for (i, &(sa, ca)) in angles.iter().enumerate() {
             let val = pts.get(i).map(|p| p.value).unwrap_or(0.0);
-            let a = (i as f64 / n as f64) * std::f64::consts::TAU - std::f64::consts::FRAC_PI_2;
             let pr = (val / max_v).clamp(0.0, 1.0) * r;
-            let px = cx + pr * a.cos();
-            let py = cy + pr * a.sin();
-            let _ = write!(poly, "{}{px:.2} {py:.2}", if i == 0 { "M" } else { " L" });
+            poly.push_str(if i == 0 { "M" } else { " L" });
+            push_f64_2(&mut poly, cx + pr * ca);
+            poly.push(' ');
+            push_f64_2(&mut poly, cy + pr * sa);
         }
         poly.push_str(" Z");
         ops.push(SceneOp::Path {
@@ -225,7 +230,7 @@ pub(crate) fn build_radar_scene(visible: &[VisibleSeries], w: f64, h: f64) -> Sc
 }
 
 pub(crate) fn build_radial_bar_scene(
-    visible: &[VisibleSeries],
+    visible: &[VisibleSeries<'_>],
     w: f64,
     h: f64,
     cfg: &SceneConfig,
@@ -288,9 +293,9 @@ pub(crate) fn build_radial_bar_scene(
             stroke_width: 0.0,
         });
         let mid_r = (in_r + out_r) * 0.5;
-        let mid_rad = (start_base + sweep - 90.0).to_radians();
-        let px = cx + mid_r * mid_rad.cos();
-        let py = cy + mid_r * mid_rad.sin();
+        let (ms, mc) = (start_base + sweep - 90.0).to_radians().sin_cos();
+        let px = cx + mid_r * mc;
+        let py = cy + mid_r * ms;
         hit_buckets.push(HitBucket {
             index: i,
             label: p.label.clone(),
@@ -301,7 +306,7 @@ pub(crate) fn build_radial_bar_scene(
             start_deg: Some(start_base),
             end_deg: Some(start_base + sweep),
             rows: vec![TooltipRow {
-                name: s_name.clone(),
+                name: (*s_name).to_string(),
                 value: format_number(v),
                 raw: v,
                 color: col,

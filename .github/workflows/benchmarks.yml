@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -40,12 +41,18 @@ jobs:
         run: |
           cargo bench -p adoreka-charts --all-features --bench chart_benchmarks -- \
             --warm-up-time 1 --measurement-time 3 --sample-size 20
-      - name: Write benchmark summary
+      - name: Format benchmark summary & post to PR
         if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
-          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
-          import glob, json, os
-          print("## Criterion Core Benchmarks (`adoreka-charts`)\n")
+          python3 - <<'EOF' > criterion-summary.md
+          import glob, json, os, platform
+          sha = os.environ.get("COMMIT_SHA", "")[:7]
+          print(f"### Criterion Core Benchmarks (`adoreka-charts`, commit `{sha}`)\n")
+          print(f"Runner: `{platform.system()} {platform.machine()}` | Rust `1.98.1` | `opt-level = 3`\n")
           print("| Benchmark | Median | Mean | Std Dev |")
           print("|---|---:|---:|---:|")
           for path in sorted(glob.glob("target/criterion/**/new/estimates.json", recursive=True)):
@@ -61,6 +68,10 @@ jobs:
               std = fmt(d["std_dev"]["point_estimate"])
               print(f"| `{rel}` | {med} | {mean} | {std} |")
           EOF
+          cat criterion-summary.md >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$PR_NUMBER" ]; then
+            gh pr comment "$PR_NUMBER" --body-file criterion-summary.md || true
+          fi
       - name: Upload Criterion results
         uses: actions/upload-artifact@v4
         with:

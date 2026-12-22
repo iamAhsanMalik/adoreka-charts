@@ -171,11 +171,18 @@ test.describe("Browser Performance & Interaction Stress", () => {
     expect(pageErrors).toEqual([]);
   });
 
-  test("maintains responsive layout and interaction on mobile viewport", async ({
+  test("maintains responsive layout and interaction under 4x CPU-throttled mobile viewport", async ({
     page,
     browserName,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
+    let throttled = false;
+    if (browserName === "chromium") {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+      throttled = true;
+    }
+
     const start = Date.now();
     await page.goto("/");
     await expect(page.locator("[data-chart]").first()).toBeVisible();
@@ -196,6 +203,7 @@ test.describe("Browser Performance & Interaction Stress", () => {
       description: JSON.stringify({
         browser: browserName,
         viewport: "390x844",
+        cpuThrottleRate: throttled ? 4 : 1,
         mobileRenderMs,
       }),
     });

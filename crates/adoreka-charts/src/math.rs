@@ -1,9 +1,93 @@
-//! Pure-Rust numerical algorithms: Heckbert nice ticks, LTTB downsampling,
-//! zero-allocation Fritsch–Butland monotone cubic Hermite splines, and SVG path geometry builders.
+//! Pure-Rust numerical algorithms: Heckbert nice ticks, zero-clone LTTB downsampling,
+//! zero-allocation Fritsch–Butland monotone cubic Hermite splines, and fast fixed-point
+//! SVG path geometry builders.
 
 use std::fmt::Write as _;
 
 use crate::data::{CurveKind, DataPoint};
+
+/// Fast zero-allocation fixed-point formatter (`2` decimal places, e.g. `123.45`) for SVG paths.
+/// Bypasses `core::fmt` float formatting for normal SVG coordinate ranges (`|v| <= 1e13`).
+#[inline]
+pub(crate) fn push_f64_2(out: &mut String, val: f64) {
+    if !val.is_finite() || val.abs() > 1e13 {
+        let _ = write!(out, "{val:.2}");
+        return;
+    }
+    let scaled = (val * 100.0).round() as i64;
+    if scaled < 0 {
+        out.push('-');
+    }
+    let abs = scaled.unsigned_abs();
+    let int_part = abs / 100;
+    let frac = (abs % 100) as u8;
+
+    let mut buf = [0u8; 24];
+    let mut pos = buf.len();
+    buf[pos - 1] = b'0' + (frac % 10);
+    buf[pos - 2] = b'0' + (frac / 10);
+    buf[pos - 3] = b'.';
+    pos -= 3;
+
+    let mut n = int_part;
+    if n == 0 {
+        pos -= 1;
+        buf[pos] = b'0';
+    } else {
+        while n > 0 {
+            pos -= 1;
+            buf[pos] = b'0' + (n % 10) as u8;
+            n /= 10;
+        }
+    }
+    // SAFETY: `buf[pos..]` contains only ASCII digits and `'.'`.
+    out.push_str(unsafe { std::str::from_utf8_unchecked(&buf[pos..]) });
+}
+
+/// Fast zero-allocation fixed-point formatter (`1` decimal place, e.g. `123.4`) for WorldMap paths.
+#[cfg(feature = "world-map")]
+#[inline]
+pub(crate) fn push_f64_1(out: &mut String, val: f64) {
+    if !val.is_finite() || val.abs() > 1e14 {
+        let _ = write!(out, "{val:.1}");
+        return;
+    }
+    let scaled = (val * 10.0).round() as i64;
+    if scaled < 0 {
+        out.push('-');
+    }
+    let abs = scaled.unsigned_abs();
+    let int_part = abs / 10;
+    let frac = (abs % 10) as u8;
+
+    let mut buf = [0u8; 24];
+    let mut pos = buf.len();
+    buf[pos - 1] = b'0' + frac;
+    buf[pos - 2] = b'.';
+    pos -= 2;
+
+    let mut n = int_part;
+    if n == 0 {
+        pos -= 1;
+        buf[pos] = b'0';
+    } else {
+        while n > 0 {
+            pos -= 1;
+            buf[pos] = b'0' + (n % 10) as u8;
+            n /= 10;
+        }
+    }
+    // SAFETY: `buf[pos..]` contains only ASCII digits and `'.'`.
+    out.push_str(unsafe { std::str::from_utf8_unchecked(&buf[pos..]) });
+}
+
+#[inline]
+fn push_xy_2(out: &mut String, prefix: &str, x: f64, y: f64) {
+    out.push_str(prefix);
+    push_f64_2(out, x);
+    out.push(' ');
+    push_f64_2(out, y);
+}
 
 /// Computes clean, human-readable axis ticks covering `[min, max]`.
 pub fn nice_ticks(min: f64, max: f64, target_count: usize) -> Vec<f64> {
@@ -76,24 +160,24 @@ pub fn nice_ticks(min: f64, max: f64, target_count: usize) -> Vec<f64> {
     out
 }
 
-/// Largest-Triangle-Three-Buckets (LTTB) downsampling preserving visual extrema.
+/// Zero-clone Largest-Triangle-Three-Buckets (LTTB) downsampling returning kept point indices.
 /// Non-finite values are safely ignored in area averages so they never poison buckets.
-pub fn lttb_downsample(points: &[DataPoint], threshold: usize) -> Vec<DataPoint> {
+pub fn lttb_downsample_indices(points: &[DataPoint], threshold: usize) -> Vec<usize> {
     let n = points.len();
-    if threshold == 0 {
+    if threshold == 0 || n == 0 {
         return Vec::new();
     }
     if threshold >= n || n <= 2 {
-        return points.to_vec();
+        return (0..n).collect();
     }
     if threshold == 1 {
-        return vec![points[0].clone()];
+        return vec![0];
     }
     if threshold == 2 {
-        return vec![points[0].clone(), points[n - 1].clone()];
+        return vec![0, n - 1];
     }
     let mut out = Vec::with_capacity(threshold);
-    out.push(points[0].clone());
+    out.push(0);
 
     let bucket_size = (n - 2) as f64 / (threshold - 2) as f64;
     let mut a = 0usize;
@@ -106,15 +190,17 @@ pub fn lttb_downsample(points: &[DataPoint], threshold: usize) -> Vec<DataPoint>
         let mut avg_y = 0.0;
         let mut finite_cnt = 0usize;
         for (idx, pt) in points[avg_start..avg_end].iter().enumerate() {
-            if pt.value.is_finite() {
+            let v = pt.value;
+            if v.is_finite() {
                 avg_x += (avg_start + idx) as f64;
-                avg_y += pt.value;
+                avg_y += v;
                 finite_cnt += 1;
             }
         }
         if finite_cnt > 0 {
-            avg_x /= finite_cnt as f64;
-            avg_y /= finite_cnt as f64;
+            let inv = 1.0 / (finite_cnt as f64);
+            avg_x *= inv;
+            avg_y *= inv;
         } else {
             avg_x = avg_start as f64;
             avg_y = 0.0;
@@ -129,25 +215,39 @@ pub fn lttb_downsample(points: &[DataPoint], threshold: usize) -> Vec<DataPoint>
         } else {
             0.0
         };
+        let dx_a_avg = ax - avg_x;
+        let dy_avg_a = avg_y - ay;
         let mut max_area = -1.0_f64;
         let mut best_idx = range_start;
 
         for (offset, pt) in points[range_start..range_end].iter().enumerate() {
-            if !pt.value.is_finite() {
+            let v = pt.value;
+            if !v.is_finite() {
                 continue;
             }
             let idx = range_start + offset;
-            let area = ((ax - avg_x) * (pt.value - ay) - (ax - idx as f64) * (avg_y - ay)).abs();
-            if area.is_finite() && area > max_area {
+            let area = (dx_a_avg * (v - ay) - (ax - idx as f64) * dy_avg_a).abs();
+            if area > max_area {
                 max_area = area;
                 best_idx = idx;
             }
         }
-        out.push(points[best_idx].clone());
+        out.push(best_idx);
         a = best_idx;
     }
 
-    out.push(points[n - 1].clone());
+    out.push(n - 1);
+    out
+}
+
+/// Largest-Triangle-Three-Buckets (LTTB) downsampling preserving visual extrema.
+/// Non-finite values are safely ignored in area averages so they never poison buckets.
+pub fn lttb_downsample(points: &[DataPoint], threshold: usize) -> Vec<DataPoint> {
+    let indices = lttb_downsample_indices(points, threshold);
+    let mut out = Vec::with_capacity(indices.len());
+    for idx in indices {
+        out.push(points[idx].clone());
+    }
     out
 }
 
@@ -199,7 +299,7 @@ fn append_run_forward(d: &mut String, run: &[(f64, f64)], curve: CurveKind) {
     if !d.is_empty() {
         d.push(' ');
     }
-    let _ = write!(d, "M{:.2} {:.2}", run[0].0, run[0].1);
+    push_xy_2(d, "M", run[0].0, run[0].1);
     if run.len() == 1 {
         return;
     }
@@ -212,7 +312,7 @@ fn append_run_forward(d: &mut String, run: &[(f64, f64)], curve: CurveKind) {
     match effective_curve {
         CurveKind::Linear => {
             for &(x, y) in &run[1..] {
-                let _ = write!(d, " L{x:.2} {y:.2}");
+                push_xy_2(d, " L", x, y);
             }
         }
         CurveKind::Step => {
@@ -220,7 +320,12 @@ fn append_run_forward(d: &mut String, run: &[(f64, f64)], curve: CurveKind) {
                 let (x1, _) = w[0];
                 let (x2, y2) = w[1];
                 let mid = (x1 + x2) * 0.5;
-                let _ = write!(d, " H{mid:.2} V{y2:.2} H{x2:.2}");
+                d.push_str(" H");
+                push_f64_2(d, mid);
+                d.push_str(" V");
+                push_f64_2(d, y2);
+                d.push_str(" H");
+                push_f64_2(d, x2);
             }
         }
         CurveKind::Monotone => {
@@ -231,18 +336,12 @@ fn append_run_forward(d: &mut String, run: &[(f64, f64)], curve: CurveKind) {
                 let t1 = monotone_tangent(run, i + 1);
                 let dx = p1.0 - p0.0;
                 if dx <= 1e-9 {
-                    let _ = write!(d, " L{:.2} {:.2}", p1.0, p1.1);
+                    push_xy_2(d, " L", p1.0, p1.1);
                 } else {
                     let h = dx / 3.0;
-                    let cp1x = p0.0 + h;
-                    let cp1y = p0.1 + t0 * h;
-                    let cp2x = p1.0 - h;
-                    let cp2y = p1.1 - t1 * h;
-                    let _ = write!(
-                        d,
-                        " C{cp1x:.2} {cp1y:.2},{cp2x:.2} {cp2y:.2},{:.2} {:.2}",
-                        p1.0, p1.1
-                    );
+                    push_xy_2(d, " C", p0.0 + h, p0.1 + t0 * h);
+                    push_xy_2(d, ",", p1.0 - h, p1.1 - t1 * h);
+                    push_xy_2(d, ",", p1.0, p1.1);
                 }
                 t0 = t1;
             }
@@ -279,7 +378,7 @@ fn append_area_band_run(
     append_run_forward(d, clean_top, curve);
 
     let last_bot = clean_bot[clean_bot.len() - 1];
-    let _ = write!(d, " L{:.2} {:.2}", last_bot.0, last_bot.1);
+    push_xy_2(d, " L", last_bot.0, last_bot.1);
 
     if clean_bot.len() >= 2 {
         let is_monotonic_x = clean_bot.windows(2).all(|w| w[1].0 >= w[0].0);
@@ -291,7 +390,7 @@ fn append_area_band_run(
         match effective_curve {
             CurveKind::Linear => {
                 for &(x, y) in clean_bot[..clean_bot.len() - 1].iter().rev() {
-                    let _ = write!(d, " L{x:.2} {y:.2}");
+                    push_xy_2(d, " L", x, y);
                 }
             }
             CurveKind::Step => {
@@ -299,7 +398,12 @@ fn append_area_band_run(
                     let (x0, y0) = w[0];
                     let (x1, _) = w[1];
                     let mid = (x0 + x1) * 0.5;
-                    let _ = write!(d, " H{mid:.2} V{y0:.2} H{x0:.2}");
+                    d.push_str(" H");
+                    push_f64_2(d, mid);
+                    d.push_str(" V");
+                    push_f64_2(d, y0);
+                    d.push_str(" H");
+                    push_f64_2(d, x0);
                 }
             }
             CurveKind::Monotone => {
@@ -310,18 +414,12 @@ fn append_area_band_run(
                     let t0 = monotone_tangent(clean_bot, i);
                     let dx = p1.0 - p0.0;
                     if dx <= 1e-9 {
-                        let _ = write!(d, " L{:.2} {:.2}", p0.0, p0.1);
+                        push_xy_2(d, " L", p0.0, p0.1);
                     } else {
                         let h = dx / 3.0;
-                        let cp1x = p0.0 + h;
-                        let cp1y = p0.1 + t0 * h;
-                        let cp2x = p1.0 - h;
-                        let cp2y = p1.1 - t1 * h;
-                        let _ = write!(
-                            d,
-                            " C{cp2x:.2} {cp2y:.2},{cp1x:.2} {cp1y:.2},{:.2} {:.2}",
-                            p0.0, p0.1
-                        );
+                        push_xy_2(d, " C", p1.0 - h, p1.1 - t1 * h);
+                        push_xy_2(d, ",", p0.0 + h, p0.1 + t0 * h);
+                        push_xy_2(d, ",", p0.0, p0.1);
                     }
                     t1 = t0;
                 }
@@ -386,25 +484,35 @@ pub fn rounded_bar_path(x: f64, y: f64, w: f64, h: f64, radius: f64) -> String {
     if ah < 0.5 || w < 0.5 {
         return String::new();
     }
+    let mut d = String::with_capacity(112);
+    let x2 = x + w;
+    let xr = x + r;
+    let x2r = x2 - r;
+    let yb = y + ah;
     if h >= 0.0 {
-        format!(
-            "M{x:.2} {yb:.2} L{x:.2} {yt:.2} Q{x:.2} {y:.2} {xr:.2} {y:.2} L{x2r:.2} {y:.2} Q{x2:.2} {y:.2} {x2:.2} {yt:.2} L{x2:.2} {yb:.2} Z",
-            yb = y + ah,
-            yt = y + r,
-            xr = x + r,
-            x2r = x + w - r,
-            x2 = x + w,
-        )
+        let yt = y + r;
+        push_xy_2(&mut d, "M", x, yb);
+        push_xy_2(&mut d, " L", x, yt);
+        push_xy_2(&mut d, " Q", x, y);
+        push_xy_2(&mut d, " ", xr, y);
+        push_xy_2(&mut d, " L", x2r, y);
+        push_xy_2(&mut d, " Q", x2, y);
+        push_xy_2(&mut d, " ", x2, yt);
+        push_xy_2(&mut d, " L", x2, yb);
+        d.push_str(" Z");
     } else {
-        format!(
-            "M{x:.2} {y:.2} L{x2:.2} {y:.2} L{x2:.2} {ybr:.2} Q{x2:.2} {yb:.2} {x2r:.2} {yb:.2} L{xr:.2} {yb:.2} Q{x:.2} {yb:.2} {x:.2} {ybr:.2} Z",
-            x2 = x + w,
-            ybr = y + ah - r,
-            yb = y + ah,
-            x2r = x + w - r,
-            xr = x + r,
-        )
+        let ybr = yb - r;
+        push_xy_2(&mut d, "M", x, y);
+        push_xy_2(&mut d, " L", x2, y);
+        push_xy_2(&mut d, " L", x2, ybr);
+        push_xy_2(&mut d, " Q", x2, yb);
+        push_xy_2(&mut d, " ", x2r, yb);
+        push_xy_2(&mut d, " L", xr, yb);
+        push_xy_2(&mut d, " Q", x, yb);
+        push_xy_2(&mut d, " ", x, ybr);
+        d.push_str(" Z");
     }
+    d
 }
 
 /// Generates a rounded-right horizontal bar SVG path.
@@ -413,14 +521,22 @@ pub fn rounded_right_bar_path(x: f64, y: f64, w: f64, h: f64, radius: f64) -> St
         return String::new();
     }
     let r = radius.min(w * 0.5).min(h * 0.5).max(0.0);
-    format!(
-        "M{x:.2} {y:.2} L{x2r:.2} {y:.2} Q{x2:.2} {y:.2} {x2:.2} {yr:.2} L{x2:.2} {y2r:.2} Q{x2:.2} {y2:.2} {x2r:.2} {y2:.2} L{x:.2} {y2:.2} Z",
-        x2r = x + w - r,
-        x2 = x + w,
-        yr = y + r,
-        y2r = y + h - r,
-        y2 = y + h,
-    )
+    let mut d = String::with_capacity(112);
+    let x2 = x + w;
+    let x2r = x2 - r;
+    let yr = y + r;
+    let y2 = y + h;
+    let y2r = y2 - r;
+    push_xy_2(&mut d, "M", x, y);
+    push_xy_2(&mut d, " L", x2r, y);
+    push_xy_2(&mut d, " Q", x2, y);
+    push_xy_2(&mut d, " ", x2, yr);
+    push_xy_2(&mut d, " L", x2, y2r);
+    push_xy_2(&mut d, " Q", x2, y2);
+    push_xy_2(&mut d, " ", x2r, y2);
+    push_xy_2(&mut d, " L", x, y2);
+    d.push_str(" Z");
+    d
 }
 
 /// Generates a Pie or Donut annular sector SVG path (degrees clockwise from 12 o'clock).
@@ -433,24 +549,24 @@ pub fn donut_arc_path(
     end_deg: f64,
 ) -> String {
     let sweep = (end_deg - start_deg).clamp(0.01, 359.99);
-    let s = (start_deg - 90.0).to_radians();
-    let e = (start_deg + sweep - 90.0).to_radians();
+    let (s_sin, s_cos) = (start_deg - 90.0).to_radians().sin_cos();
+    let (e_sin, e_cos) = (start_deg + sweep - 90.0).to_radians().sin_cos();
     let large = if sweep > 180.0 { 1 } else { 0 };
 
-    let x1 = cx + outer_r * s.cos();
-    let y1 = cy + outer_r * s.sin();
-    let x2 = cx + outer_r * e.cos();
-    let y2 = cy + outer_r * e.sin();
+    let x1 = cx + outer_r * s_cos;
+    let y1 = cy + outer_r * s_sin;
+    let x2 = cx + outer_r * e_cos;
+    let y2 = cy + outer_r * e_sin;
 
     if inner_r <= 0.5 {
         format!(
             "M{cx:.2} {cy:.2} L{x1:.2} {y1:.2} A{outer_r:.2} {outer_r:.2} 0 {large} 1 {x2:.2} {y2:.2} Z"
         )
     } else {
-        let ix1 = cx + inner_r * e.cos();
-        let iy1 = cy + inner_r * e.sin();
-        let ix2 = cx + inner_r * s.cos();
-        let iy2 = cy + inner_r * s.sin();
+        let ix1 = cx + inner_r * e_cos;
+        let iy1 = cy + inner_r * e_sin;
+        let ix2 = cx + inner_r * s_cos;
+        let iy2 = cy + inner_r * s_sin;
         format!(
             "M{x1:.2} {y1:.2} A{outer_r:.2} {outer_r:.2} 0 {large} 1 {x2:.2} {y2:.2} L{ix1:.2} {iy1:.2} A{inner_r:.2} {inner_r:.2} 0 {large} 0 {ix2:.2} {iy2:.2} Z"
         )
@@ -460,6 +576,23 @@ pub fn donut_arc_path(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fast_fixed_point_formatters_match_std() {
+        for &v in &[0.0, -0.0, 0.05, -0.05, 12.345, -987.654, 123456.78] {
+            let mut s2 = String::new();
+            push_f64_2(&mut s2, v);
+            let parsed2: f64 = s2.parse().unwrap();
+            assert!((parsed2 - v).abs() <= 0.011, "s2={s2} v={v}");
+            #[cfg(feature = "world-map")]
+            {
+                let mut s1 = String::new();
+                push_f64_1(&mut s1, v);
+                let parsed1: f64 = s1.parse().unwrap();
+                assert!((parsed1 - v).abs() <= 0.11, "s1={s1} v={v}");
+            }
+        }
+    }
 
     #[test]
     fn test_nice_ticks_covers_range_and_edges() {

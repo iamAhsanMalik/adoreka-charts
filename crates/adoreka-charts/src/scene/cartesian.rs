@@ -3,7 +3,8 @@
 
 use crate::data::{ChartKind, format_number};
 use crate::math::{
-    build_area_band_path, build_curve_path, nice_ticks, rounded_bar_path, rounded_right_bar_path,
+    build_area_band_path, build_curve_path, nice_ticks, push_f64_2, rounded_bar_path,
+    rounded_right_bar_path,
 };
 
 use super::{
@@ -12,7 +13,7 @@ use super::{
 };
 
 pub(crate) fn build_horizontal_bar_scene(
-    visible: &[VisibleSeries],
+    visible: &[VisibleSeries<'_>],
     w: f64,
     h: f64,
     cfg: &SceneConfig,
@@ -138,7 +139,7 @@ pub(crate) fn build_horizontal_bar_scene(
 }
 
 pub(crate) fn build_cartesian_scene(
-    visible: &[VisibleSeries],
+    visible: &[VisibleSeries<'_>],
     w: f64,
     h: f64,
     cfg: &SceneConfig,
@@ -211,7 +212,7 @@ pub(crate) fn build_cartesian_scene(
         let mut mn = f64::INFINITY;
         let mut mx = f64::NEG_INFINITY;
         for (_, _, pts) in visible {
-            for p in pts {
+            for p in pts.iter() {
                 if p.value.is_finite() {
                     mn = mn.min(p.value);
                     mx = mx.max(p.value);
@@ -369,7 +370,7 @@ pub(crate) fn build_cartesian_scene(
                         });
                     }
                     hit_buckets[i].rows.push(TooltipRow {
-                        name: s_name.clone(),
+                        name: (*s_name).to_string(),
                         color,
                         raw: p.value,
                         value: txt,
@@ -402,8 +403,19 @@ pub(crate) fn build_cartesian_scene(
                     let d = if si == top_si {
                         rounded_bar_path(x, y_top, bar_w, y_bot - y_top, 5.0)
                     } else {
-                        let x_end = x + bar_w;
-                        format!("M{x:.2} {y_top:.2} H{x_end:.2} V{y_bot:.2} H{x:.2} Z")
+                        let mut rect_d = String::with_capacity(48);
+                        rect_d.push('M');
+                        push_f64_2(&mut rect_d, x);
+                        rect_d.push(' ');
+                        push_f64_2(&mut rect_d, y_top);
+                        rect_d.push_str(" H");
+                        push_f64_2(&mut rect_d, x + bar_w);
+                        rect_d.push_str(" V");
+                        push_f64_2(&mut rect_d, y_bot);
+                        rect_d.push_str(" H");
+                        push_f64_2(&mut rect_d, x);
+                        rect_d.push_str(" Z");
+                        rect_d
                     };
                     ops.push(SceneOp::Path {
                         d,
@@ -413,7 +425,7 @@ pub(crate) fn build_cartesian_scene(
                         stroke_width: 0.0,
                     });
                     bucket.rows.push(TooltipRow {
-                        name: s_name.clone(),
+                        name: (*s_name).to_string(),
                         color: s_color.clone(),
                         raw: v,
                         value: format_number(v),
@@ -466,7 +478,7 @@ pub(crate) fn build_cartesian_scene(
                         });
                     }
                     bucket.rows.push(TooltipRow {
-                        name: s_name.clone(),
+                        name: (*s_name).to_string(),
                         color: s_color.clone(),
                         raw: v,
                         value: format_number(v),
@@ -495,7 +507,7 @@ pub(crate) fn build_cartesian_scene(
                     top_pts.push((px, f64::NAN));
                     bot_pts.push((px, f64::NAN));
                     hit_buckets[i].rows.push(TooltipRow {
-                        name: s_name.clone(),
+                        name: (*s_name).to_string(),
                         color: s_color.clone(),
                         raw: f64::NAN,
                         value: "—".into(),
@@ -534,7 +546,7 @@ pub(crate) fn build_cartesian_scene(
                     0
                 };
                 hit_buckets[i].rows.push(TooltipRow {
-                    name: s_name.clone(),
+                    name: (*s_name).to_string(),
                     color: s_color.clone(),
                     raw,
                     value: if is_expanded {

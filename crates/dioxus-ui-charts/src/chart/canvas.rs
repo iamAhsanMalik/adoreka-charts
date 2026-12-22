@@ -1,7 +1,8 @@
 //! `chart::Canvas` — renders `Rc<SceneIr>` to pure SVG (Blitz/SSR/Web/Desktop) with
-//! viewBox-scaled `O(log N)` binary-search hit-testing, an isolated `ChartHoverOverlay`
-//! component so pointer moves never re-render static SVG geometry, `data-part` theming hooks,
-//! a visually-hidden accessible data table fallback, and Dioxus 0.8 `NamedKey` navigation.
+//! viewBox-scaled `O(log N)` binary-search hit-testing, zero-clone `HoverState`, an isolated
+//! `ChartHoverOverlay` component so pointer moves never re-render static SVG geometry,
+//! `data-part` theming hooks, a visually-hidden accessible data table fallback, and Dioxus 0.8
+//! `NamedKey` navigation.
 
 use std::rc::Rc;
 
@@ -26,16 +27,12 @@ pub fn Canvas(
     let mut mounted_svg = use_signal(|| None::<Rc<MountedData>>);
 
     let on_key_down = move |evt: KeyboardEvent| {
-        let sc = Rc::clone(&ctx.scene.read());
+        let sc = Rc::clone(&ctx.scene.peek());
         let buckets = &sc.hit_buckets;
         if buckets.is_empty() {
             return;
         }
-        let cur_idx = ctx
-            .hover_state
-            .read()
-            .as_ref()
-            .and_then(|h| buckets.iter().position(|b| b.index == h.bucket.index));
+        let cur_idx = (*ctx.hover_state.peek()).map(|h| h.bucket_idx);
 
         let next_idx = match evt.key() {
             Key::Named(NamedKey::ArrowRight | NamedKey::ArrowDown) => {
@@ -58,7 +55,7 @@ pub fn Canvas(
                 Some(buckets.len() - 1)
             }
             Key::Named(NamedKey::Escape) => {
-                if ctx.hover_state.read().is_some() {
+                if ctx.hover_state.peek().is_some() {
                     evt.prevent_default();
                     ctx.set_hover(None);
                 }
@@ -70,7 +67,7 @@ pub fn Canvas(
         if let Some(idx) = next_idx {
             let bx = buckets[idx].x.unwrap_or(sc.width * 0.5);
             let by = buckets[idx].y.unwrap_or(sc.height * 0.3);
-            let (cx, cy) = if let Some((left, top, rw, rh)) = *svg_rect.read() {
+            let (cx, cy) = if let Some((left, top, rw, rh)) = *svg_rect.peek() {
                 let scale = if sc.width > 0.0 && sc.height > 0.0 {
                     (rw / sc.width).min(rh / sc.height).max(1e-6)
                 } else {
@@ -83,7 +80,7 @@ pub fn Canvas(
                 (bx, by)
             };
             ctx.set_hover(Some(HoverState {
-                bucket: buckets[idx].clone(),
+                bucket_idx: idx,
                 client_x: cx,
                 client_y: cy,
                 is_synced: false,
@@ -109,12 +106,8 @@ pub fn Canvas(
 
         if let Some(idx) = hit_test_scene_index(&sc, vx, vy) {
             let client = evt.client_coordinates();
-            let target_index = sc.hit_buckets[idx].index;
-            let same_bucket = ctx
-                .hover_state
-                .peek()
-                .as_ref()
-                .is_some_and(|h| !h.is_synced && h.bucket.index == target_index);
+            let same_bucket =
+                (*ctx.hover_state.peek()).is_some_and(|h| !h.is_synced && h.bucket_idx == idx);
             if same_bucket {
                 if *ctx.tooltip_mode.peek() == TooltipMode::Cursor
                     && let Some(h) = ctx.hover_state.write().as_mut()
@@ -125,7 +118,7 @@ pub fn Canvas(
                 return;
             }
             ctx.set_hover(Some(HoverState {
-                bucket: sc.hit_buckets[idx].clone(),
+                bucket_idx: idx,
                 client_x: client.x,
                 client_y: client.y,
                 is_synced: false,
@@ -323,18 +316,19 @@ fn ChartHoverOverlay() -> Element {
     let hover = ctx.effective_hover();
     let show_callouts = *ctx.show_callouts.read();
 
-    let peak_callout = if show_callouts && hover.is_none() {
+    let active_bucket = hover.and_then(|h| scene.hit_buckets.get(h.bucket_idx));
+    let peak_callout = if show_callouts && active_bucket.is_none() {
         compute_peak_callout(&scene)
     } else {
         None
     };
 
     rsx! {
-        if let Some(h) = hover.as_ref() {
+        if let Some(bucket) = active_bucket {
             g { "data-chart-overlay": "",
                 match scene.hit_mode {
                     HitMode::CartesianX => rsx! {
-                        if let Some(bx) = h.bucket.x {
+                        if let Some(bx) = bucket.x {
                             line {
                                 "data-part": "crosshair",
                                 x1: "{bx}",
@@ -347,7 +341,7 @@ fn ChartHoverOverlay() -> Element {
                                 stroke_dasharray: "3 3",
                             }
                         }
-                        for (ri, row) in h.bucket.rows.iter().enumerate() {
+                        for (ri, row) in bucket.rows.iter().enumerate() {
                             if let (Some(px), Some(py)) = (row.px, row.py) {
                                 circle {
                                     key: "hr-{ri}",
@@ -363,7 +357,7 @@ fn ChartHoverOverlay() -> Element {
                         }
                     },
                     HitMode::CartesianY => rsx! {
-                        if let Some(by) = h.bucket.y {
+                        if let Some(by) = bucket.y {
                             line {
                                 "data-part": "crosshair",
                                 x1: "{scene.plot_box.x}",
@@ -376,7 +370,7 @@ fn ChartHoverOverlay() -> Element {
                                 stroke_dasharray: "3 3",
                             }
                         }
-                        for (ri, row) in h.bucket.rows.iter().enumerate() {
+                        for (ri, row) in bucket.rows.iter().enumerate() {
                             if let (Some(px), Some(py)) = (row.px, row.py) {
                                 circle {
                                     key: "hy-{ri}",
@@ -392,7 +386,7 @@ fn ChartHoverOverlay() -> Element {
                         }
                     },
                     HitMode::PolarSlice | HitMode::PolarRing | HitMode::PolarRadar => rsx! {
-                        for (ri, row) in h.bucket.rows.iter().enumerate() {
+                        for (ri, row) in bucket.rows.iter().enumerate() {
                             if let (Some(px), Some(py)) = (row.px, row.py) {
                                 circle {
                                     key: "hp-{ri}",

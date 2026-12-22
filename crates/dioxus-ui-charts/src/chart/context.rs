@@ -1,19 +1,19 @@
-//! Reactive `ChartContext`, `ChartSyncContext`, and `use_chart()` escape-hatch hook.
+//! Reactive `ChartContext`, `ChartSyncContext`, zero-clone `HoverState`, and `use_chart()` hook.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use adoreka_charts::{
-    ChartKind, ChartSeries, CurveKind, HitBucket, SceneIr, TooltipAnalytics, TooltipIndicator,
-    TooltipMode, compute_tooltip_analytics,
+    ChartKind, ChartSeries, CurveKind, SceneIr, TooltipAnalytics, TooltipIndicator, TooltipMode,
+    compute_tooltip_analytics,
 };
 use dioxus::prelude::*;
 
-/// Active pointer or keyboard hover snapshot for a single chart.
-#[derive(Debug, Clone, PartialEq)]
+/// Zero-clone active pointer or keyboard hover snapshot (`Copy`, 32 bytes on stack).
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HoverState {
-    /// Matched hit bucket from the compiled `SceneIr`.
-    pub bucket: HitBucket,
+    /// Index into `SceneIr::hit_buckets`.
+    pub bucket_idx: usize,
     /// Pointer or projected anchor X coordinate in viewport pixels.
     pub client_x: f64,
     /// Pointer or projected anchor Y coordinate in viewport pixels.
@@ -28,16 +28,16 @@ pub struct ChartSyncContext {
     /// Shared active bucket label across sibling charts.
     pub active_label: Signal<Option<String>>,
     /// Whether cross-chart hover synchronization is currently enabled.
-    pub enabled: Signal<bool>,
+    pub enabled: ReadSignal<bool>,
 }
 
 /// Reactive chart state and compiled `Rc<SceneIr>` exposed by `chart::Root` via [`use_chart`].
 #[derive(Clone, Copy)]
 pub struct ChartContext {
     /// Active chart geometry kind.
-    pub kind: Signal<ChartKind>,
+    pub kind: ReadSignal<ChartKind>,
     /// Active line/area curve interpolation mode.
-    pub curve: Signal<CurveKind>,
+    pub curve: ReadSignal<CurveKind>,
     /// Active rendering backend label (`"svg"`).
     pub renderer_label: &'static str,
     /// Reference-counted memoized `SceneIr` (cloning the `Rc` on hot paths is O(1)).
@@ -49,15 +49,15 @@ pub struct ChartContext {
     /// Local pointer or keyboard hover state.
     pub hover_state: Signal<Option<HoverState>>,
     /// Active tooltip positioning mode (`Cursor`, `Pinned`, `Inline`, or `Off`).
-    pub tooltip_mode: Signal<TooltipMode>,
+    pub tooltip_mode: ReadSignal<TooltipMode>,
     /// Tooltip swatch indicator shape (`Dot`, `Line`, or `Dashed`).
-    pub tooltip_indicator: Signal<TooltipIndicator>,
+    pub tooltip_indicator: ReadSignal<TooltipIndicator>,
     /// Whether multi-series tooltips display a summed total footer row.
-    pub show_tooltip_total: Signal<bool>,
+    pub show_tooltip_total: ReadSignal<bool>,
     /// Whether tooltip header category labels are hidden.
-    pub hide_tooltip_label: Signal<bool>,
+    pub hide_tooltip_label: ReadSignal<bool>,
     /// Whether idle peak callout annotations are rendered.
-    pub show_callouts: Signal<bool>,
+    pub show_callouts: ReadSignal<bool>,
     /// Optional ancestor `chart::SyncGroup` context.
     pub sync: Option<ChartSyncContext>,
 }
@@ -82,21 +82,22 @@ impl ChartContext {
         if let Some(mut sync) = self.sync
             && *sync.enabled.peek()
         {
-            match &next {
+            let sc = self.scene.peek();
+            match next {
                 Some(h) => {
-                    let changed =
-                        sync.active_label.peek().as_deref() != Some(h.bucket.label.as_str());
-                    if changed {
-                        sync.active_label.set(Some(h.bucket.label.clone()));
+                    if let Some(bucket) = sc.hit_buckets.get(h.bucket_idx) {
+                        let changed =
+                            sync.active_label.peek().as_deref() != Some(bucket.label.as_str());
+                        if changed {
+                            sync.active_label.set(Some(bucket.label.clone()));
+                        }
                     }
                 }
                 None => {
-                    let prev_lbl = self
-                        .hover_state
-                        .peek()
-                        .as_ref()
-                        .map(|h| h.bucket.label.clone());
-                    if prev_lbl.is_some() && *sync.active_label.peek() == prev_lbl {
+                    let prev_lbl = (*self.hover_state.peek())
+                        .and_then(|h| sc.hit_buckets.get(h.bucket_idx))
+                        .map(|b| b.label.as_str());
+                    if prev_lbl.is_some() && sync.active_label.peek().as_deref() == prev_lbl {
                         sync.active_label.set(None);
                     }
                 }
@@ -105,26 +106,24 @@ impl ChartContext {
         self.hover_state.set(next);
     }
 
-    /// Returns local hover state if active, otherwise resolves matching bucket from `SyncGroup`.
+    /// Returns local hover state if active, otherwise resolves matching bucket index from `SyncGroup`.
     pub fn effective_hover(&self) -> Option<HoverState> {
-        if let Some(local) = self.hover_state.read().clone() {
+        if let Some(local) = *self.hover_state.read() {
             return Some(local);
         }
         let sync = self.sync?;
         if !*sync.enabled.read() {
             return None;
         }
-        let active_label = sync.active_label.read().clone()?;
+        let active_label = sync.active_label.read();
+        let label = active_label.as_deref()?;
         let scene = self.scene.read();
-        let bucket = scene
-            .hit_buckets
-            .iter()
-            .find(|b| b.label == active_label)?
-            .clone();
+        let idx = scene.hit_buckets.iter().position(|b| b.label == label)?;
+        let bucket = &scene.hit_buckets[idx];
         Some(HoverState {
+            bucket_idx: idx,
             client_x: bucket.x.unwrap_or(scene.width * 0.5),
             client_y: bucket.y.unwrap_or(28.0),
-            bucket,
             is_synced: true,
         })
     }
@@ -133,7 +132,8 @@ impl ChartContext {
     pub fn tooltip_analytics(&self) -> Option<TooltipAnalytics> {
         let hover = self.effective_hover()?;
         let scene = self.scene.read();
-        Some(compute_tooltip_analytics(scene.as_ref(), &hover.bucket))
+        let bucket = scene.hit_buckets.get(hover.bucket_idx)?;
+        Some(compute_tooltip_analytics(scene.as_ref(), bucket))
     }
 }
 
