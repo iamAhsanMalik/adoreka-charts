@@ -261,6 +261,7 @@ pub fn PerfLabView() -> Element {
             RendererMode::Auto => "auto",
             RendererMode::Svg => "svg",
             RendererMode::Canvas => "canvas",
+            _ => "auto",
         };
         let next_id = runs.peek().len() + 1;
         runs.write().push(PerfRunRecord {

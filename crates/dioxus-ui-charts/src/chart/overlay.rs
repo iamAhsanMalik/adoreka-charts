@@ -229,6 +229,7 @@ pub(crate) fn ChartHoverOverlay() -> Element {
                             }
                         }
                     },
+                    _ => rsx! {},
                 }
             }
         }
@@ -312,6 +313,7 @@ pub(crate) fn ChartHoverOverlay() -> Element {
                                 }
                             }
                         },
+                        _ => rsx! {},
                     }
                 }
             }

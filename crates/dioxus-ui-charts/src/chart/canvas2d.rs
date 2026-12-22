@@ -205,6 +205,7 @@ fn resolve_canvas_paint(
         Paint::CandleUp => Some((candle_up.to_string(), 1.0)),
         Paint::CandleDown => Some((candle_down.to_string(), 1.0)),
         Paint::Color(c) => Some((resolve_css_color(c, style), 1.0)),
+        _ => None,
     }
 }
 
@@ -443,6 +444,7 @@ fn draw_scene_to_canvas_el(
                     TextKind::Kpi => (1.0, kpi_font.as_str()),
                     TextKind::Value => (0.92, val_font.as_str()),
                     TextKind::Axis => (0.68, axis_font.as_str()),
+                    _ => (0.92, val_font.as_str()),
                 };
                 ctx.set_global_alpha(alpha);
                 ctx.set_fill_style_str(&fg_color);
@@ -451,9 +453,11 @@ fn draw_scene_to_canvas_el(
                     TextAlign::Start => "left",
                     TextAlign::Middle => "center",
                     TextAlign::End => "right",
+                    _ => "left",
                 });
                 let _ = ctx.fill_text(text, *x, *y);
             }
+            _ => {}
         }
 
         if clipped {

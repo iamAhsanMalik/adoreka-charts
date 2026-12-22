@@ -119,6 +119,7 @@ impl ChartContext {
                         "svg"
                     }
                 }
+                _ => "svg",
             }
         }
         #[cfg(not(target_arch = "wasm32"))]

@@ -518,12 +518,13 @@ pub fn Canvas(
                                         y: "{y}",
                                         text_anchor: align.svg_anchor(),
                                         fill: "currentColor",
-                                        fill_opacity: match kind { TextKind::Axis => "0.68", TextKind::Value => "0.92", TextKind::Kpi => "1.0" },
-                                        font_size: match kind { TextKind::Kpi => "24", TextKind::Value => "11", TextKind::Axis => "10.5" },
-                                        font_weight: match kind { TextKind::Kpi => "700", TextKind::Value => "600", TextKind::Axis => "500" },
+                                        fill_opacity: match kind { TextKind::Axis => "0.68", TextKind::Value => "0.92", TextKind::Kpi => "1.0", _ => "0.92" },
+                                        font_size: match kind { TextKind::Kpi => "24", TextKind::Value => "11", TextKind::Axis => "10.5", _ => "11" },
+                                        font_weight: match kind { TextKind::Kpi => "700", TextKind::Value => "600", TextKind::Axis => "500", _ => "500" },
                                         "{text}"
                                     }
                                 },
+                                _ => rsx! {},
                             }
                         }
                     }
