@@ -1,8 +1,8 @@
 //! Full 15-ChartKind + WorldMap interactive showcase rendered on the default
 //! `Overview & Showcase` docs page (100% Playwright & WCAG 2.1 AA compatible).
 
+use adoreka_kit_charts::prelude::*;
 use dioxus::prelude::*;
-use dioxus_ui_charts::prelude::*;
 
 use crate::docs_data::*;
 use dx_docs_kit::prelude::{DocsHero, PartsTable, PreviewWindow, PropsTable};
@@ -636,10 +636,10 @@ pub fn OverviewShowcase(
         div { class: "dx-doc-article",
             div {
                 DocsHero {
-                    subtitle: "dioxus-ui-charts · v0.1.0 · Dioxus 0.8",
+                    subtitle: "adoreka-kit-charts · v0.1.0 · Dioxus 0.8",
                     title: "Headless Charting & 3D WorldMap Primitives",
                     summary: "Pure-Rust SVG Scene IR core (adoreka-charts) paired with strictly headless compound Dioxus 0.8 primitives — zero document::eval, all 15 ChartKinds, SyncGroup, WCAG 2.1 AA keyboard navigation, and Flat / 3D Globe WorldMap.",
-                    command: "cargo add dioxus-ui-charts --features full",
+                    command: "cargo add adoreka-kit-charts --features full",
                     primary_label: "Get Started",
                     on_primary: move |_| on_navigate.call("installation"),
                     secondary_label: Some("Explore API Reference"),
