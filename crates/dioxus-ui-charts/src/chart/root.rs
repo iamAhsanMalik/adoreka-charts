@@ -44,7 +44,7 @@ pub fn SyncGroup(#[props(default = true)] enabled: ReadSignal<bool>, children: E
 pub fn Root(
     #[props(default)] kind: ReadSignal<ChartKind>,
     #[props(default)] renderer: ReadSignal<RendererMode>,
-    #[props(default = 1500)] canvas_threshold: ReadSignal<usize>,
+    #[props(default = 1500usize)] canvas_threshold: ReadSignal<usize>,
     #[props(default)] curve: ReadSignal<CurveKind>,
     #[props(default)] series: ReadSignal<Vec<ChartSeries>>,
     #[props(default)] candles: ReadSignal<Vec<Candle>>,

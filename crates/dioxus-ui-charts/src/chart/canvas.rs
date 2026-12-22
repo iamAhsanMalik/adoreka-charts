@@ -30,6 +30,26 @@ fn next_canvas_id() -> String {
     String::new()
 }
 
+#[cfg(target_arch = "wasm32")]
+fn resolve_canvas_paint<'a>(
+    paint: &'a adoreka_charts::Paint,
+    fg_color: &'a str,
+    surface_color: &'a str,
+    candle_up: &'a str,
+    candle_down: &'a str,
+) -> Option<(&'a str, f64)> {
+    use adoreka_charts::Paint;
+    match paint {
+        Paint::None | Paint::Gradient(_) => None,
+        Paint::Grid => Some((fg_color, 0.14)),
+        Paint::GridStrong => Some((fg_color, 0.26)),
+        Paint::Surface => Some((surface_color, 1.0)),
+        Paint::CandleUp => Some((candle_up, 1.0)),
+        Paint::CandleDown => Some((candle_down, 1.0)),
+        Paint::Color(c) => Some((c.as_str(), 1.0)),
+    }
+}
+
 /// Pure-Rust `web-sys` HTML5 Canvas2D renderer for `SceneIr` (zero `document::eval`).
 /// Supports HiDPI `devicePixelRatio` scaling, CSS variable resolution, `CanvasGradient` area
 /// fills, `Path2d` vector curves, circles, dashed gridlines, and crisp axis/value labels.
@@ -122,18 +142,6 @@ fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
         gradients.insert(g.id.as_str(), cg);
     }
 
-    let resolve_stroke = |paint: &Paint| -> Option<(&str, f64)> {
-        match paint {
-            Paint::None | Paint::Gradient(_) => None,
-            Paint::Grid => Some((fg_color.as_str(), 0.14)),
-            Paint::GridStrong => Some((fg_color.as_str(), 0.26)),
-            Paint::Surface => Some((surface_color.as_str(), 1.0)),
-            Paint::CandleUp => Some((candle_up.as_str(), 1.0)),
-            Paint::CandleDown => Some((candle_down.as_str(), 1.0)),
-            Paint::Color(c) => Some((c.as_str(), 1.0)),
-        }
-    };
-
     let dash_val = JsValue::from_f64(3.0);
     let dash_on = js_sys::Array::of2(&dash_val, &dash_val);
     let dash_off = js_sys::Array::new();
@@ -149,7 +157,13 @@ fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
                 stroke_width,
                 dashed,
             } => {
-                if let Some((col, alpha)) = resolve_stroke(stroke) {
+                if let Some((col, alpha)) = resolve_canvas_paint(
+                    stroke,
+                    &fg_color,
+                    &surface_color,
+                    &candle_up,
+                    &candle_down,
+                ) {
                     ctx.set_global_alpha(alpha);
                     ctx.set_stroke_style_str(col);
                     ctx.set_line_width(*stroke_width);
@@ -183,7 +197,13 @@ fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
                         }
                     }
                     other => {
-                        if let Some((col, alpha)) = resolve_stroke(other) {
+                        if let Some((col, alpha)) = resolve_canvas_paint(
+                            other,
+                            &fg_color,
+                            &surface_color,
+                            &candle_up,
+                            &candle_down,
+                        ) {
                             ctx.set_global_alpha(alpha * *fill_opacity);
                             ctx.set_fill_style_str(col);
                             ctx.fill_with_path_2d(&path);
@@ -191,7 +211,13 @@ fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
                     }
                 }
                 if *stroke_width > 0.0
-                    && let Some((col, alpha)) = resolve_stroke(stroke)
+                    && let Some((col, alpha)) = resolve_canvas_paint(
+                        stroke,
+                        &fg_color,
+                        &surface_color,
+                        &candle_up,
+                        &candle_down,
+                    )
                 {
                     ctx.set_global_alpha(alpha);
                     ctx.set_stroke_style_str(col);
@@ -211,13 +237,25 @@ fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
             } => {
                 ctx.begin_path();
                 let _ = ctx.arc(*cx, *cy, *r, 0.0, std::f64::consts::TAU);
-                if let Some((col, alpha)) = resolve_stroke(fill) {
+                if let Some((col, alpha)) = resolve_canvas_paint(
+                    fill,
+                    &fg_color,
+                    &surface_color,
+                    &candle_up,
+                    &candle_down,
+                ) {
                     ctx.set_global_alpha(alpha * *fill_opacity);
                     ctx.set_fill_style_str(col);
                     ctx.fill();
                 }
                 if *stroke_width > 0.0
-                    && let Some((col, alpha)) = resolve_stroke(stroke)
+                    && let Some((col, alpha)) = resolve_canvas_paint(
+                        stroke,
+                        &fg_color,
+                        &surface_color,
+                        &candle_up,
+                        &candle_down,
+                    )
                 {
                     ctx.set_global_alpha(alpha);
                     ctx.set_stroke_style_str(col);
