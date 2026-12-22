@@ -508,9 +508,14 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                     } else {
                         (coords.x, coords.y)
                     };
-                    if let Some((lon, lat)) =
-                        unproject_point(vx, vy, sc.projection, *ctx.camera.peek(), sc.width, sc.height)
-                    {
+                    if let Some((lon, lat)) = unproject_point(
+                        vx,
+                        vy,
+                        sc.projection,
+                        *ctx.camera.peek(),
+                        sc.width,
+                        sc.height,
+                    ) {
                         let nearest = nearest_country(lon, lat).map(|(n, d)| (n.to_string(), d));
                         let map_evt = MapClickEvent {
                             lon,
@@ -581,9 +586,7 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                             let country_cont = country.continent;
                             let is_selected = selected.as_deref() == Some(country_name);
                             let has_val = country.value.is_some();
-                            let fill = if is_selected {
-                                "var(--dx-accent, #6366f1)"
-                            } else if has_val {
+                            let fill = if is_selected || has_val {
                                 "var(--dx-accent, #6366f1)"
                             } else {
                                 active_theme.country_fill(country_cont, country.index)
@@ -1041,10 +1044,16 @@ pub fn Controls(
                     onclick: move |_| {
                         if *ctx.projection.peek() == MapProjection::Globe {
                             ctx.projection.set(MapProjection::Flat);
-                            ctx.camera.set(resolve_initial_camera(MapProjection::Flat, MapCamera::default()));
+                            ctx.camera.set(resolve_initial_camera(
+                                MapProjection::Flat,
+                                MapCamera::default(),
+                            ));
                         } else {
                             ctx.projection.set(MapProjection::Globe);
-                            ctx.camera.set(resolve_initial_camera(MapProjection::Globe, MapCamera::default()));
+                            ctx.camera.set(resolve_initial_camera(
+                                MapProjection::Globe,
+                                MapCamera::default(),
+                            ));
                         }
                     },
                     if is_flat { "3D Globe" } else { "Flat Map" }
@@ -1067,7 +1076,10 @@ pub fn Controls(
                         let next = !*ctx.auto_rotate.peek();
                         if next && *ctx.projection.peek() == MapProjection::Flat {
                             ctx.projection.set(MapProjection::Globe);
-                            ctx.camera.set(resolve_initial_camera(MapProjection::Globe, MapCamera::default()));
+                            ctx.camera.set(resolve_initial_camera(
+                                MapProjection::Globe,
+                                MapCamera::default(),
+                            ));
                         }
                         ctx.auto_rotate.set(next);
                     },
@@ -1105,7 +1117,7 @@ pub fn Controls(
     }
 }
 
-/// Headless legend displaying active continent theme swatches or choropleth scale.
+/// Headless legend displaying active continent theme swatches.
 #[component]
 pub fn Legend(#[props(default)] class: String) -> Element {
     let ctx = use_world_map();
