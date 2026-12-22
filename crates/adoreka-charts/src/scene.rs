@@ -1,7 +1,8 @@
-//! Unified Scene Intermediate Representation (`SceneIr`), O(1) hit-testing,
+//! Unified Scene Intermediate Representation (`SceneIr`), `O(log N)` hit-testing,
 //! rich tooltip analytics, and idle peak callout geometry.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
 use crate::data::{Candle, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE, format_number};
 use crate::math::{
@@ -49,7 +50,7 @@ pub enum TextKind {
     Kpi,
 }
 
-/// Renderer-agnostic draw primitive executed identically by SVG and HiDPI Canvas2D.
+/// Renderer-agnostic SVG draw primitive compiled into [`SceneIr`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum SceneOp {
     Line {
@@ -118,7 +119,7 @@ pub enum HitMode {
     PolarRadar,
 }
 
-/// Complete compiled chart scene — computed once inside `use_memo`, queried in O(1) on hover.
+/// Complete compiled chart scene — computed once inside `use_memo`, queried in `O(log N)` on hover.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneIr {
     pub width: f64,
@@ -499,17 +500,12 @@ pub fn build_chart_scene(
 
         for level in 1..=4 {
             let lr = r * (level as f64 / 4.0);
-            let mut poly = String::new();
+            let mut poly = String::with_capacity(n * 18 + 2);
             for i in 0..n {
                 let a = (i as f64 / n as f64) * std::f64::consts::TAU - std::f64::consts::FRAC_PI_2;
                 let px = cx + lr * a.cos();
                 let py = cy + lr * a.sin();
-                poly.push_str(&format!(
-                    "{}{:.2} {:.2}",
-                    if i == 0 { "M" } else { " L" },
-                    px,
-                    py
-                ));
+                let _ = write!(poly, "{}{px:.2} {py:.2}", if i == 0 { "M" } else { " L" });
             }
             poly.push_str(" Z");
             ops.push(SceneOp::Path {
@@ -567,19 +563,14 @@ pub fn build_chart_scene(
         }
 
         for (_, color, pts) in &visible {
-            let mut poly = String::new();
+            let mut poly = String::with_capacity(n * 18 + 2);
             for i in 0..n {
                 let val = pts.get(i).map(|p| p.value).unwrap_or(0.0);
                 let a = (i as f64 / n as f64) * std::f64::consts::TAU - std::f64::consts::FRAC_PI_2;
                 let pr = (val / max_v).clamp(0.0, 1.0) * r;
                 let px = cx + pr * a.cos();
                 let py = cy + pr * a.sin();
-                poly.push_str(&format!(
-                    "{}{:.2} {:.2}",
-                    if i == 0 { "M" } else { " L" },
-                    px,
-                    py
-                ));
+                let _ = write!(poly, "{}{px:.2} {py:.2}", if i == 0 { "M" } else { " L" });
             }
             poly.push_str(" Z");
             ops.push(SceneOp::Path {
@@ -988,7 +979,9 @@ pub fn build_chart_scene(
     let mut totals = vec![0.0_f64; n];
     for (_, _, pts) in &visible {
         for (i, p) in pts.iter().enumerate() {
-            totals[i] += p.value.max(0.0);
+            if p.value.is_finite() {
+                totals[i] += p.value.max(0.0);
+            }
         }
     }
 
@@ -1001,18 +994,24 @@ pub fn build_chart_scene(
         let mut mx = f64::NEG_INFINITY;
         for (_, _, pts) in &visible {
             for p in pts {
-                mn = mn.min(p.value);
-                mx = mx.max(p.value);
+                if p.value.is_finite() {
+                    mn = mn.min(p.value);
+                    mx = mx.max(p.value);
+                }
             }
         }
-        if is_bar {
-            mn = mn.min(0.0);
-            mx = mx.max(0.0);
-        }
-        if (mx - mn).abs() < 1e-12 && mn >= 0.0 {
-            (0.0, (mx * 1.2).max(10.0))
+        if !mn.is_finite() || !mx.is_finite() {
+            (0.0, 10.0)
         } else {
-            (mn, mx)
+            if is_bar {
+                mn = mn.min(0.0);
+                mx = mx.max(0.0);
+            }
+            if (mx - mn).abs() < 1e-12 && mn >= 0.0 {
+                (0.0, (mx * 1.2).max(10.0))
+            } else {
+                (mn, mx)
+            }
         }
     };
 
@@ -1158,6 +1157,13 @@ pub fn build_chart_scene(
             for (i, bucket) in hit_buckets.iter_mut().enumerate().take(n) {
                 let x = x_at(i) - bar_w * 0.5;
                 let mut acc = 0.0;
+                let top_si = visible
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find(|(_, (_, _, ps))| ps.get(i).map(|p| p.value > 0.0).unwrap_or(false))
+                    .map(|(idx, _)| idx)
+                    .unwrap_or(visible.len() - 1);
                 for (si, (s_name, s_color, pts)) in visible.iter().enumerate() {
                     let raw_v = pts.get(i).map(|p| p.value).unwrap_or(0.0);
                     let v = if raw_v.is_finite() {
@@ -1167,13 +1173,6 @@ pub fn build_chart_scene(
                     };
                     let y_top = y_at(acc + v);
                     let y_bot = y_at(acc);
-                    let top_si = visible
-                        .iter()
-                        .enumerate()
-                        .rev()
-                        .find(|(_, (_, _, ps))| ps.get(i).map(|p| p.value > 0.0).unwrap_or(false))
-                        .map(|(idx, _)| idx)
-                        .unwrap_or(visible.len() - 1);
                     let is_top = si == top_si;
                     let d = if is_top {
                         rounded_bar_path(x, y_top, bar_w, y_bot - y_top, 5.0)
@@ -1259,7 +1258,7 @@ pub fn build_chart_scene(
             }
         }
     } else {
-        // Line / Area / StackedArea / ExpandedArea / Sparkline
+        // Line / Area / StackedArea / ExpandedArea / Scatter / Sparkline
         let mut cum = vec![0.0_f64; n];
         let has_area = matches!(
             cfg.kind,
@@ -1272,7 +1271,21 @@ pub fn build_chart_scene(
             let mut top_pts = Vec::with_capacity(n);
             let mut bot_pts = Vec::with_capacity(n);
             for i in 0..n {
-                let raw_in = pts.get(i).map(|p| p.value).unwrap_or(0.0);
+                let raw_in = pts.get(i).map(|p| p.value).unwrap_or(f64::NAN);
+                let px = x_at(i);
+                if !is_stacked_area && !raw_in.is_finite() {
+                    top_pts.push((px, f64::NAN));
+                    bot_pts.push((px, f64::NAN));
+                    hit_buckets[i].rows.push(TooltipRow {
+                        name: s_name.clone(),
+                        color: s_color.clone(),
+                        raw: f64::NAN,
+                        value: "—".into(),
+                        px: Some(px),
+                        py: None,
+                    });
+                    continue;
+                }
                 let raw = if !raw_in.is_finite() {
                     0.0
                 } else if is_stacked_area {
@@ -1294,7 +1307,6 @@ pub fn build_chart_scene(
                 if is_stacked_area {
                     cum[i] += v;
                 }
-                let px = x_at(i);
                 let py = y_at(t_val);
                 top_pts.push((px, py));
                 bot_pts.push((px, y_at(b_val)));
@@ -1343,6 +1355,9 @@ pub fn build_chart_scene(
             }
             if (cfg.show_dots || cfg.kind == ChartKind::Scatter) && !is_spark {
                 for &(px, py) in &top_pts {
+                    if !px.is_finite() || !py.is_finite() {
+                        continue;
+                    }
                     ops.push(SceneOp::Circle {
                         cx: px,
                         cy: py,
@@ -1364,6 +1379,9 @@ pub fn build_chart_scene(
             }
             if cfg.show_labels && !is_spark && n <= 12 && si == visible.len() - 1 {
                 for (i, &(px, py)) in top_pts.iter().enumerate() {
+                    if !px.is_finite() || !py.is_finite() {
+                        continue;
+                    }
                     let val = if is_stacked_area {
                         totals[i]
                     } else {
@@ -1609,9 +1627,13 @@ pub fn compute_tooltip_analytics(scene: &SceneIr, bucket: &HitBucket) -> Tooltip
     let row_max = bucket
         .rows
         .iter()
-        .map(|r| r.raw.abs())
+        .map(|r| if r.raw.is_finite() { r.raw.abs() } else { 0.0 })
         .fold(1e-9_f64, f64::max);
-    let row_sum: f64 = bucket.rows.iter().map(|r| r.raw.abs()).sum();
+    let row_sum: f64 = bucket
+        .rows
+        .iter()
+        .map(|r| if r.raw.is_finite() { r.raw.abs() } else { 0.0 })
+        .sum();
 
     TooltipAnalytics {
         cur_total,
@@ -1789,7 +1811,16 @@ mod tests {
             ..Default::default()
         };
         let sc = build_chart_scene(&[], &candles, &BTreeSet::new(), &cfg);
-        let grid_lines = sc.ops.iter().filter(|op| matches!(op, SceneOp::Line { stroke, .. } if stroke == "grid" || stroke == "grid-strong")).count();
+        let grid_lines = sc
+            .ops
+            .iter()
+            .filter(|op| {
+                matches!(
+                    op,
+                    SceneOp::Line { stroke, .. } if stroke == "grid" || stroke == "grid-strong"
+                )
+            })
+            .count();
         let axis_texts = sc
             .ops
             .iter()
@@ -1955,5 +1986,111 @@ mod tests {
             let bx = bucket.x.unwrap();
             assert_eq!(hit_test_scene_index(&scene, bx, 100.0), Some(expected_idx));
         }
+    }
+
+    #[test]
+    fn line_and_area_scenes_split_on_nan_gaps() {
+        let series = vec![ChartSeries::new(
+            "Telemetry",
+            vec![
+                DataPoint::new("T1", 10.0),
+                DataPoint::new("T2", 25.0),
+                DataPoint::new("T3", f64::NAN),
+                DataPoint::new("T4", 30.0),
+                DataPoint::new("T5", 15.0),
+            ],
+        )];
+        let hidden = BTreeSet::new();
+
+        for kind in [ChartKind::Line, ChartKind::Area] {
+            let cfg = SceneConfig {
+                kind,
+                show_dots: true,
+                ..SceneConfig::default()
+            };
+            let scene = build_chart_scene(&series, &[], &hidden, &cfg);
+            let paths: Vec<&str> = scene
+                .ops
+                .iter()
+                .filter_map(|op| match op {
+                    SceneOp::Path { d, .. } => Some(d.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert!(!paths.is_empty());
+            for d in paths {
+                assert_eq!(d.matches('M').count(), 2, "{kind:?} must split on NaN: {d}");
+                assert!(!d.contains("NaN") && !d.contains("inf"));
+            }
+            let dot_count = scene
+                .ops
+                .iter()
+                .filter(|op| matches!(op, SceneOp::Circle { .. }))
+                .count();
+            assert_eq!(dot_count, 4, "{kind:?} must skip dot for NaN point");
+            assert!(scene.hit_buckets[2].rows[0].py.is_none());
+        }
+    }
+
+    #[test]
+    fn hit_test_polar_slice_ring_and_radar() {
+        let series = vec![ChartSeries::new(
+            "Share",
+            vec![
+                DataPoint::new("Alpha", 50.0),
+                DataPoint::new("Beta", 30.0),
+                DataPoint::new("Gamma", 20.0),
+            ],
+        )];
+        let hidden = BTreeSet::new();
+
+        // PolarSlice (Donut)
+        let donut = build_chart_scene(
+            &series,
+            &[],
+            &hidden,
+            &SceneConfig {
+                kind: ChartKind::Donut,
+                ..SceneConfig::default()
+            },
+        );
+        let b0 = &donut.hit_buckets[0];
+        let mid_r = (b0.in_r.unwrap() + b0.out_r.unwrap()) * 0.5;
+        let mid_rad = ((b0.start_deg.unwrap() + b0.end_deg.unwrap()) * 0.5).to_radians();
+        let hx = donut.width * 0.5 + mid_r * mid_rad.cos();
+        let hy = donut.height * 0.5 + mid_r * mid_rad.sin();
+        assert_eq!(hit_test_scene_index(&donut, hx, hy), Some(0));
+
+        // PolarRing (RadialBar)
+        let radial = build_chart_scene(
+            &series,
+            &[],
+            &hidden,
+            &SceneConfig {
+                kind: ChartKind::RadialBar,
+                ..SceneConfig::default()
+            },
+        );
+        let r0 = &radial.hit_buckets[0];
+        assert_eq!(
+            hit_test_scene_index(&radial, r0.x.unwrap(), r0.y.unwrap()),
+            Some(0)
+        );
+
+        // PolarRadar (Radar)
+        let radar = build_chart_scene(
+            &series,
+            &[],
+            &hidden,
+            &SceneConfig {
+                kind: ChartKind::Radar,
+                ..SceneConfig::default()
+            },
+        );
+        let a1 = &radar.hit_buckets[1];
+        assert_eq!(
+            hit_test_scene_index(&radar, a1.x.unwrap(), a1.y.unwrap()),
+            Some(1)
+        );
     }
 }
