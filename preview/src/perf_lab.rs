@@ -115,7 +115,7 @@ fn generate_series(points: usize, series_count: usize, phase: f64) -> Vec<ChartS
 fn format_json(records: &[PerfRunRecord], ua: &str) -> String {
     let mut out = String::from("{\n");
     let _ = writeln!(out, "  \"source\": \"live_browser_measurement\",");
-    let _ = writeln!(out, "  \"user_agent\": {:?},", ua);
+    let _ = writeln!(out, "  \"user_agent\": {ua:?},");
     out.push_str("  \"runs\": [\n");
     for (idx, r) in records.iter().enumerate() {
         let cap = match r.max_points {
@@ -462,8 +462,7 @@ pub fn PerfLabView() -> Element {
                             chart::Header {
                                 chart::Title {
                                     description: Some(format!(
-                                        "{pts_val} input pts · LTTB cap: {:?} · {sc_val} series",
-                                        effective_render_cap
+                                        "{pts_val} input pts · LTTB cap: {effective_render_cap:?} · {sc_val} series"
                                     )),
                                     "Benchmark Chart #{idx + 1}"
                                 }

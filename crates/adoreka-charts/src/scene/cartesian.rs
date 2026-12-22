@@ -402,14 +402,8 @@ pub(crate) fn build_cartesian_scene(
                     let d = if si == top_si {
                         rounded_bar_path(x, y_top, bar_w, y_bot - y_top, 5.0)
                     } else {
-                        format!(
-                            "M{:.2} {:.2} H{:.2} V{:.2} H{:.2} Z",
-                            x,
-                            y_top,
-                            x + bar_w,
-                            y_bot,
-                            x
-                        )
+                        let x_end = x + bar_w;
+                        format!("M{x:.2} {y_top:.2} H{x_end:.2} V{y_bot:.2} H{x:.2} Z")
                     };
                     ops.push(SceneOp::Path {
                         d,
