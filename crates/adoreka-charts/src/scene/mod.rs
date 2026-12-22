@@ -539,7 +539,10 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(!right_labels.is_empty(), "expected right Y-axis tick labels");
+        assert!(
+            !right_labels.is_empty(),
+            "expected right Y-axis tick labels"
+        );
         assert!(right_labels.iter().all(|t| t.ends_with('%')));
 
         // Q3 is maximum on both axes, so both series should map near plot top (not crushed to bottom)

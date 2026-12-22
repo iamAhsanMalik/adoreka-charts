@@ -18,8 +18,8 @@ use crate::math::{
 };
 
 use super::{
-    HitBucket, HitMode, LinearGradientDef, Paint, PlotBox, Scale, ScaleDomain, SceneConfig, SceneIr,
-    SceneOp, SceneStats, TextAlign, TextKind, TooltipRow, ValueFormatter, VisibleSeries,
+    HitBucket, HitMode, LinearGradientDef, Paint, PlotBox, Scale, ScaleDomain, SceneConfig,
+    SceneIr, SceneOp, SceneStats, TextAlign, TextKind, TooltipRow, ValueFormatter, VisibleSeries,
     XScaleKind, YScaleKind, empty_scene, format_compact_number, format_timestamp_ms, palette_color,
     parse_timestamp_ms,
 };

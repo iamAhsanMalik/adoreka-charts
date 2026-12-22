@@ -723,7 +723,8 @@ pub fn Canvas(
             sc.height,
         );
 
-        if let Some((start_vx, _)) = *brush_anchor.peek() {
+        let anchor = *brush_anchor.peek();
+        if let Some((start_vx, _)) = anchor {
             let clamped_vx = vx.clamp(sc.plot_box.x, sc.plot_box.x + sc.plot_box.w);
             if (clamped_vx - start_vx).abs() > 6.0 {
                 did_brush_drag.set(true);
@@ -758,7 +759,8 @@ pub fn Canvas(
     };
 
     let on_pointer_up = move |evt: PointerEvent| {
-        if let Some((start_vx, start_idx)) = *brush_anchor.peek() {
+        let anchor = *brush_anchor.peek();
+        if let Some((start_vx, start_idx)) = anchor {
             brush_anchor.set(None);
             ctx.brush_preview.set(None);
             let sc = Rc::clone(&ctx.scene.peek());
