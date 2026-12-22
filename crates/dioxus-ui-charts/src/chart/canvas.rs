@@ -1,12 +1,11 @@
 //! `chart::Canvas` — renders `Rc<SceneIr>` to pure SVG (universal: Web/Desktop/Mobile/SSR/Blitz)
 //! or HiDPI HTML5 Canvas2D (`wasm32`, 1 DOM node for 50K+ raw marks, zero `document::eval`)
-//! with click-to-highlight selection, plot-box clipping for fixed domains/zoom, a single shared
-//! dark/light theme & DPR observer (`MutationObserver` + `matchMedia` + `resize`), inherited
-//! typography, full CSS `var(--*)` / `#RGB` / `#RRGGBB` / `oklch()` / `color-mix()` resolution,
-//! viewBox-scaled `O(log N)` binary-search hit-testing, zero-clone `HoverState`, an isolated
-//! `ChartHoverOverlay` component so pointer moves never re-render static chart geometry,
-//! `data-part` theming hooks, a visually-hidden accessible data table fallback, and Dioxus 0.8
-//! `NamedKey` navigation.
+//! with click-to-highlight selection, interactive drag-to-zoom / brush range selection,
+//! pure-Rust offscreen PNG export (`export_scene_to_png_data_url`), plot-box clipping, a single
+//! shared dark/light theme & DPR observer, inherited typography, full CSS `var(--*)` / `oklch()`
+//! / `color-mix()` resolution, viewBox-scaled `O(log N)` binary-search hit-testing, zero-clone
+//! `HoverState`, an isolated `ChartHoverOverlay`, `data-part` theming hooks, a visually-hidden
+//! accessible data table fallback, and Dioxus 0.8 `NamedKey` navigation.
 
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -26,9 +25,6 @@ fn next_surface_id() -> u64 {
 }
 
 /// Applies an opacity factor `[0.0, 1.0]` to any resolved CSS color string for Canvas2D gradients.
-/// Uses fast `rgba(...)` for `#RGB`, `#RRGGBB`, and legacy comma-separated `rgb()`/`rgba()`, and
-/// falls back to standard CSS `color-mix(in srgb, <color> <pct>%, transparent)` for `oklch()`,
-/// `lab()`, space-syntax `rgb()`, `hsl()`, and named colors (Tailwind v4 / shadcn compatible).
 #[cfg(any(target_arch = "wasm32", test))]
 fn mix_color_with_alpha(color: &str, alpha: f64) -> String {
     let trimmed = color.trim();
@@ -93,7 +89,6 @@ fn mix_color_with_alpha(color: &str, alpha: f64) -> String {
     )
 }
 
-/// Resolves CSS `var(--token, fallback)` strings using computed styles on the target canvas.
 #[cfg(target_arch = "wasm32")]
 fn resolve_css_color(raw: &str, style: Option<&web_sys::CssStyleDeclaration>) -> String {
     let trimmed = raw.trim();
@@ -150,27 +145,22 @@ fn resolve_canvas_paint(
     }
 }
 
-/// Pure-Rust `web-sys` HTML5 Canvas2D renderer for `SceneIr` (zero `document::eval`).
+/// Shared pure-Rust `web-sys` Canvas2D renderer used by both live `chart::Canvas` and
+/// offscreen HiDPI PNG export (`export_scene_to_png_data_url`).
 #[cfg(target_arch = "wasm32")]
-fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
+fn draw_scene_to_canvas_el(
+    window: &web_sys::Window,
+    canvas: &web_sys::HtmlCanvasElement,
+    style_el: &web_sys::Element,
+    scene: &adoreka_charts::SceneIr,
+    dpr: f64,
+    fill_background: bool,
+) {
     use adoreka_charts::{Paint, TextAlign};
     use std::collections::HashMap;
     use wasm_bindgen::{JsCast, JsValue};
 
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-    let Some(document) = window.document() else {
-        return;
-    };
-    let Some(el) = document.get_element_by_id(canvas_id) else {
-        return;
-    };
-    let Ok(canvas) = el.dyn_into::<web_sys::HtmlCanvasElement>() else {
-        return;
-    };
-
-    let dpr = window.device_pixel_ratio().clamp(1.0, 3.0);
+    let dpr = dpr.clamp(1.0, 4.0);
     let target_w = (scene.width * dpr).round().max(1.0) as u32;
     let target_h = (scene.height * dpr).round().max(1.0) as u32;
     if canvas.width() != target_w {
@@ -190,7 +180,7 @@ fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
     let _ = ctx.set_transform(dpr, 0.0, 0.0, dpr, 0.0, 0.0);
     ctx.clear_rect(0.0, 0.0, scene.width, scene.height);
 
-    let computed = window.get_computed_style(&canvas).ok().flatten();
+    let computed = window.get_computed_style(style_el).ok().flatten();
     let st_ref = computed.as_ref();
 
     let read_prop = |name: &str, default: &str| -> String {
@@ -206,6 +196,12 @@ fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
     let surface_color = read_prop("--dx-chart-surface", "#09090b");
     let candle_up = read_prop("--dx-chart-candle-up", "#22c55e");
     let candle_down = read_prop("--dx-chart-candle-down", "#f43f5e");
+
+    if fill_background {
+        ctx.set_global_alpha(1.0);
+        ctx.set_fill_style_str(&surface_color);
+        ctx.fill_rect(0.0, 0.0, scene.width, scene.height);
+    }
 
     let kpi_font = format!("700 24px {font_family}");
     let val_font = format!("600 11px {font_family}");
@@ -393,8 +389,49 @@ fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
     ctx.set_global_alpha(1.0);
 }
 
+#[cfg(target_arch = "wasm32")]
+fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
+    use wasm_bindgen::JsCast;
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let Some(document) = window.document() else {
+        return;
+    };
+    let Some(el) = document.get_element_by_id(canvas_id) else {
+        return;
+    };
+    let Ok(canvas) = el.clone().dyn_into::<web_sys::HtmlCanvasElement>() else {
+        return;
+    };
+    let dpr = window.device_pixel_ratio().clamp(1.0, 3.0);
+    draw_scene_to_canvas_el(&window, &canvas, &el, scene, dpr, false);
+}
+
+/// Renders any compiled [`adoreka_charts::SceneIr`] onto an offscreen HiDPI HTML5 `<canvas>`
+/// on `wasm32` and returns a `data:image/png;base64,...` data URL suitable for `<img>` preview
+/// or `<a download="chart.png">` downloads. Returns `None` on non-wasm targets.
+pub fn export_scene_to_png_data_url(scene: &adoreka_charts::SceneIr, scale: f64) -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        let window = web_sys::window()?;
+        let document = window.document()?;
+        let el = document.create_element("canvas").ok()?;
+        let canvas = el.dyn_into::<web_sys::HtmlCanvasElement>().ok()?;
+        let style_el = document.document_element()?;
+        draw_scene_to_canvas_el(&window, &canvas, &style_el, scene, scale, true);
+        canvas.to_data_url_with_type("image/png").ok()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = (scene, scale);
+        None
+    }
+}
+
 /// Shared single-instance browser theme & DPR observer bus across all mounted `chart::Canvas`
-/// components (prevents creating N duplicate `MutationObserver`s on N-chart dashboards).
+/// components.
 #[cfg(target_arch = "wasm32")]
 mod shared_theme_bus {
     use std::cell::RefCell;
@@ -524,9 +561,10 @@ fn element_to_viewbox(
 }
 
 /// Headless chart surface supporting both pure SVG and HiDPI HTML5 Canvas2D (`wasm32`)
-/// with click-to-highlight selection, plot-box clipping for fixed domains/zoom, a shared
-/// dark/light theme & DPR redraw observer, an isolated hover/selection overlay, `data-part`
-/// styling hooks, keyboard navigation, and screen-reader data table fallback.
+/// with click-to-highlight selection, interactive drag-to-zoom / brush range selection,
+/// plot-box clipping for fixed domains, a shared dark/light theme & DPR redraw observer,
+/// an isolated hover/selection/brush overlay, `data-part` styling hooks, keyboard navigation,
+/// and screen-reader data table fallback.
 #[component]
 pub fn Canvas(
     #[props(default)] class: String,
@@ -536,9 +574,12 @@ pub fn Canvas(
     let scene = Rc::clone(&ctx.scene.read());
     let is_canvas = ctx.active_renderer() == "canvas";
     let has_selection = ctx.selected_bucket.read().is_some();
+    let is_brushable = *ctx.brush_enabled.read() && scene.hit_mode == HitMode::CartesianX;
     let surface_id = use_signal(next_surface_id);
     let mut surface_rect = use_signal(|| None::<(f64, f64, f64, f64)>);
     let mut mounted_surface = use_signal(|| None::<Rc<MountedData>>);
+    let mut brush_anchor = use_signal(|| None::<(f64, usize)>);
+    let mut did_brush_drag = use_signal(|| false);
 
     #[cfg(target_arch = "wasm32")]
     {
@@ -601,12 +642,14 @@ pub fn Canvas(
                 return;
             }
             Key::Named(NamedKey::Escape) => {
-                let had_state =
-                    ctx.hover_state.peek().is_some() || ctx.selected_bucket.peek().is_some();
+                let had_state = ctx.hover_state.peek().is_some()
+                    || ctx.selected_bucket.peek().is_some()
+                    || ctx.brush_range.peek().is_some();
                 if had_state {
                     evt.prevent_default();
                     ctx.set_hover(None);
                     ctx.clear_selection();
+                    ctx.reset_zoom();
                 }
                 return;
             }
@@ -638,7 +681,7 @@ pub fn Canvas(
         }
     };
 
-    let on_pointer = move |evt: PointerEvent| {
+    let on_pointer_down = move |evt: PointerEvent| {
         let sc = Rc::clone(&ctx.scene.peek());
         let coords = evt.element_coordinates();
         let (vx, vy) = element_to_viewbox(
@@ -648,6 +691,46 @@ pub fn Canvas(
             sc.width,
             sc.height,
         );
+        did_brush_drag.set(false);
+        if *ctx.brush_enabled.peek()
+            && sc.hit_mode == HitMode::CartesianX
+            && let Some(idx) = hit_test_scene_index(&sc, vx, vy)
+        {
+            let clamped_vx = vx.clamp(sc.plot_box.x, sc.plot_box.x + sc.plot_box.w);
+            brush_anchor.set(Some((clamped_vx, idx)));
+            return;
+        }
+        if let Some(idx) = hit_test_scene_index(&sc, vx, vy) {
+            let client = evt.client_coordinates();
+            ctx.set_hover(Some(HoverState {
+                bucket_idx: idx,
+                client_x: client.x,
+                client_y: client.y,
+                is_synced: false,
+                is_selected: false,
+            }));
+        }
+    };
+
+    let on_pointer_move = move |evt: PointerEvent| {
+        let sc = Rc::clone(&ctx.scene.peek());
+        let coords = evt.element_coordinates();
+        let (vx, vy) = element_to_viewbox(
+            coords.x,
+            coords.y,
+            *surface_rect.peek(),
+            sc.width,
+            sc.height,
+        );
+
+        if let Some((start_vx, _)) = *brush_anchor.peek() {
+            let clamped_vx = vx.clamp(sc.plot_box.x, sc.plot_box.x + sc.plot_box.w);
+            if (clamped_vx - start_vx).abs() > 6.0 {
+                did_brush_drag.set(true);
+                ctx.brush_preview.set(Some((start_vx, clamped_vx)));
+            }
+            return;
+        }
 
         if let Some(idx) = hit_test_scene_index(&sc, vx, vy) {
             let client = evt.client_coordinates();
@@ -674,7 +757,34 @@ pub fn Canvas(
         }
     };
 
+    let on_pointer_up = move |evt: PointerEvent| {
+        if let Some((start_vx, start_idx)) = *brush_anchor.peek() {
+            brush_anchor.set(None);
+            ctx.brush_preview.set(None);
+            let sc = Rc::clone(&ctx.scene.peek());
+            let coords = evt.element_coordinates();
+            let (vx, vy) = element_to_viewbox(
+                coords.x,
+                coords.y,
+                *surface_rect.peek(),
+                sc.width,
+                sc.height,
+            );
+            let clamped_vx = vx.clamp(sc.plot_box.x, sc.plot_box.x + sc.plot_box.w);
+            if (clamped_vx - start_vx).abs() > 6.0
+                && let Some(end_idx) = hit_test_scene_index(&sc, clamped_vx, vy)
+                && end_idx != start_idx
+            {
+                ctx.apply_brush_subrange(start_idx, end_idx);
+            }
+        }
+    };
+
     let on_click = move |evt: MouseEvent| {
+        if *did_brush_drag.peek() {
+            did_brush_drag.set(false);
+            return;
+        }
         let sc = Rc::clone(&ctx.scene.peek());
         let coords = evt.element_coordinates();
         let (vx, vy) = element_to_viewbox(
@@ -703,10 +813,12 @@ pub fn Canvas(
     let clip_id = format!("dx-chart-clip-{sid_num}");
     let clip_url = format!("url(#{clip_id})");
     let canvas_opacity = if has_selection { "0.55" } else { "1" };
+    let cursor_css = if is_brushable { "crosshair" } else { "pointer" };
     let canvas_style = format!(
-        "display:block;width:100%;height:auto;aspect-ratio:{} / {};opacity:{canvas_opacity};transition:opacity 160ms ease;",
+        "display:block;width:100%;height:auto;aspect-ratio:{} / {};opacity:{canvas_opacity};cursor:{cursor_css};user-select:none;transition:opacity 160ms ease;",
         scene.width, scene.height
     );
+    let svg_style = format!("cursor:{cursor_css};user-select:none;");
     let scene_opacity = if has_selection { "0.52" } else { "1" };
 
     rsx! {
@@ -756,10 +868,20 @@ pub fn Canvas(
                             surface_rect.set(Some(next));
                         }
                     },
-                    onpointermove: on_pointer,
-                    onpointerdown: on_pointer,
+                    onpointermove: on_pointer_move,
+                    onpointerdown: on_pointer_down,
+                    onpointerup: on_pointer_up,
                     onclick: on_click,
+                    ondoubleclick: move |_| {
+                        if *ctx.brush_enabled.peek() {
+                            ctx.reset_zoom();
+                        }
+                    },
                     onpointerleave: move |_| {
+                        brush_anchor.set(None);
+                        if ctx.brush_preview.peek().is_some() {
+                            ctx.brush_preview.set(None);
+                        }
                         if ctx.hover_state.peek().is_some() {
                             ctx.set_hover(None);
                         }
@@ -782,7 +904,7 @@ pub fn Canvas(
                     "aria-roledescription": "interactive chart",
                     "aria-label": "{resolved_label}",
                     view_box: "{view_box}",
-                    style: "cursor:pointer;",
+                    style: "{svg_style}",
                     onmounted: move |evt| async move {
                         let data = evt.data();
                         mounted_surface.set(Some(data.clone()));
@@ -819,10 +941,20 @@ pub fn Canvas(
                             }
                         }
                     },
-                    onpointermove: on_pointer,
-                    onpointerdown: on_pointer,
+                    onpointermove: on_pointer_move,
+                    onpointerdown: on_pointer_down,
+                    onpointerup: on_pointer_up,
                     onclick: on_click,
+                    ondoubleclick: move |_| {
+                        if *ctx.brush_enabled.peek() {
+                            ctx.reset_zoom();
+                        }
+                    },
                     onpointerleave: move |_| {
+                        brush_anchor.set(None);
+                        if ctx.brush_preview.peek().is_some() {
+                            ctx.brush_preview.set(None);
+                        }
                         if ctx.hover_state.peek().is_some() {
                             ctx.set_hover(None);
                         }
@@ -923,7 +1055,7 @@ pub fn Canvas(
                         }
                     }
 
-                    // Isolated hover crosshair, pinned click-selection highlight, and idle peak callout
+                    // Isolated hover crosshair, pinned click-selection highlight, brush preview, and idle peak callout
                     ChartHoverOverlay {}
                 }
             }
@@ -960,18 +1092,23 @@ pub fn Canvas(
 }
 
 /// Isolated reactive overlay component for hover crosshairs, pinned click-to-highlight
-/// selection bands/arcs/halos, and idle peak callouts.
+/// selection bands/arcs/halos, drag-brush preview windows, and idle peak callouts.
 #[component]
 fn ChartHoverOverlay() -> Element {
     let ctx = use_chart();
     let scene = Rc::clone(&ctx.scene.read());
     let hover = ctx.effective_hover();
     let selected_idx = *ctx.selected_bucket.read();
+    let brush_preview = *ctx.brush_preview.read();
     let show_callouts = *ctx.show_callouts.read();
 
     let selected_bucket = selected_idx.and_then(|idx| scene.hit_buckets.get(idx));
     let active_bucket = hover.and_then(|h| scene.hit_buckets.get(h.bucket_idx));
-    let peak_callout = if show_callouts && active_bucket.is_none() && selected_bucket.is_none() {
+    let peak_callout = if show_callouts
+        && active_bucket.is_none()
+        && selected_bucket.is_none()
+        && brush_preview.is_none()
+    {
         compute_peak_callout(&scene)
     } else {
         None
@@ -982,6 +1119,29 @@ fn ChartHoverOverlay() -> Element {
     let band_h = (scene.plot_box.h / (n_buckets as f64)).clamp(14.0, 34.0);
 
     rsx! {
+        // Active drag-to-zoom brush selection window
+        if let Some((bx0, bx1)) = brush_preview {
+            {
+                let left = bx0.min(bx1);
+                let width = (bx1 - bx0).abs().max(2.0);
+                rsx! {
+                    g { "data-chart-brush": "",
+                        rect {
+                            x: "{left}",
+                            y: "{scene.plot_box.y}",
+                            width: "{width}",
+                            height: "{scene.plot_box.h}",
+                            fill: "var(--dx-accent, #6366f1)",
+                            fill_opacity: "0.2",
+                            stroke: "var(--dx-accent, #6366f1)",
+                            stroke_width: "1.4",
+                            stroke_dasharray: "4 2",
+                        }
+                    }
+                }
+            }
+        }
+
         // Pinned click-to-highlight selection layer
         if let Some(sel) = selected_bucket {
             g {
