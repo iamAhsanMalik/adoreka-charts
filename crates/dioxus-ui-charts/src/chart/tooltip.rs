@@ -1,8 +1,9 @@
 //! `chart::Tooltip` — headless rich analytics tooltip (`Cursor | Pinned | Inline | Off`)
 //! with automatic Rank/Peak badge, % vs previous, % share, persistent ARIA live region,
-//! zero-clone bucket lookup, lazy value formatting, and SyncGroup support.
+//! zero-clone bucket lookup, lazy value formatting, custom `ValueFormatter` parity, and
+//! SyncGroup support.
 
-use adoreka_charts::{HitMode, TooltipMode, compute_tooltip_analytics, format_number};
+use adoreka_charts::{HitMode, TooltipMode, compute_tooltip_analytics};
 use dioxus::prelude::*;
 
 use crate::chart::context::use_chart;
@@ -87,6 +88,8 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
         "position:absolute;right:12px;top:48px;pointer-events:none;".to_string()
     };
 
+    let total_formatted = scene.format_value(meta.cur_total);
+
     rsx! {
         div {
             role: "status",
@@ -138,7 +141,7 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
             if show_total && bucket.rows.len() > 1 {
                 div { "data-tooltip-footer": "",
                     span { "Total" }
-                    strong { "{format_number(meta.cur_total)}" }
+                    strong { "{total_formatted}" }
                 }
             } else if let Some(vs_avg) = meta.vs_avg_pct {
                 div { "data-tooltip-footer": "",

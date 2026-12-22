@@ -1,6 +1,6 @@
 //! `chart::Header`, `chart::Title`, and accessible `chart::Legend` (`aria-pressed`).
 
-use adoreka_charts::{ChartKind, DEFAULT_PALETTE, format_number};
+use adoreka_charts::{ChartKind, DEFAULT_PALETTE};
 use dioxus::prelude::*;
 
 use crate::chart::context::use_chart;
@@ -45,6 +45,7 @@ pub fn Legend(#[props(default)] class: String) -> Element {
         && !series[0].points.is_empty()
     {
         let pts = series[0].points.clone();
+        let scene = ctx.scene.read();
         return rsx! {
             div {
                 "data-chart-legend": "",
@@ -57,10 +58,11 @@ pub fn Legend(#[props(default)] class: String) -> Element {
                             .color
                             .clone()
                             .unwrap_or_else(|| DEFAULT_PALETTE[idx % DEFAULT_PALETTE.len()].to_string());
+                        let formatted_val = scene.format_value(pt.value);
                         let formatted = if kind == ChartKind::RadialBar {
-                            format!("{}%", format_number(pt.value))
+                            format!("{formatted_val}%")
                         } else {
-                            format_number(pt.value)
+                            formatted_val
                         };
                         rsx! {
                             span {
