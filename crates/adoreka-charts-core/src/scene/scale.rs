@@ -32,6 +32,7 @@ impl ScaleDomain {
 
     /// Explicit `[min, max]` domain bounds (enforced exactly without tick expansion,
     /// with plot-box clipping enabled for controlled zoom).
+    #[must_use]
     pub const fn fixed(min: f64, max: f64) -> Self {
         Self {
             min: Some(min),
@@ -39,12 +40,32 @@ impl ScaleDomain {
         }
     }
 
+    /// Sets an explicit lower bound while leaving the upper bound auto-fitted.
+    #[must_use]
+    pub const fn min(min: f64) -> Self {
+        Self {
+            min: Some(min),
+            max: None,
+        }
+    }
+
+    /// Sets an explicit upper bound while leaving the lower bound auto-fitted.
+    #[must_use]
+    pub const fn max(max: f64) -> Self {
+        Self {
+            min: None,
+            max: Some(max),
+        }
+    }
+
     /// Returns `true` if either bound is explicitly specified.
+    #[must_use]
     pub const fn is_constrained(&self) -> bool {
         self.min.is_some() || self.max.is_some()
     }
 
     /// Filters non-finite bounds to `None` and swaps `(min, max)` if both are finite and inverted.
+    #[must_use]
     pub fn sanitize(self) -> Self {
         let mut min = self.min.filter(|v| v.is_finite());
         let mut max = self.max.filter(|v| v.is_finite());
@@ -59,7 +80,7 @@ impl ScaleDomain {
 }
 
 /// X-axis scaling mode for Cartesian charts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
 pub enum XScaleKind {
@@ -178,7 +199,11 @@ impl ReferenceBand {
 
     #[must_use]
     pub fn with_opacity(mut self, opacity: f64) -> Self {
-        self.opacity = opacity.clamp(0.02, 0.85);
+        self.opacity = if opacity.is_finite() {
+            opacity.clamp(0.02, 0.85)
+        } else {
+            0.14
+        };
         self
     }
 
@@ -223,6 +248,56 @@ pub enum Scale {
 }
 
 impl Scale {
+    /// Returns the `(min, max)` numeric domain span of this scale (`(0.0, count - 1)` for `Category`).
+    #[must_use]
+    pub const fn domain(&self) -> (f64, f64) {
+        match *self {
+            Self::Category { count, .. } => (0.0, count.saturating_sub(1) as f64),
+            Self::Linear {
+                domain_min,
+                domain_max,
+                ..
+            }
+            | Self::Log {
+                domain_min,
+                domain_max,
+                ..
+            } => (domain_min, domain_max),
+            Self::Time {
+                domain_min_ms,
+                domain_max_ms,
+                ..
+            } => (domain_min_ms, domain_max_ms),
+        }
+    }
+
+    /// Returns the `(start, end)` pixel output range of this scale.
+    #[must_use]
+    pub const fn range(&self) -> (f64, f64) {
+        match *self {
+            Self::Category {
+                range_start,
+                range_end,
+                ..
+            }
+            | Self::Linear {
+                range_start,
+                range_end,
+                ..
+            }
+            | Self::Log {
+                range_start,
+                range_end,
+                ..
+            }
+            | Self::Time {
+                range_start,
+                range_end,
+                ..
+            } => (range_start, range_end),
+        }
+    }
+
     /// Maps a domain value (or category index) into pixel range coordinates.
     pub fn map(&self, value: f64) -> f64 {
         match *self {

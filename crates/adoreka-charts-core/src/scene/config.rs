@@ -7,34 +7,53 @@ use super::scale::{ReferenceBand, ReferenceLine, ScaleDomain, XScaleKind, YScale
 
 /// Configuration passed into chart scene builders.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct SceneConfig {
+    /// Chart visualization kind.
     pub kind: ChartKind,
+    /// Line/area interpolation curve mode.
     pub curve: CurveKind,
+    /// Logical SVG/Canvas width in user units.
     pub width: f64,
+    /// Logical SVG/Canvas height in user units.
     pub height: f64,
+    /// Whether to draw gridlines.
     pub show_grid: bool,
+    /// Whether to draw axis tick labels.
     pub show_axes: bool,
+    /// Whether to draw value labels on marks.
     pub show_labels: bool,
+    /// Whether to draw marker dots on line/area charts.
     pub show_dots: bool,
+    /// Donut inner radius ratio (`0.25..=0.85`).
     pub inner_radius: f64,
+    /// Optional KPI center label for Donut/RadialBar.
     pub center_label: String,
+    /// Optional KPI center sublabel for Donut/RadialBar.
     pub center_sublabel: String,
+    /// Whether RadialBar uses a semi-circular arc.
     pub radial_semi: bool,
+    /// Explicit point/candle cap for downsampling (`None` uses `downsample_mode` defaults).
     pub max_points: Option<usize>,
     /// Data-reduction strategy used when `max_points` is set or datasets exceed the adaptive cap.
     pub downsample_mode: DownsampleMode,
+    /// Color palette cycled across series/slices.
     pub palette: Vec<String>,
     /// X-axis scaling mode (`Category`, `Linear`, or `Time`).
     pub x_scale: XScaleKind,
     /// Optional explicit X-axis domain bounds (`min` and/or `max`, used with `Linear` or `Time`).
     pub x_domain: ScaleDomain,
+    /// Optional custom formatter for continuous X-axis ticks (`Linear` or `Time`).
+    pub x_formatter: Option<ValueFormatter>,
     /// Optional inclusive bucket index window `(start, end)` in full sorted dataset space
-    /// for interactive brush/zoom (sliced BEFORE `max_points` LTTB downsampling).
+    /// for interactive brush/zoom (sliced BEFORE `max_points` LTTB/OHLC downsampling).
     pub brush_range: Option<(usize, usize)>,
     /// Primary (left) Y-axis scaling mode (`Linear` or `Log`).
     pub y_scale: YScaleKind,
     /// Optional explicit primary (left) Y-axis domain bounds (`min` and/or `max`).
     pub y_domain: ScaleDomain,
+    /// Target number of Y-axis ticks (clamped to `2..=12`; defaults to `4`).
+    pub y_tick_count: usize,
     /// Optional custom formatter callback for primary (left) axis ticks, labels, tooltips, and callouts.
     pub y_formatter: Option<ValueFormatter>,
     /// Secondary (right) Y-axis scaling mode (`Linear` or `Log`) used when any series sets `YAxisSide::Right`.
@@ -47,7 +66,7 @@ pub struct SceneConfig {
     pub reference_lines: Vec<ReferenceLine>,
     /// Shaded horizontal target zones drawn across the Cartesian plot area.
     pub reference_bands: Vec<ReferenceBand>,
-    /// When `true`, aligns multiple series by `DataPoint::label` (union of labels) instead of raw index.
+    /// When `true`, aligns multiple series by label (union of labels) instead of raw index.
     pub join_by_label: bool,
 }
 
@@ -71,9 +90,11 @@ impl Default for SceneConfig {
             palette: DEFAULT_PALETTE.iter().map(|s| (*s).to_string()).collect(),
             x_scale: XScaleKind::Category,
             x_domain: ScaleDomain::auto(),
+            x_formatter: None,
             brush_range: None,
             y_scale: YScaleKind::Linear,
             y_domain: ScaleDomain::auto(),
+            y_tick_count: 4,
             y_formatter: None,
             y2_scale: YScaleKind::Linear,
             y2_domain: ScaleDomain::auto(),
@@ -86,6 +107,12 @@ impl Default for SceneConfig {
 }
 
 impl SceneConfig {
+    /// Creates a new [`SceneConfig`] with defaults for the given [`ChartKind`].
+    #[must_use]
+    pub fn new(kind: ChartKind) -> Self {
+        Self::default().with_kind(kind)
+    }
+
     #[must_use]
     pub fn with_kind(mut self, kind: ChartKind) -> Self {
         self.kind = kind;
@@ -106,8 +133,56 @@ impl SceneConfig {
     }
 
     #[must_use]
-    pub fn with_max_points(mut self, max_points: Option<usize>) -> Self {
-        self.max_points = max_points;
+    pub fn with_show_grid(mut self, show: bool) -> Self {
+        self.show_grid = show;
+        self
+    }
+
+    #[must_use]
+    pub fn with_show_axes(mut self, show: bool) -> Self {
+        self.show_axes = show;
+        self
+    }
+
+    #[must_use]
+    pub fn with_show_labels(mut self, show: bool) -> Self {
+        self.show_labels = show;
+        self
+    }
+
+    #[must_use]
+    pub fn with_show_dots(mut self, show: bool) -> Self {
+        self.show_dots = show;
+        self
+    }
+
+    #[must_use]
+    pub fn with_inner_radius(mut self, ratio: f64) -> Self {
+        self.inner_radius = ratio;
+        self
+    }
+
+    #[must_use]
+    pub fn with_center_label(mut self, label: impl Into<String>) -> Self {
+        self.center_label = label.into();
+        self
+    }
+
+    #[must_use]
+    pub fn with_center_sublabel(mut self, sublabel: impl Into<String>) -> Self {
+        self.center_sublabel = sublabel.into();
+        self
+    }
+
+    #[must_use]
+    pub fn with_radial_semi(mut self, semi: bool) -> Self {
+        self.radial_semi = semi;
+        self
+    }
+
+    #[must_use]
+    pub fn with_max_points(mut self, max_points: impl Into<Option<usize>>) -> Self {
+        self.max_points = max_points.into();
         self
     }
 
@@ -118,8 +193,14 @@ impl SceneConfig {
     }
 
     #[must_use]
-    pub fn with_brush_range(mut self, range: Option<(usize, usize)>) -> Self {
-        self.brush_range = range;
+    pub fn with_palette(mut self, palette: Vec<String>) -> Self {
+        self.palette = palette;
+        self
+    }
+
+    #[must_use]
+    pub fn with_brush_range(mut self, range: impl Into<Option<(usize, usize)>>) -> Self {
+        self.brush_range = range.into();
         self
     }
 
@@ -136,6 +217,12 @@ impl SceneConfig {
     }
 
     #[must_use]
+    pub fn with_x_formatter(mut self, formatter: impl Into<Option<ValueFormatter>>) -> Self {
+        self.x_formatter = formatter.into();
+        self
+    }
+
+    #[must_use]
     pub fn with_y_scale(mut self, scale: YScaleKind) -> Self {
         self.y_scale = scale;
         self
@@ -148,8 +235,14 @@ impl SceneConfig {
     }
 
     #[must_use]
-    pub fn with_y_formatter(mut self, formatter: Option<ValueFormatter>) -> Self {
-        self.y_formatter = formatter;
+    pub fn with_y_tick_count(mut self, count: usize) -> Self {
+        self.y_tick_count = count.clamp(2, 12);
+        self
+    }
+
+    #[must_use]
+    pub fn with_y_formatter(mut self, formatter: impl Into<Option<ValueFormatter>>) -> Self {
+        self.y_formatter = formatter.into();
         self
     }
 
@@ -166,8 +259,8 @@ impl SceneConfig {
     }
 
     #[must_use]
-    pub fn with_y2_formatter(mut self, formatter: Option<ValueFormatter>) -> Self {
-        self.y2_formatter = formatter;
+    pub fn with_y2_formatter(mut self, formatter: impl Into<Option<ValueFormatter>>) -> Self {
+        self.y2_formatter = formatter.into();
         self
     }
 
@@ -199,5 +292,17 @@ impl SceneConfig {
     #[inline]
     pub fn format_y2(&self, v: f64) -> String {
         format_opt(self.y2_formatter.as_ref(), v)
+    }
+
+    /// Returns the sanitized Y-axis tick target clamped to `2..=12`.
+    #[inline]
+    pub const fn effective_y_ticks(&self) -> usize {
+        if self.y_tick_count < 2 {
+            2
+        } else if self.y_tick_count > 12 {
+            12
+        } else {
+            self.y_tick_count
+        }
     }
 }

@@ -3,6 +3,7 @@
 //! Source: Natural Earth Admin 0 Countries (1:110m).
 
 /// Static polygon rings for a single country in `(lon, lat)` WGS84 degrees.
+#[derive(Debug, Clone, Copy)]
 pub struct CountryGeometry {
     /// Official Natural Earth country name.
     pub name: &'static str,

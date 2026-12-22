@@ -12,14 +12,15 @@
 pub mod data;
 pub mod geodesy;
 pub mod meta;
+mod meta_table;
 pub mod projection;
 pub mod scene;
 
 pub use data::{COUNTRIES, CountryGeometry};
 pub use geodesy::{
-    GeoLocation, MapRoute, RouteMode, compass_direction, distance_km, distance_miles,
-    distance_nautical_miles, estimated_transit_hours, great_circle_arc, initial_bearing_deg,
-    nearest_country,
+    GeoLocation, MapRoute, RouteMode, compass_direction, country_at_lon_lat,
+    country_index_at_lon_lat, distance_km, distance_miles, distance_nautical_miles,
+    estimated_transit_hours, great_circle_arc, initial_bearing_deg, nearest_country,
 };
 pub use meta::{
     Continent, CountryInfo, CountryMeta, MapTheme, country_center, country_meta, country_names,

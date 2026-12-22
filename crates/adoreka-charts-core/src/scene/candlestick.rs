@@ -4,16 +4,19 @@
 
 use std::sync::Arc;
 
-use crate::data::Candle;
+use crate::data::{Candle, YAxisSide};
 use crate::math::rounded_bar_path;
 
+use super::layout::{
+    build_x_scale_and_slot, compute_brush_window, emit_x_axis_ticks, emit_y_grid_and_ticks,
+    resolve_continuous_x,
+};
 use super::overlays::{
     build_y_scale, estimate_axis_pad, render_reference_bands, render_reference_lines,
 };
 use super::{
     HitBucket, HitMode, Paint, PlotBox, Scale, SceneConfig, SceneIr, SceneOp, SceneStats,
-    TextAlign, TextKind, TooltipRow, XScaleKind, YScaleKind, empty_scene, format_compact_number,
-    format_opt, format_timestamp_ms, parse_timestamp_ms, resolve_downsample_cap,
+    TextAlign, TextKind, TooltipRow, YScaleKind, empty_scene, format_opt, resolve_downsample_cap,
 };
 
 /// OHLC-preserving bucket aggregation using `u128` index math to avoid overflow on 32-bit/wasm32.
@@ -89,6 +92,35 @@ fn aggregate_candles_ohlc(
     (out, spans)
 }
 
+fn candle_y_bounds(candles: &[Candle], is_log_y: bool) -> (f64, f64) {
+    let mut auto_min = f64::INFINITY;
+    let mut auto_pos_min = f64::INFINITY;
+    let mut auto_max = f64::NEG_INFINITY;
+    for c in candles {
+        for v in [c.open, c.high, c.low, c.close] {
+            if v.is_finite() {
+                auto_min = auto_min.min(v);
+                if v > 0.0 {
+                    auto_pos_min = auto_pos_min.min(v);
+                }
+                auto_max = auto_max.max(v);
+            }
+        }
+    }
+    if !auto_min.is_finite() || !auto_max.is_finite() {
+        (if is_log_y { 1.0 } else { 0.0 }, 10.0)
+    } else if is_log_y {
+        let lo = if auto_pos_min.is_finite() {
+            auto_pos_min
+        } else {
+            1.0
+        };
+        (lo, auto_max.max(lo * 1.01))
+    } else {
+        (auto_min, auto_max)
+    }
+}
+
 pub(crate) fn build_candlestick_scene(
     candles: &[Candle],
     w: f64,
@@ -101,89 +133,27 @@ pub(crate) fn build_candlestick_scene(
 
     let y_domain = cfg.y_domain.sanitize();
     let x_domain = cfg.x_domain.sanitize();
-
-    // Optional continuous X parsing/sorting on the raw candles before brushing.
-    let mut order: Vec<usize> = (0..candles.len()).collect();
-    let mut sorted_x: Option<Vec<f64>> = None;
-    let mut continuous_x_kind: Option<XScaleKind> = None;
-
-    match cfg.x_scale {
-        XScaleKind::Category => {}
-        XScaleKind::Linear => {
-            let mut pairs = Vec::with_capacity(candles.len());
-            let mut all_valid = true;
-            for (i, c) in candles.iter().enumerate() {
-                if let Some(v) = c.label.trim().parse::<f64>().ok().filter(|v| v.is_finite()) {
-                    pairs.push((i, v));
-                } else {
-                    all_valid = false;
-                    break;
-                }
-            }
-            if all_valid && !pairs.is_empty() {
-                if pairs.windows(2).any(|w_p| w_p[0].1 > w_p[1].1) {
-                    pairs.sort_by(|a, b| a.1.total_cmp(&b.1));
-                }
-                order = pairs.iter().map(|&(i, _)| i).collect();
-                sorted_x = Some(pairs.into_iter().map(|(_, x)| x).collect());
-                continuous_x_kind = Some(XScaleKind::Linear);
-            }
-        }
-        XScaleKind::Time => {
-            let mut pairs = Vec::with_capacity(candles.len());
-            let mut all_valid = true;
-            for (i, c) in candles.iter().enumerate() {
-                if let Some(ms) = parse_timestamp_ms(&c.label) {
-                    pairs.push((i, ms));
-                } else {
-                    all_valid = false;
-                    break;
-                }
-            }
-            if all_valid && !pairs.is_empty() {
-                if pairs.windows(2).any(|w_p| w_p[0].1 > w_p[1].1) {
-                    pairs.sort_by(|a, b| a.1.total_cmp(&b.1));
-                }
-                order = pairs.iter().map(|&(i, _)| i).collect();
-                sorted_x = Some(pairs.into_iter().map(|(_, x)| x).collect());
-                continuous_x_kind = Some(XScaleKind::Time);
-            }
-        }
-    }
+    let cont_x = resolve_continuous_x(candles.len(), cfg.x_scale, None, |i| &candles[i].label);
 
     // Step 1: Apply brush/zoom slicing BEFORE OHLC aggregation so repeated zooms reveal raw detail.
-    let mut base_offset = 0usize;
-    let mut remapped = false;
-    if let Some((b_start, b_end)) = cfg.brush_range
-        && order.len() >= 2
-    {
-        let last = order.len() - 1;
-        let lo = b_start.min(b_end).min(last);
-        let hi = b_start.max(b_end).min(last);
-        if hi > lo {
-            base_offset = lo;
-            remapped = true;
-            order = order[lo..=hi].to_vec();
-            if let Some(ref xs) = sorted_x {
-                sorted_x = Some(xs[lo..=hi].to_vec());
-            }
-        }
-    }
-
+    let (base_offset, brushed_len, remapped) =
+        compute_brush_window(candles.len(), cfg.brush_range);
     let ordered_buf: Vec<Candle>;
-    let sliced: &[Candle] = if continuous_x_kind.is_some()
-        && order
+    let sliced: &[Candle] = if let Some(ref ord) = cont_x.order {
+        ordered_buf = ord[base_offset..base_offset + brushed_len]
             .iter()
-            .enumerate()
-            .any(|(pos, &raw)| raw != base_offset + pos)
-    {
-        ordered_buf = order.iter().map(|&i| candles[i].clone()).collect();
+            .map(|&i| candles[i].clone())
+            .collect();
         &ordered_buf
     } else if remapped {
-        &candles[base_offset..base_offset + order.len()]
+        &candles[base_offset..base_offset + brushed_len]
     } else {
         candles
     };
+    let brushed_x: Option<&[f64]> = cont_x
+        .sorted_x
+        .as_deref()
+        .map(|xs| &xs[base_offset..base_offset + brushed_len]);
 
     // Step 2: Determine OHLC aggregation target via unified policy.
     let plot_w_est = (w - if cfg.show_axes { 64.0 } else { 30.0 }).max(40.0);
@@ -210,16 +180,17 @@ pub(crate) fn build_candlestick_scene(
         };
 
     let active_candles: &[Candle] = agg_owned.as_deref().unwrap_or(sliced);
-    let active_x: Option<Vec<f64>> = if agg_target.is_some() {
-        sorted_x.as_ref().map(|xs| {
+    let active_x_owned: Option<Vec<f64>> = if agg_target.is_some() {
+        brushed_x.map(|xs| {
             source_spans
                 .iter()
                 .map(|&(lo, _)| xs[lo.saturating_sub(base_offset).min(xs.len() - 1)])
                 .collect()
         })
     } else {
-        sorted_x
+        None
     };
+    let active_x: Option<&[f64]> = active_x_owned.as_deref().or(brushed_x);
 
     let n = active_candles.len();
     if n == 0 {
@@ -227,32 +198,7 @@ pub(crate) fn build_candlestick_scene(
     }
 
     let is_log_y = matches!(cfg.y_scale, YScaleKind::Log { .. });
-    let mut auto_min = f64::INFINITY;
-    let mut auto_pos_min = f64::INFINITY;
-    let mut auto_max = f64::NEG_INFINITY;
-    for c in active_candles {
-        for v in [c.open, c.high, c.low, c.close] {
-            if v.is_finite() {
-                auto_min = auto_min.min(v);
-                if v > 0.0 {
-                    auto_pos_min = auto_pos_min.min(v);
-                }
-                auto_max = auto_max.max(v);
-            }
-        }
-    }
-    if !auto_min.is_finite() || !auto_max.is_finite() {
-        auto_min = if is_log_y { 1.0 } else { 0.0 };
-        auto_max = 10.0;
-    } else if is_log_y {
-        auto_min = if auto_pos_min.is_finite() {
-            auto_pos_min
-        } else {
-            1.0
-        };
-        auto_max = auto_max.max(auto_min * 1.01);
-    }
-
+    let (auto_min, auto_max) = candle_y_bounds(active_candles, is_log_y);
     let pad_t = 20.0;
     let pad_b = if cfg.show_axes { 28.0 } else { 10.0 };
     let plot_h = (h - pad_t - pad_b).max(30.0);
@@ -266,6 +212,7 @@ pub(crate) fn build_candlestick_scene(
         false,
         pad_t,
         plot_h,
+        cfg.effective_y_ticks(),
     );
     let domain_min = match y_scale {
         Scale::Linear { domain_min, .. } | Scale::Log { domain_min, .. } => domain_min,
@@ -286,94 +233,20 @@ pub(crate) fn build_candlestick_scene(
     let pad_r = 16.0;
     let plot_w = (w - pad_l - pad_r).max(40.0);
 
-    let mut slot_w = plot_w / (n as f64);
-    let x_scale = match (continuous_x_kind, &active_x) {
-        (Some(XScaleKind::Linear), Some(xs)) => {
-            let mut auto_xmin = xs.first().copied().unwrap_or(0.0);
-            let mut auto_xmax = xs.last().copied().unwrap_or(1.0);
-            if !x_domain.is_constrained() && auto_xmax <= auto_xmin {
-                auto_xmin -= 1.0;
-                auto_xmax += 1.0;
-            }
-            let d_min = x_domain.min.unwrap_or(auto_xmin);
-            let d_max = x_domain.max.unwrap_or(auto_xmax).max(d_min + 1e-9);
-            let probe = Scale::Linear {
-                domain_min: d_min,
-                domain_max: d_max,
-                range_start: pad_l,
-                range_end: pad_l + plot_w,
-            };
-            let mut min_dx = f64::INFINITY;
-            for w_p in xs.windows(2) {
-                let dx = (probe.map(w_p[1]) - probe.map(w_p[0])).abs();
-                if dx > 1e-6 {
-                    min_dx = min_dx.min(dx);
-                }
-            }
-            slot_w = if min_dx.is_finite() {
-                min_dx.min(plot_w / (n as f64))
-            } else {
-                plot_w / (n as f64)
-            };
-            let inset = (slot_w.clamp(6.0, 56.0) * 0.5).min(plot_w * 0.25);
-            Scale::Linear {
-                domain_min: d_min,
-                domain_max: d_max,
-                range_start: pad_l + inset,
-                range_end: pad_l + plot_w - inset,
-            }
-        }
-        (Some(XScaleKind::Time), Some(xs)) => {
-            let mut auto_xmin = xs.first().copied().unwrap_or(0.0);
-            let mut auto_xmax = xs.last().copied().unwrap_or(86_400_000.0);
-            if !x_domain.is_constrained() && auto_xmax <= auto_xmin {
-                auto_xmin -= 86_400_000.0;
-                auto_xmax += 86_400_000.0;
-            }
-            let d_min = x_domain.min.unwrap_or(auto_xmin);
-            let d_max = x_domain.max.unwrap_or(auto_xmax).max(d_min + 1.0);
-            let probe = Scale::Time {
-                domain_min_ms: d_min,
-                domain_max_ms: d_max,
-                range_start: pad_l,
-                range_end: pad_l + plot_w,
-            };
-            let mut min_dx = f64::INFINITY;
-            for w_p in xs.windows(2) {
-                let dx = (probe.map(w_p[1]) - probe.map(w_p[0])).abs();
-                if dx > 1e-6 {
-                    min_dx = min_dx.min(dx);
-                }
-            }
-            slot_w = if min_dx.is_finite() {
-                min_dx.min(plot_w / (n as f64))
-            } else {
-                plot_w / (n as f64)
-            };
-            let inset = (slot_w.clamp(6.0, 56.0) * 0.5).min(plot_w * 0.25);
-            Scale::Time {
-                domain_min_ms: d_min,
-                domain_max_ms: d_max,
-                range_start: pad_l + inset,
-                range_end: pad_l + plot_w - inset,
-            }
-        }
-        _ => Scale::Category {
-            count: n,
-            range_start: pad_l,
-            range_end: pad_l + plot_w,
-            padded: true,
-        },
+    let (x_scale, slot_w) = build_x_scale_and_slot(
+        cont_x.kind,
+        active_x,
+        x_domain,
+        n,
+        pad_l,
+        plot_w,
+        true,
+        true,
+    );
+    let x_at = |i: usize| match active_x {
+        Some(xs) => x_scale.map(xs[i]),
+        None => x_scale.map(i as f64),
     };
-
-    let x_at = |i: usize| -> f64 {
-        match &active_x {
-            Some(xs) => x_scale.map(xs[i]),
-            None => x_scale.map(i as f64),
-        }
-    };
-    let y_at = |v: f64| -> f64 { y_scale.map(v) };
-
     let plot_box = PlotBox {
         x: pad_l,
         y: pad_t,
@@ -387,87 +260,30 @@ pub(crate) fn build_candlestick_scene(
     let mut hit_buckets = Vec::with_capacity(n);
 
     render_reference_bands(&cfg.reference_bands, plot_box, &y_scale, None, &mut ops);
-
-    if cfg.show_grid || cfg.show_axes {
-        for (ti, &t) in ticks.iter().enumerate() {
-            let y = y_at(t);
-            if cfg.show_grid {
-                ops.push(SceneOp::Line {
-                    x1: pad_l,
-                    y1: y,
-                    x2: pad_l + plot_w,
-                    y2: y,
-                    stroke: if ti == 0 && !y_domain.is_constrained() {
-                        Paint::GridStrong
-                    } else {
-                        Paint::Grid
-                    },
-                    stroke_width: 1.0,
-                    dashed: ti > 0,
-                });
-            }
-            if cfg.show_axes {
-                ops.push(SceneOp::Text {
-                    x: pad_l - 8.0,
-                    y: y + 4.0,
-                    text: format_opt(cfg.y_formatter.as_ref(), t),
-                    align: TextAlign::End,
-                    kind: TextKind::Axis,
-                });
-            }
-        }
-    }
-
+    emit_y_grid_and_ticks(
+        &mut ops,
+        &y_scale,
+        &ticks,
+        pad_l,
+        plot_w,
+        cfg.show_grid,
+        cfg.show_axes,
+        false,
+        !y_domain.is_constrained(),
+        cfg,
+    );
     if cfg.show_axes {
-        let max_labels = ((plot_w / 68.0).floor() as usize).max(2);
-        match x_scale {
-            Scale::Category { .. } => {
-                let step = if n > max_labels {
-                    n.div_ceil(max_labels)
-                } else {
-                    1
-                };
-                let mut i = 0;
-                while i < n {
-                    ops.push(SceneOp::Text {
-                        x: x_at(i),
-                        y: h - 8.0,
-                        text: active_candles[i].label.clone(),
-                        align: TextAlign::Middle,
-                        kind: TextKind::Axis,
-                    });
-                    i += step;
-                }
-            }
-            Scale::Linear { .. } => {
-                for t in x_scale.ticks_in_domain(max_labels.min(7)) {
-                    ops.push(SceneOp::Text {
-                        x: x_scale.map(t),
-                        y: h - 8.0,
-                        text: format_compact_number(t),
-                        align: TextAlign::Middle,
-                        kind: TextKind::Axis,
-                    });
-                }
-            }
-            Scale::Time {
-                domain_min_ms,
-                domain_max_ms,
-                ..
-            } => {
-                let span_ms = (domain_max_ms - domain_min_ms).max(1.0);
-                for t in x_scale.ticks_in_domain(max_labels.min(7)) {
-                    ops.push(SceneOp::Text {
-                        x: x_scale.map(t),
-                        y: h - 8.0,
-                        text: format_timestamp_ms(t, span_ms),
-                        align: TextAlign::Middle,
-                        kind: TextKind::Axis,
-                    });
-                }
-            }
-            Scale::Log { .. } => {}
-        }
+        emit_x_axis_ticks(
+            &mut ops,
+            &x_scale,
+            n,
+            plot_w,
+            h,
+            false,
+            cfg.x_formatter.as_ref(),
+            x_at,
+            |i| active_candles[i].label.clone(),
+        );
     }
 
     let body_w = (slot_w * 0.54).clamp(4.0, 28.0);
@@ -511,10 +327,10 @@ pub(crate) fn build_candlestick_scene(
         } else {
             Arc::clone(&col_down)
         };
-        let y_high = y_at(high);
-        let y_low = y_at(low);
-        let y_open = y_at(open);
-        let y_close = y_at(close);
+        let y_high = y_scale.map(high);
+        let y_low = y_scale.map(low);
+        let y_open = y_scale.map(open);
+        let y_close = y_scale.map(close);
         let body_top = y_open.min(y_close);
         let body_h = (y_open - y_close).abs().max(2.0);
 
@@ -563,33 +379,37 @@ pub(crate) fn build_candlestick_scene(
                     name: Arc::clone(&lbl_open),
                     color: Arc::clone(&col_arc),
                     raw: open,
-                    value: cfg.y_formatter.as_ref().map(|f| f.format(open)),
+                    value: None,
                     px: Some(cx),
                     py: Some(y_open),
+                    y_axis: YAxisSide::Left,
                 },
                 TooltipRow {
                     name: Arc::clone(&lbl_high),
                     color: Arc::clone(&col_arc),
                     raw: high,
-                    value: cfg.y_formatter.as_ref().map(|f| f.format(high)),
+                    value: None,
                     px: Some(cx),
                     py: Some(y_high),
+                    y_axis: YAxisSide::Left,
                 },
                 TooltipRow {
                     name: Arc::clone(&lbl_low),
                     color: Arc::clone(&col_arc),
                     raw: low,
-                    value: cfg.y_formatter.as_ref().map(|f| f.format(low)),
+                    value: None,
                     px: Some(cx),
                     py: Some(y_low),
+                    y_axis: YAxisSide::Left,
                 },
                 TooltipRow {
                     name: Arc::clone(&lbl_close),
                     color: col_arc,
                     raw: close,
-                    value: cfg.y_formatter.as_ref().map(|f| f.format(close)),
+                    value: None,
                     px: Some(cx),
                     py: Some(y_close),
+                    y_axis: YAxisSide::Left,
                 },
             ],
         });
@@ -610,6 +430,10 @@ pub(crate) fn build_candlestick_scene(
             ..SceneStats::default()
         },
         formatter: cfg.y_formatter.clone(),
+        y2_formatter: None,
+        x_scale: Some(x_scale),
+        y_scale: Some(y_scale),
+        y2_scale: None,
         clip_marks: y_domain.is_constrained() || x_domain.is_constrained(),
     }
 }

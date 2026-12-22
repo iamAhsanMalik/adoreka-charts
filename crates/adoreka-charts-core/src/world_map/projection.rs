@@ -8,7 +8,7 @@ use crate::math::push_f64_1;
 use crate::world_map::geodesy::wrap_dlon;
 
 /// Map projection mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum MapProjection {
@@ -271,30 +271,21 @@ fn horizon_clip_point(
     (cx + r * (ix / len), cy - r * (iy / len))
 }
 
-/// Sutherland–Hodgman clip against vertical half-plane `u >= bound`.
+/// Sutherland–Hodgman clip against vertical half-plane `u >= bound` (`keep_ge = true`)
+/// or `u <= bound` (`keep_ge = false`).
 #[inline]
-fn clip_poly_min_u(input: &[(f64, f64)], bound: f64, output: &mut Vec<(f64, f64)>) {
+fn clip_poly_u(input: &[(f64, f64)], bound: f64, keep_ge: bool, output: &mut Vec<(f64, f64)>) {
     output.clear();
     let n = input.len();
     if n < 3 {
         return;
     }
+    let inside = |u: f64| if keep_ge { u >= bound } else { u <= bound };
     let mut prev = input[n - 1];
-    let mut prev_in = prev.0 >= bound;
+    let mut prev_in = inside(prev.0);
     for &cur in input {
-        let cur_in = cur.0 >= bound;
-        if cur_in {
-            if !prev_in {
-                let denom = cur.0 - prev.0;
-                let t = if denom.abs() > 1e-12 {
-                    ((bound - prev.0) / denom).clamp(0.0, 1.0)
-                } else {
-                    0.5
-                };
-                output.push((bound, prev.1 + t * (cur.1 - prev.1)));
-            }
-            output.push(cur);
-        } else if prev_in {
+        let cur_in = inside(cur.0);
+        if cur_in != prev_in {
             let denom = cur.0 - prev.0;
             let t = if denom.abs() > 1e-12 {
                 ((bound - prev.0) / denom).clamp(0.0, 1.0)
@@ -303,42 +294,8 @@ fn clip_poly_min_u(input: &[(f64, f64)], bound: f64, output: &mut Vec<(f64, f64)
             };
             output.push((bound, prev.1 + t * (cur.1 - prev.1)));
         }
-        prev = cur;
-        prev_in = cur_in;
-    }
-}
-
-/// Sutherland–Hodgman clip against vertical half-plane `u <= bound`.
-#[inline]
-fn clip_poly_max_u(input: &[(f64, f64)], bound: f64, output: &mut Vec<(f64, f64)>) {
-    output.clear();
-    let n = input.len();
-    if n < 3 {
-        return;
-    }
-    let mut prev = input[n - 1];
-    let mut prev_in = prev.0 <= bound;
-    for &cur in input {
-        let cur_in = cur.0 <= bound;
         if cur_in {
-            if !prev_in {
-                let denom = cur.0 - prev.0;
-                let t = if denom.abs() > 1e-12 {
-                    ((bound - prev.0) / denom).clamp(0.0, 1.0)
-                } else {
-                    0.5
-                };
-                output.push((bound, prev.1 + t * (cur.1 - prev.1)));
-            }
             output.push(cur);
-        } else if prev_in {
-            let denom = cur.0 - prev.0;
-            let t = if denom.abs() > 1e-12 {
-                ((bound - prev.0) / denom).clamp(0.0, 1.0)
-            } else {
-                0.5
-            };
-            output.push((bound, prev.1 + t * (cur.1 - prev.1)));
         }
         prev = cur;
         prev_in = cur_in;
@@ -437,8 +394,8 @@ fn append_flat_ring(
         let shift = 360.0 * k as f64;
         let left = -180.0 + shift;
         let right = 180.0 + shift;
-        clip_poly_min_u(&scratch.flat_raw, left, &mut scratch.flat_a);
-        clip_poly_max_u(&scratch.flat_a, right, &mut scratch.flat_b);
+        clip_poly_u(&scratch.flat_raw, left, true, &mut scratch.flat_a);
+        clip_poly_u(&scratch.flat_a, right, false, &mut scratch.flat_b);
         if scratch.flat_b.len() < 3 {
             continue;
         }
@@ -568,6 +525,164 @@ pub(crate) fn append_projected_ring_with_scratch(
         MapProjection::Globe => {
             append_globe_ring(d, ring, cam, cam_lat, zoom, width, height, scratch);
         }
+    }
+}
+
+/// Precomputed per-frame camera trigonometry and viewport constants so projecting
+/// 177 countries and graticules avoids recomputing `sin_cos()` / `to_radians()` per vertex.
+#[derive(Clone, Copy)]
+pub(crate) struct ProjectionFrame {
+    pub projection: MapProjection,
+    pub cam: MapCamera,
+    pub cam_lon: f64,
+    pub cam_lat: f64,
+    pub zoom: f64,
+    pub width: f64,
+    pub height: f64,
+    pub cx: f64,
+    pub cy: f64,
+    pub scale: f64,
+    pub r: f64,
+    pub lam0: f64,
+    pub sin_p0: f64,
+    pub cos_p0: f64,
+    pub valid: bool,
+}
+
+impl ProjectionFrame {
+    pub(crate) fn new(projection: MapProjection, cam: MapCamera, width: f64, height: f64) -> Self {
+        let valid = camera_valid(cam, width, height);
+        let zoom = if cam.zoom.is_finite() {
+            cam.zoom.clamp(0.5, 12.0)
+        } else {
+            1.0
+        };
+        let cam_lat = if cam.lat.is_finite() {
+            cam.lat.clamp(-85.0, 85.0)
+        } else {
+            0.0
+        };
+        let cam_lon = if cam.lon.is_finite() {
+            wrap_dlon(cam.lon)
+        } else {
+            0.0
+        };
+        let (sin_p0, cos_p0) = cam_lat.to_radians().sin_cos();
+        Self {
+            projection,
+            cam,
+            cam_lon,
+            cam_lat,
+            zoom,
+            width,
+            height,
+            cx: width * 0.5,
+            cy: height * 0.5,
+            scale: (width / 360.0).min(height / 180.0) * zoom,
+            r: (width.min(height) * 0.44) * zoom,
+            lam0: cam_lon.to_radians(),
+            sin_p0,
+            cos_p0,
+            valid,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn project(&self, lon: f64, lat: f64) -> ProjectedPoint {
+        if !self.valid || !lon.is_finite() || !lat.is_finite() {
+            return ProjectedPoint {
+                x: 0.0,
+                y: 0.0,
+                visible: false,
+            };
+        }
+        let lat = lat.clamp(-90.0, 90.0);
+        match self.projection {
+            MapProjection::Flat => {
+                let dlon = wrap_dlon(lon - self.cam_lon);
+                let x = self.cx + dlon * self.scale;
+                let y = self.cy - (lat - self.cam_lat) * self.scale;
+                ProjectedPoint {
+                    x,
+                    y,
+                    visible: x >= -40.0
+                        && x <= self.width + 40.0
+                        && y >= -40.0
+                        && y <= self.height + 40.0,
+                }
+            }
+            MapProjection::Globe => {
+                let (sin_phi, cos_phi) = lat.to_radians().sin_cos();
+                let (sin_d, cos_d) = (lon - self.cam_lon).to_radians().sin_cos();
+                let cos_c = self.sin_p0 * sin_phi + self.cos_p0 * cos_phi * cos_d;
+                let x = self.cx + self.r * cos_phi * sin_d;
+                let y = self.cy - self.r * (self.cos_p0 * sin_phi - self.sin_p0 * cos_phi * cos_d);
+                ProjectedPoint {
+                    x,
+                    y,
+                    visible: cos_c >= 0.0,
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn append_ring(&self, d: &mut String, ring: &[(f32, f32)], scratch: &mut RingScratch) {
+        if ring.len() < 3 || !self.valid {
+            return;
+        }
+        match self.projection {
+            MapProjection::Flat => {
+                append_flat_ring(
+                    d,
+                    ring,
+                    self.cam,
+                    self.cam_lat,
+                    self.zoom,
+                    self.width,
+                    self.height,
+                    scratch,
+                );
+            }
+            MapProjection::Globe => {
+                append_globe_ring(
+                    d,
+                    ring,
+                    self.cam,
+                    self.cam_lat,
+                    self.zoom,
+                    self.width,
+                    self.height,
+                    scratch,
+                );
+            }
+        }
+    }
+
+    pub(crate) fn project_polyline(&self, pts: &[(f64, f64)]) -> String {
+        if pts.len() < 2 || !self.valid {
+            return String::new();
+        }
+        let mut d = String::with_capacity(pts.len() * 14);
+        let mut started = false;
+        let mut prev: Option<ProjectedPoint> = None;
+        for &(lon, lat) in pts {
+            let p = self.project(lon, lat);
+            if !p.visible {
+                started = false;
+                prev = None;
+                continue;
+            }
+            let jump = prev.is_some_and(|pr| (p.x - pr.x).abs() > self.width * 0.45);
+            if !started || jump {
+                push_cmd_1(&mut d, b'M', p.x, p.y);
+                started = true;
+            } else {
+                push_cmd_1(&mut d, b'L', p.x, p.y);
+            }
+            prev = Some(p);
+        }
+        d
     }
 }
 

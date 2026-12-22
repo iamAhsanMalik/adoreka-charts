@@ -1,14 +1,17 @@
-//! Horizontal bar scene builder with negative-bar zero anchoring, dynamic right-label padding,
-//! `brush_range` slicing, vertical reference overlays, and accurate series-name CSV headers.
+//! Horizontal bar scene builder with negative-bar zero anchoring, `YScaleKind::Log` support,
+//! dynamic right-label padding, `brush_range` slicing, vertical reference overlays, and
+//! accurate series-name CSV headers.
 
 use std::sync::Arc;
 
+use crate::data::YAxisSide;
 use crate::math::{nice_ticks, rect_path, rounded_right_bar_path};
 
+use super::super::layout::compute_brush_window;
 use super::super::overlays::estimate_axis_pad;
 use super::super::{
     HitBucket, HitMode, Paint, PlotBox, Scale, SceneConfig, SceneIr, SceneOp, SceneStats,
-    TextAlign, TextKind, TooltipRow, VisibleSeries, empty_scene, format_opt,
+    TextAlign, TextKind, TooltipRow, VisibleSeries, YScaleKind, empty_scene, format_opt,
 };
 
 pub(crate) fn build_horizontal_bar_scene(
@@ -25,28 +28,17 @@ pub(crate) fn build_horizontal_bar_scene(
         return empty_scene(w, h, HitMode::CartesianY);
     }
 
-    let (base_offset, n, remapped) = if let Some((b_start, b_end)) = cfg.brush_range
-        && raw_n >= 2
-    {
-        let last = raw_n - 1;
-        let lo = b_start.min(b_end).min(last);
-        let hi = b_start.max(b_end).min(last);
-        if hi > lo {
-            (lo, hi - lo + 1, true)
-        } else {
-            (0, raw_n, false)
-        }
-    } else {
-        (0, raw_n, false)
-    };
+    let (base_offset, n, remapped) = compute_brush_window(raw_n, cfg.brush_range);
     let source_spans: Vec<(usize, usize)> = if remapped {
         (0..n).map(|k| (base_offset + k, base_offset + k)).collect()
     } else {
         Vec::new()
     };
 
+    let is_log = matches!(cfg.y_scale, YScaleKind::Log { .. });
     let mut max_label_chars = 8usize;
     let mut data_min = 0.0_f64;
+    let mut pos_min = f64::INFINITY;
     let mut data_max = 0.0_f64;
     let mut any_nonzero = false;
     let mut sample_vals: Vec<f64> = Vec::with_capacity(n.min(4));
@@ -59,6 +51,9 @@ pub(crate) fn build_horizontal_bar_scene(
         let v = s.source.value_at(i);
         if v.is_finite() {
             data_min = data_min.min(v);
+            if v > 0.0 {
+                pos_min = pos_min.min(v);
+            }
             data_max = data_max.max(v);
             if v != 0.0 {
                 any_nonzero = true;
@@ -73,25 +68,70 @@ pub(crate) fn build_horizontal_bar_scene(
         }
     }
     if !any_nonzero {
-        data_min = 0.0;
+        data_min = if is_log { 1.0 } else { 0.0 };
         data_max = 10.0;
     }
 
     let y_domain = cfg.y_domain.sanitize();
-    let raw_min = y_domain.min.unwrap_or(data_min);
-    let raw_max = y_domain.max.unwrap_or(data_max);
-    let nice = nice_ticks(raw_min, raw_max, 4);
-    let domain_min = y_domain
-        .min
-        .unwrap_or_else(|| nice.first().copied().unwrap_or(data_min));
-    let domain_max = y_domain
-        .max
-        .unwrap_or_else(|| nice.last().copied().unwrap_or(data_max))
-        .max(domain_min + 1e-9);
-
+    let y_tick_count = cfg.effective_y_ticks();
     let max_chars = max_label_chars.clamp(8, 18);
     let max_pad_l = (w * 0.42).clamp(64.0, 138.0);
     let pad_l = ((max_chars as f64 * 6.8) + 16.0).clamp(64.0_f64.min(max_pad_l), max_pad_l);
+
+    let (x_scale, ticks) = if let YScaleKind::Log { base } = cfg.y_scale {
+        let b = if base.is_finite() && base > 1.0 {
+            base
+        } else {
+            10.0
+        };
+        let safe_pos_min = if pos_min.is_finite() { pos_min } else { 1.0 };
+        let base_lo = y_domain
+            .min
+            .map(|m| m.max(1e-6))
+            .unwrap_or_else(|| (safe_pos_min / b).max(1e-6));
+        let base_hi = y_domain
+            .max
+            .unwrap_or_else(|| data_max.max(base_lo * b))
+            .max(base_lo * 1.01);
+        let probe = Scale::Log {
+            base: b,
+            domain_min: base_lo,
+            domain_max: base_hi,
+            range_start: pad_l,
+            range_end: w - 16.0,
+        };
+        let t = if y_domain.is_constrained() {
+            probe.ticks_in_domain(y_tick_count)
+        } else {
+            probe.ticks(y_tick_count)
+        };
+        (probe, t)
+    } else {
+        let raw_min = y_domain.min.unwrap_or(data_min);
+        let raw_max = y_domain.max.unwrap_or(data_max);
+        let nice = nice_ticks(raw_min, raw_max, y_tick_count);
+        let domain_min = y_domain
+            .min
+            .unwrap_or_else(|| nice.first().copied().unwrap_or(data_min));
+        let domain_max = y_domain
+            .max
+            .unwrap_or_else(|| nice.last().copied().unwrap_or(data_max))
+            .max(domain_min + 1e-9);
+        let sc = Scale::Linear {
+            domain_min,
+            domain_max,
+            range_start: pad_l,
+            range_end: w - 16.0,
+        };
+        let t = if y_domain.is_constrained() {
+            sc.ticks_in_domain(y_tick_count)
+        } else {
+            nice
+        };
+        (sc, t)
+    };
+
+    let (domain_min, domain_max) = x_scale.domain();
     let pad_r = if cfg.show_labels {
         let max_pad_r = (w * 0.25).clamp(48.0, 112.0);
         let mut probe_vals = vec![domain_min, domain_max];
@@ -110,18 +150,31 @@ pub(crate) fn build_horizontal_bar_scene(
     let plot_w = (w - pad_l - pad_r).max(40.0);
     let plot_h = (h - pad_t - pad_b).max(40.0);
 
-    let x_scale = Scale::Linear {
-        domain_min,
-        domain_max,
-        range_start: pad_l,
-        range_end: pad_l + plot_w,
+    let x_scale = match x_scale {
+        Scale::Log {
+            base,
+            domain_min,
+            domain_max,
+            ..
+        } => Scale::Log {
+            base,
+            domain_min,
+            domain_max,
+            range_start: pad_l,
+            range_end: pad_l + plot_w,
+        },
+        _ => Scale::Linear {
+            domain_min,
+            domain_max,
+            range_start: pad_l,
+            range_end: pad_l + plot_w,
+        },
     };
-    let ticks = if y_domain.is_constrained() {
-        x_scale.ticks_in_domain(4)
+    let zero_x = if is_log {
+        pad_l
     } else {
-        nice
+        x_scale.map(0.0).clamp(pad_l, pad_l + plot_w)
     };
-    let zero_x = x_scale.map(0.0).clamp(pad_l, pad_l + plot_w);
 
     let mut ops = Vec::with_capacity(
         n * 3 + ticks.len() * 2 + cfg.reference_bands.len() * 2 + cfg.reference_lines.len() * 2,
@@ -140,10 +193,10 @@ pub(crate) fn build_horizontal_bar_scene(
         if d.is_empty() {
             continue;
         }
-        let col = band.color.clone().unwrap_or_else(|| "#6366f1".to_string());
+        let col = band.color.as_deref().unwrap_or("#6366f1");
         ops.push(SceneOp::Path {
             d,
-            fill: Paint::Color(col),
+            fill: Paint::color(col),
             fill_opacity: band.opacity,
             stroke: Paint::None,
             stroke_width: 0.0,
@@ -169,7 +222,7 @@ pub(crate) fn build_horizontal_bar_scene(
                 y1: pad_t,
                 x2: x,
                 y2: pad_t + plot_h,
-                stroke: if t == 0.0 {
+                stroke: if t == 0.0 || (is_log && ti == 0) {
                     Paint::GridStrong
                 } else {
                     Paint::Grid
@@ -195,7 +248,11 @@ pub(crate) fn build_horizontal_bar_scene(
         let i = base_offset + k;
         let y = pad_t + (k as f64) * row_h + (row_h - bar_h) * 0.5;
         let raw_v = s.source.value_at(i);
-        let val = if raw_v.is_finite() { raw_v } else { 0.0 };
+        let val = if raw_v.is_finite() {
+            if is_log { raw_v.max(domain_min) } else { raw_v }
+        } else {
+            if is_log { domain_min } else { 0.0 }
+        };
         let x_val = x_scale.map(val);
         let col_arc: Arc<str> = match s.source.point_color(i) {
             Some(c) => Arc::from(c),
@@ -217,7 +274,7 @@ pub(crate) fn build_horizontal_bar_scene(
             });
         }
 
-        let (bar_d, tip_x) = if val >= 0.0 {
+        let (bar_d, tip_x) = if val >= 0.0 || is_log {
             let bw = (x_val - zero_x).max(0.0);
             (
                 rounded_right_bar_path(zero_x, y, bw, bar_h, 5.0),
@@ -230,7 +287,7 @@ pub(crate) fn build_horizontal_bar_scene(
         if !bar_d.is_empty() {
             ops.push(SceneOp::Path {
                 d: bar_d,
-                fill: Paint::Color(col_arc.to_string()),
+                fill: Paint::Color(Arc::clone(&col_arc)),
                 fill_opacity: 1.0,
                 stroke: Paint::None,
                 stroke_width: 0.0,
@@ -238,8 +295,8 @@ pub(crate) fn build_horizontal_bar_scene(
         }
 
         if cfg.show_labels {
-            let formatted = format_opt(cfg.y_formatter.as_ref(), val);
-            if val >= 0.0 {
+            let formatted = format_opt(cfg.y_formatter.as_ref(), if raw_v.is_finite() { raw_v } else { 0.0 });
+            if val >= 0.0 || is_log {
                 let lx = (tip_x + 7.0).min(w - 8.0);
                 ops.push(SceneOp::Text {
                     x: lx,
@@ -274,14 +331,15 @@ pub(crate) fn build_horizontal_bar_scene(
             out_r: None,
             start_deg: None,
             end_deg: None,
-            primary_value: Some(val),
+            primary_value: Some(if raw_v.is_finite() { raw_v } else { 0.0 }),
             rows: vec![TooltipRow {
                 name: Arc::clone(&s.name),
                 color: col_arc,
-                raw: val,
-                value: cfg.y_formatter.as_ref().map(|f| f.format(val)),
+                raw: if raw_v.is_finite() { raw_v } else { 0.0 },
+                value: None,
                 px: Some(tip_x),
                 py: Some(y + bar_h * 0.5),
+                y_axis: YAxisSide::Left,
             }],
         });
     }
@@ -294,13 +352,13 @@ pub(crate) fn build_horizontal_bar_scene(
         if !rx.is_finite() || rx < pad_l - 1.0 || rx > pad_l + plot_w + 1.0 {
             continue;
         }
-        let col = rl.color.clone().unwrap_or_else(|| "#f59e0b".to_string());
+        let col = rl.color.as_deref().unwrap_or("#f59e0b");
         ops.push(SceneOp::Line {
             x1: rx,
             y1: pad_t,
             x2: rx,
             y2: pad_t + plot_h,
-            stroke: Paint::Color(col),
+            stroke: Paint::color(col),
             stroke_width: 1.5,
             dashed: rl.dashed,
         });
@@ -335,6 +393,10 @@ pub(crate) fn build_horizontal_bar_scene(
             ..SceneStats::default()
         },
         formatter: cfg.y_formatter.clone(),
+        y2_formatter: None,
+        x_scale: Some(x_scale),
+        y_scale: None,
+        y2_scale: None,
         clip_marks: y_domain.is_constrained(),
     }
 }

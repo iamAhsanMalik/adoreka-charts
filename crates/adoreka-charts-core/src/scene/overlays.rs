@@ -19,7 +19,9 @@ pub(crate) fn build_y_scale(
     is_expanded: bool,
     pad_t: f64,
     plot_h: f64,
+    tick_count: usize,
 ) -> (Scale, Vec<f64>) {
+    let target_ticks = tick_count.clamp(2, 12);
     let domain = domain.sanitize();
     let safe_auto_min = if auto_min.is_finite() { auto_min } else { 0.0 };
     let safe_auto_max = if auto_max.is_finite() {
@@ -55,7 +57,7 @@ pub(crate) fn build_y_scale(
                     range_start: pad_t + plot_h,
                     range_end: pad_t,
                 };
-                let t = probe.ticks(4);
+                let t = probe.ticks(target_ticks);
                 let d_lo = domain
                     .min
                     .map(|m| m.max(1e-6))
@@ -75,7 +77,7 @@ pub(crate) fn build_y_scale(
             }
         }
         _ => {
-            let t = nice_ticks(raw_min, raw_max, 4);
+            let t = nice_ticks(raw_min, raw_max, target_ticks);
             let y_min = domain
                 .min
                 .unwrap_or_else(|| t.first().copied().unwrap_or(0.0));
@@ -93,9 +95,9 @@ pub(crate) fn build_y_scale(
     };
 
     let ticks = if domain.is_constrained() {
-        scale.ticks_in_domain(4)
+        scale.ticks_in_domain(target_ticks)
     } else {
-        scale.ticks(4)
+        scale.ticks(target_ticks)
     };
     (scale, ticks)
 }
@@ -152,10 +154,10 @@ pub(crate) fn render_reference_bands(
         if d.is_empty() {
             continue;
         }
-        let col = band.color.clone().unwrap_or_else(|| "#6366f1".to_string());
+        let col = band.color.as_deref().unwrap_or("#6366f1");
         ops.push(SceneOp::Path {
             d,
-            fill: Paint::Color(col),
+            fill: Paint::color(col),
             fill_opacity: band.opacity,
             stroke: Paint::None,
             stroke_width: 0.0,
@@ -195,13 +197,13 @@ pub(crate) fn render_reference_lines(
         if !ry.is_finite() || ry < min_y - 1.0 || ry > max_y + 1.0 {
             continue;
         }
-        let col = rl.color.clone().unwrap_or_else(|| "#f59e0b".to_string());
+        let col = rl.color.as_deref().unwrap_or("#f59e0b");
         ops.push(SceneOp::Line {
             x1: plot_box.x,
             y1: ry,
             x2: plot_box.x + plot_box.w,
             y2: ry,
-            stroke: Paint::Color(col),
+            stroke: Paint::color(col),
             stroke_width: 1.5,
             dashed: rl.dashed,
         });

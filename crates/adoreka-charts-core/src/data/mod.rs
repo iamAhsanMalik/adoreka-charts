@@ -15,12 +15,12 @@ mod columnar;
 use serde::{Deserialize, Serialize};
 
 pub use columnar::{
-    CategoricalSeries, CategoricalSeriesRef, ChartData, ColumnarError, NumericSeries,
+    CategoricalSeries, CategoricalSeriesRef, ChartData, ColumnarError, LabelSlice, NumericSeries,
     NumericSeriesRef,
 };
 
 /// Supported chart visualization kinds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
 pub enum ChartKind {
@@ -65,7 +65,7 @@ impl ChartKind {
 }
 
 /// Curve interpolation strategy for Line and Area charts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
 pub enum CurveKind {
@@ -90,7 +90,7 @@ impl CurveKind {
 }
 
 /// Rendering backend selection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
 pub enum RendererMode {
@@ -104,7 +104,7 @@ pub enum RendererMode {
 }
 
 /// Tooltip presentation mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
 pub enum TooltipMode {
@@ -127,7 +127,7 @@ impl TooltipMode {
 }
 
 /// Indicator marker style inside `chart::Tooltip`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
 pub enum TooltipIndicator {
@@ -149,7 +149,7 @@ impl TooltipIndicator {
 
 /// Data-reduction strategy applied when `SceneConfig::max_points` is set or datasets exceed
 /// the adaptive threshold.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
 pub enum DownsampleMode {
@@ -171,7 +171,7 @@ pub enum DownsampleMode {
 }
 
 /// Vertical axis assignment for dual Y-axis Cartesian charts (`Left` primary or `Right` secondary).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
 pub enum YAxisSide {

@@ -3,8 +3,8 @@
 //!
 //! Modularized into:
 //! - `cartesian/mod.rs`: Top-level orchestration, gridlines, axis ticks, and shared overlays.
-//! - `cartesian/prepare.rs`: Label join, continuous X fast path, brush-before-LTTB, scales.
-//! - `cartesian/horizontal.rs`: HorizontalBar with zero anchoring and vertical reference overlays.
+//! - `cartesian/prepare.rs`: Dense matrix label join, brush-before-LTTB, scales.
+//! - `cartesian/horizontal.rs`: HorizontalBar with zero anchoring, log scale, and vertical overlays.
 //! - `cartesian/bars.rs`: Grouped, Stacked (with negative stacking), and Diverging bar marks.
 //! - `cartesian/lines.rs`: Line, Area, StackedArea, StackedAreaExpanded, Scatter, and Sparkline.
 
@@ -14,14 +14,14 @@ mod lines;
 mod prepare;
 
 pub(crate) use horizontal::build_horizontal_bar_scene;
+use super::layout::{emit_x_axis_ticks, emit_y_grid_and_ticks};
 
 use crate::data::YAxisSide;
 
 use super::overlays::{render_reference_bands, render_reference_lines};
 use super::{
-    HitBucket, HitMode, Paint, PlotBox, Scale, SceneConfig, SceneIr, SceneOp, SceneStats,
-    TextAlign, TextKind, VisibleSeries, empty_scene, format_compact_number, format_opt,
-    format_timestamp_ms,
+    HitBucket, HitMode, PlotBox, SceneConfig, SceneIr, SceneOp, SceneStats, TextAlign, TextKind,
+    VisibleSeries, empty_scene, format_opt,
 };
 
 pub(crate) fn build_cartesian_scene<'a>(
@@ -62,134 +62,43 @@ pub(crate) fn build_cartesian_scene<'a>(
             ctx.y2_scale.as_ref(),
             &mut ops,
         );
-    }
-
-    if !ctx.is_spark && (cfg.show_grid || (cfg.show_axes && ctx.has_left_axis)) {
-        for (ti, &t) in ticks.iter().enumerate() {
-            let y = ctx.y_scale.map(t);
-            if cfg.show_grid {
-                ops.push(SceneOp::Line {
-                    x1: pad_l,
-                    y1: y,
-                    x2: pad_l + plot_w,
-                    y2: y,
-                    stroke: if t == 0.0 {
-                        Paint::GridStrong
-                    } else {
-                        Paint::Grid
-                    },
-                    stroke_width: 1.0,
-                    dashed: t != 0.0 && ti > 0,
-                });
-            }
-            if cfg.show_axes && ctx.has_left_axis {
+        emit_y_grid_and_ticks(
+            &mut ops,
+            &ctx.y_scale,
+            &ticks,
+            pad_l,
+            plot_w,
+            cfg.show_grid,
+            cfg.show_axes && ctx.has_left_axis,
+            ctx.is_expanded,
+            false,
+            cfg,
+        );
+        if cfg.show_axes
+            && let Some((ref y2s, ref r_ticks)) = y2_pair
+        {
+            for &t in r_ticks {
                 ops.push(SceneOp::Text {
-                    x: pad_l - 8.0,
-                    y: y + 4.0,
-                    text: if ctx.is_expanded {
-                        format!("{}%", t.round() as i64)
-                    } else {
-                        format_opt(cfg.y_formatter.as_ref(), t)
-                    },
-                    align: TextAlign::End,
+                    x: pad_l + plot_w + 8.0,
+                    y: y2s.map(t) + 4.0,
+                    text: format_opt(cfg.y2_formatter.as_ref(), t),
+                    align: TextAlign::Start,
                     kind: TextKind::Axis,
                 });
             }
         }
-    }
-
-    if !ctx.is_spark
-        && cfg.show_axes
-        && let Some((ref y2s, ref r_ticks)) = y2_pair
-    {
-        for &t in r_ticks {
-            let y = y2s.map(t);
-            ops.push(SceneOp::Text {
-                x: pad_l + plot_w + 8.0,
-                y: y + 4.0,
-                text: format_opt(cfg.y2_formatter.as_ref(), t),
-                align: TextAlign::Start,
-                kind: TextKind::Axis,
-            });
-        }
-    }
-
-    if !ctx.is_spark && cfg.show_axes {
-        let max_labels = ((plot_w / 68.0).floor() as usize).max(2);
-        match ctx.x_scale {
-            Scale::Category { padded, .. } => {
-                let step = if ctx.n > max_labels {
-                    ctx.n.div_ceil(max_labels)
-                } else {
-                    1
-                };
-                let mut i = 0;
-                while i < ctx.n {
-                    let align = if !padded && ctx.n > 1 {
-                        if i == 0 {
-                            TextAlign::Start
-                        } else if i + step >= ctx.n {
-                            TextAlign::End
-                        } else {
-                            TextAlign::Middle
-                        }
-                    } else {
-                        TextAlign::Middle
-                    };
-                    ops.push(SceneOp::Text {
-                        x: ctx.x_at(i),
-                        y: h - 8.0,
-                        text: ctx.label_at(i),
-                        align,
-                        kind: TextKind::Axis,
-                    });
-                    i += step;
-                }
-            }
-            Scale::Linear { .. } => {
-                let x_ticks = ctx.x_scale.ticks_in_domain(max_labels.min(7));
-                for (ti, &t) in x_ticks.iter().enumerate() {
-                    let align = if x_ticks.len() > 1 && ti == 0 {
-                        TextAlign::Start
-                    } else if x_ticks.len() > 1 && ti == x_ticks.len() - 1 {
-                        TextAlign::End
-                    } else {
-                        TextAlign::Middle
-                    };
-                    ops.push(SceneOp::Text {
-                        x: ctx.x_scale.map(t),
-                        y: h - 8.0,
-                        text: format_compact_number(t),
-                        align,
-                        kind: TextKind::Axis,
-                    });
-                }
-            }
-            Scale::Time {
-                domain_min_ms,
-                domain_max_ms,
-                ..
-            } => {
-                let span_ms = (domain_max_ms - domain_min_ms).max(1.0);
-                let x_ticks = ctx.x_scale.ticks_in_domain(max_labels.min(7));
-                for (ti, &t) in x_ticks.iter().enumerate() {
-                    let align = if x_ticks.len() > 1 && ti == 0 {
-                        TextAlign::Start
-                    } else if x_ticks.len() > 1 && ti == x_ticks.len() - 1 {
-                        TextAlign::End
-                    } else {
-                        TextAlign::Middle
-                    };
-                    ops.push(SceneOp::Text {
-                        x: ctx.x_scale.map(t),
-                        y: h - 8.0,
-                        text: format_timestamp_ms(t, span_ms),
-                        align,
-                        kind: TextKind::Axis,
-                    });
-                }
-            }
-            Scale::Log { .. } => {}
+        if cfg.show_axes {
+            emit_x_axis_ticks(
+                &mut ops,
+                &ctx.x_scale,
+                ctx.n,
+                plot_w,
+                h,
+                true,
+                cfg.x_formatter.as_ref(),
+                |i| ctx.x_at(i),
+                |i| ctx.label_at(i),
+            );
         }
     }
 
@@ -248,6 +157,12 @@ pub(crate) fn build_cartesian_scene<'a>(
         );
     }
 
+    let (formatter, y2_formatter) = if ctx.has_right_axis && !ctx.has_left_axis {
+        (cfg.y2_formatter.clone(), cfg.y2_formatter.clone())
+    } else {
+        (cfg.y_formatter.clone(), cfg.y2_formatter.clone())
+    };
+
     SceneIr {
         width: w,
         height: h,
@@ -260,13 +175,13 @@ pub(crate) fn build_cartesian_scene<'a>(
             source_spans: prepared.source_spans,
             ..SceneStats::default()
         },
-        formatter: if ctx.has_right_axis && !ctx.has_left_axis {
-            cfg.y2_formatter.clone()
-        } else {
-            cfg.y_formatter.clone()
-        },
-        clip_marks: cfg.y_domain.is_constrained()
-            || cfg.y2_domain.is_constrained()
-            || cfg.x_domain.is_constrained(),
+        formatter,
+        y2_formatter,
+        x_scale: Some(ctx.x_scale),
+        y_scale: Some(ctx.y_scale),
+        y2_scale: ctx.y2_scale,
+        clip_marks: cfg.y_domain.sanitize().is_constrained()
+            || cfg.y2_domain.sanitize().is_constrained()
+            || cfg.x_domain.sanitize().is_constrained(),
     }
 }

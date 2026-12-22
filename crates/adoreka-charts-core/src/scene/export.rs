@@ -3,36 +3,65 @@
 
 use std::fmt::Write as _;
 
+use crate::math::push_f64_2;
+
 use super::ir::{Paint, SceneIr, SceneOp, TextKind};
 
-fn escape_xml(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            _ => out.push(ch),
+#[inline]
+fn push_xml_escaped(out: &mut String, input: &str) {
+    let bytes = input.as_bytes();
+    let mut last = 0;
+    for (i, &b) in bytes.iter().enumerate() {
+        let esc = match b {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            b'"' => "&quot;",
+            b'\'' => "&apos;",
+            _ => continue,
+        };
+        if last < i {
+            out.push_str(&input[last..i]);
         }
+        out.push_str(esc);
+        last = i + 1;
     }
-    out
-}
-
-fn escape_csv_field(input: &str) -> String {
-    if input.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", input.replace('"', "\"\""))
-    } else {
-        input.to_string()
+    if last < bytes.len() {
+        out.push_str(&input[last..]);
     }
 }
 
 #[inline]
-fn resolve_prefixed_paint(paint: &Paint, id_prefix: &str) -> String {
+fn push_csv_escaped(out: &mut String, input: &str) {
+    if input.contains([',', '"', '\n', '\r']) {
+        out.push('"');
+        let mut last = 0;
+        for (i, b) in input.bytes().enumerate() {
+            if b == b'"' {
+                out.push_str(&input[last..i]);
+                out.push_str("\"\"");
+                last = i + 1;
+            }
+        }
+        out.push_str(&input[last..]);
+        out.push('"');
+    } else {
+        out.push_str(input);
+    }
+}
+
+#[inline]
+fn push_prefixed_paint(out: &mut String, paint: &Paint, id_prefix: &str) {
     match paint {
-        Paint::Gradient(id) => format!("url(#{id_prefix}-{id})"),
-        other => other.as_svg().into_owned(),
+        Paint::Gradient(id) => {
+            out.push_str("url(#");
+            push_xml_escaped(out, id_prefix);
+            out.push('-');
+            push_xml_escaped(out, id);
+            out.push(')');
+        }
+        Paint::Color(c) => push_xml_escaped(out, c),
+        other => push_xml_escaped(out, other.as_svg().as_ref()),
     }
 }
 
@@ -44,9 +73,8 @@ pub fn to_svg_string(scene: &SceneIr) -> String {
 
 /// Serializes a compiled [`SceneIr`] into a standalone XML SVG string, scoping `<clipPath>` and
 /// `<linearGradient>` IDs with `id_prefix` so multiple inline SVGs never collide in one DOM.
+/// Streams directly into a single output buffer with fixed-point `f64` formatting.
 pub fn to_svg_string_with_prefix(scene: &SceneIr, id_prefix: &str) -> String {
-    let safe_prefix = escape_xml(id_prefix);
-    let clip_id = format!("{safe_prefix}-plot-clip");
     let width = if scene.width.is_finite() {
         scene.width.max(0.0)
     } else {
@@ -59,10 +87,15 @@ pub fn to_svg_string_with_prefix(scene: &SceneIr, id_prefix: &str) -> String {
     };
 
     let mut out = String::with_capacity(scene.ops.len() * 96 + 256);
-    let _ = write!(
-        out,
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {width} {height}\" width=\"{width}\" height=\"{height}\">"
-    );
+    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ");
+    push_f64_2(&mut out, width);
+    out.push(' ');
+    push_f64_2(&mut out, height);
+    out.push_str("\" width=\"");
+    push_f64_2(&mut out, width);
+    out.push_str("\" height=\"");
+    push_f64_2(&mut out, height);
+    out.push_str("\">");
 
     let plot_box_valid = scene.plot_box.x.is_finite()
         && scene.plot_box.y.is_finite()
@@ -73,17 +106,19 @@ pub fn to_svg_string_with_prefix(scene: &SceneIr, id_prefix: &str) -> String {
     if !scene.gradients.is_empty() || emit_clip {
         out.push_str("<defs>");
         if emit_clip {
-            let _ = write!(
-                out,
-                "<clipPath id=\"{clip_id}\"><rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"/></clipPath>",
-                scene.plot_box.x,
-                scene.plot_box.y,
-                scene.plot_box.w.max(0.0),
-                scene.plot_box.h.max(0.0)
-            );
+            out.push_str("<clipPath id=\"");
+            push_xml_escaped(&mut out, id_prefix);
+            out.push_str("-plot-clip\"><rect x=\"");
+            push_f64_2(&mut out, scene.plot_box.x);
+            out.push_str("\" y=\"");
+            push_f64_2(&mut out, scene.plot_box.y);
+            out.push_str("\" width=\"");
+            push_f64_2(&mut out, scene.plot_box.w.max(0.0));
+            out.push_str("\" height=\"");
+            push_f64_2(&mut out, scene.plot_box.h.max(0.0));
+            out.push_str("\"/></clipPath>");
         }
         for g in &scene.gradients {
-            let gid = format!("{safe_prefix}-{}", escape_xml(&g.id));
             let top_op = if g.top_opacity.is_finite() {
                 g.top_opacity
             } else {
@@ -94,23 +129,33 @@ pub fn to_svg_string_with_prefix(scene: &SceneIr, id_prefix: &str) -> String {
             } else {
                 0.0
             };
-            let col = escape_xml(&g.color);
-            let _ = write!(
-                out,
-                "<linearGradient id=\"{gid}\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0%\" stop-color=\"{col}\" stop-opacity=\"{top_op}\"/><stop offset=\"100%\" stop-color=\"{col}\" stop-opacity=\"{bot_op}\"/></linearGradient>"
-            );
+            out.push_str("<linearGradient id=\"");
+            push_xml_escaped(&mut out, id_prefix);
+            out.push('-');
+            push_xml_escaped(&mut out, &g.id);
+            out.push_str("\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0%\" stop-color=\"");
+            push_xml_escaped(&mut out, &g.color);
+            out.push_str("\" stop-opacity=\"");
+            push_f64_2(&mut out, top_op);
+            out.push_str("\"/><stop offset=\"100%\" stop-color=\"");
+            push_xml_escaped(&mut out, &g.color);
+            out.push_str("\" stop-opacity=\"");
+            push_f64_2(&mut out, bot_op);
+            out.push_str("\"/></linearGradient>");
         }
         out.push_str("</defs>");
     }
 
-    let clip_attr_val = format!(" clip-path=\"url(#{clip_id})\"");
+    let push_clip = |buf: &mut String, active: bool| {
+        if active {
+            buf.push_str(" clip-path=\"url(#");
+            push_xml_escaped(buf, id_prefix);
+            buf.push_str("-plot-clip)\"");
+        }
+    };
 
     for op in &scene.ops {
-        let clip_attr = if emit_clip && op.is_clipped_mark() {
-            clip_attr_val.as_str()
-        } else {
-            ""
-        };
+        let clipped = emit_clip && op.is_clipped_mark();
         match op {
             SceneOp::Line {
                 x1,
@@ -129,17 +174,26 @@ pub fn to_svg_string_with_prefix(scene: &SceneIr, id_prefix: &str) -> String {
                 {
                     continue;
                 }
-                let dash = if *dashed {
-                    " stroke-dasharray=\"3 3\""
-                } else {
-                    ""
-                };
-                let stroke_val = escape_xml(&resolve_prefixed_paint(stroke, id_prefix));
-                let _ = write!(
-                    out,
-                    "<line x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\" stroke=\"{stroke_val}\" stroke-opacity=\"{}\" stroke-width=\"{stroke_width}\"{dash}{clip_attr}/>",
-                    stroke.stroke_opacity()
-                );
+                out.push_str("<line x1=\"");
+                push_f64_2(&mut out, *x1);
+                out.push_str("\" y1=\"");
+                push_f64_2(&mut out, *y1);
+                out.push_str("\" x2=\"");
+                push_f64_2(&mut out, *x2);
+                out.push_str("\" y2=\"");
+                push_f64_2(&mut out, *y2);
+                out.push_str("\" stroke=\"");
+                push_prefixed_paint(&mut out, stroke, id_prefix);
+                out.push_str("\" stroke-opacity=\"");
+                out.push_str(stroke.stroke_opacity());
+                out.push_str("\" stroke-width=\"");
+                push_f64_2(&mut out, *stroke_width);
+                out.push('"');
+                if *dashed {
+                    out.push_str(" stroke-dasharray=\"3 3\"");
+                }
+                push_clip(&mut out, clipped);
+                out.push_str("/>");
             }
             SceneOp::Path {
                 d,
@@ -151,17 +205,26 @@ pub fn to_svg_string_with_prefix(scene: &SceneIr, id_prefix: &str) -> String {
                 if d.is_empty() || !fill_opacity.is_finite() || !stroke_width.is_finite() {
                     continue;
                 }
-                let fill_val = escape_xml(&resolve_prefixed_paint(fill, id_prefix));
-                let stroke_val = escape_xml(&resolve_prefixed_paint(stroke, id_prefix));
-                let stroke_op_attr = match stroke.stroke_opacity() {
-                    "1" => String::new(),
-                    op_s => format!(" stroke-opacity=\"{op_s}\""),
-                };
-                let _ = write!(
-                    out,
-                    "<path d=\"{}\" fill=\"{fill_val}\" fill-opacity=\"{fill_opacity}\" stroke=\"{stroke_val}\"{stroke_op_attr} stroke-width=\"{stroke_width}\"{clip_attr}/>",
-                    escape_xml(d)
-                );
+                out.push_str("<path d=\"");
+                push_xml_escaped(&mut out, d);
+                out.push_str("\" fill=\"");
+                push_prefixed_paint(&mut out, fill, id_prefix);
+                out.push_str("\" fill-opacity=\"");
+                push_f64_2(&mut out, *fill_opacity);
+                out.push_str("\" stroke=\"");
+                push_prefixed_paint(&mut out, stroke, id_prefix);
+                out.push('"');
+                let op_s = stroke.stroke_opacity();
+                if op_s != "1" {
+                    out.push_str(" stroke-opacity=\"");
+                    out.push_str(op_s);
+                    out.push('"');
+                }
+                out.push_str(" stroke-width=\"");
+                push_f64_2(&mut out, *stroke_width);
+                out.push('"');
+                push_clip(&mut out, clipped);
+                out.push_str("/>");
             }
             SceneOp::Circle {
                 cx,
@@ -180,16 +243,30 @@ pub fn to_svg_string_with_prefix(scene: &SceneIr, id_prefix: &str) -> String {
                 {
                     continue;
                 }
-                let fill_val = escape_xml(&resolve_prefixed_paint(fill, id_prefix));
-                let stroke_val = escape_xml(&resolve_prefixed_paint(stroke, id_prefix));
-                let stroke_op_attr = match stroke.stroke_opacity() {
-                    "1" => String::new(),
-                    op_s => format!(" stroke-opacity=\"{op_s}\""),
-                };
-                let _ = write!(
-                    out,
-                    "<circle cx=\"{cx}\" cy=\"{cy}\" r=\"{r}\" fill=\"{fill_val}\" fill-opacity=\"{fill_opacity}\" stroke=\"{stroke_val}\"{stroke_op_attr} stroke-width=\"{stroke_width}\"{clip_attr}/>"
-                );
+                out.push_str("<circle cx=\"");
+                push_f64_2(&mut out, *cx);
+                out.push_str("\" cy=\"");
+                push_f64_2(&mut out, *cy);
+                out.push_str("\" r=\"");
+                push_f64_2(&mut out, *r);
+                out.push_str("\" fill=\"");
+                push_prefixed_paint(&mut out, fill, id_prefix);
+                out.push_str("\" fill-opacity=\"");
+                push_f64_2(&mut out, *fill_opacity);
+                out.push_str("\" stroke=\"");
+                push_prefixed_paint(&mut out, stroke, id_prefix);
+                out.push('"');
+                let op_s = stroke.stroke_opacity();
+                if op_s != "1" {
+                    out.push_str(" stroke-opacity=\"");
+                    out.push_str(op_s);
+                    out.push('"');
+                }
+                out.push_str(" stroke-width=\"");
+                push_f64_2(&mut out, *stroke_width);
+                out.push('"');
+                push_clip(&mut out, clipped);
+                out.push_str("/>");
             }
             SceneOp::Text {
                 x,
@@ -206,12 +283,21 @@ pub fn to_svg_string_with_prefix(scene: &SceneIr, id_prefix: &str) -> String {
                     TextKind::Value => ("0.92", "11", "600"),
                     TextKind::Kpi => ("1.0", "24", "700"),
                 };
-                let _ = write!(
-                    out,
-                    "<text x=\"{x}\" y=\"{y}\" text-anchor=\"{}\" fill=\"currentColor\" fill-opacity=\"{opacity}\" font-size=\"{size}\" font-weight=\"{weight}\">{}</text>",
-                    align.svg_anchor(),
-                    escape_xml(text)
-                );
+                out.push_str("<text x=\"");
+                push_f64_2(&mut out, *x);
+                out.push_str("\" y=\"");
+                push_f64_2(&mut out, *y);
+                out.push_str("\" text-anchor=\"");
+                out.push_str(align.svg_anchor());
+                out.push_str("\" fill=\"currentColor\" fill-opacity=\"");
+                out.push_str(opacity);
+                out.push_str("\" font-size=\"");
+                out.push_str(size);
+                out.push_str("\" font-weight=\"");
+                out.push_str(weight);
+                out.push_str("\">");
+                push_xml_escaped(&mut out, text);
+                out.push_str("</text>");
             }
         }
     }
@@ -237,13 +323,13 @@ pub fn to_csv_string(scene: &SceneIr) -> String {
     } else {
         for r in &first.rows {
             out.push(',');
-            out.push_str(&escape_csv_field(&r.name));
+            push_csv_escaped(&mut out, &r.name);
         }
     }
     out.push('\n');
 
     for b in &scene.hit_buckets {
-        out.push_str(&escape_csv_field(&b.label));
+        push_csv_escaped(&mut out, &b.label);
         for r in &b.rows {
             out.push(',');
             if r.raw.is_finite() {
@@ -259,6 +345,7 @@ pub fn to_csv_string(scene: &SceneIr) -> String {
 mod tests {
     use std::sync::Arc;
 
+    use crate::data::YAxisSide;
     use crate::scene::ir::{
         HitBucket, HitMode, LinearGradientDef, PlotBox, SceneStats, TextAlign, TooltipRow,
     };
@@ -284,7 +371,7 @@ mod tests {
             ops: vec![
                 SceneOp::Path {
                     d: "M40 170 L360 20 L360 170 Z".to_string(),
-                    fill: Paint::Gradient("area-0".to_string()),
+                    fill: Paint::gradient("area-0"),
                     fill_opacity: 1.0,
                     stroke: Paint::Grid,
                     stroke_width: 1.0,
@@ -293,14 +380,14 @@ mod tests {
                     d: String::new(),
                     fill: Paint::None,
                     fill_opacity: 1.0,
-                    stroke: Paint::Color("#ff0000".to_string()),
+                    stroke: Paint::color("#ff0000"),
                     stroke_width: 2.0,
                 },
                 SceneOp::Circle {
                     cx: 120.0,
                     cy: 80.0,
                     r: 4.0,
-                    fill: Paint::Color("#22c55e".to_string()),
+                    fill: Paint::color("#22c55e"),
                     fill_opacity: 0.9,
                     stroke: Paint::GridStrong,
                     stroke_width: 1.5,
@@ -341,6 +428,7 @@ mod tests {
                             value: None,
                             px: None,
                             py: None,
+                            y_axis: YAxisSide::Left,
                         },
                         TooltipRow {
                             name: Arc::from("Costs"),
@@ -349,6 +437,7 @@ mod tests {
                             value: None,
                             px: None,
                             py: None,
+                            y_axis: YAxisSide::Left,
                         },
                     ],
                 },
@@ -370,6 +459,7 @@ mod tests {
                             value: None,
                             px: None,
                             py: None,
+                            y_axis: YAxisSide::Left,
                         },
                         TooltipRow {
                             name: Arc::from("Costs"),
@@ -378,6 +468,7 @@ mod tests {
                             value: None,
                             px: None,
                             py: None,
+                            y_axis: YAxisSide::Left,
                         },
                     ],
                 },
@@ -385,6 +476,10 @@ mod tests {
             hit_mode: HitMode::CartesianX,
             stats: SceneStats::default(),
             formatter: None,
+            y2_formatter: None,
+            x_scale: None,
+            y_scale: None,
+            y2_scale: None,
             clip_marks: true,
         }
         .finalize_stats()

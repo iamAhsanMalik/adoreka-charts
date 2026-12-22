@@ -51,7 +51,7 @@ impl GeoLocation {
 }
 
 /// Logistics / freight transport mode for great-circle route transit estimation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum RouteMode {
@@ -274,6 +274,34 @@ fn point_in_ring_bbox_area(lon: f64, lat: f64, ring: &[(f32, f32)]) -> Option<f6
     }
 }
 
+/// Returns the [`COUNTRIES`] index containing `(lon, lat)` via ray-casting point-in-polygon
+/// detection (smallest bounding-box ring wins for enclaves like Lesotho inside South Africa).
+/// Returns `None` over open water or for non-finite coordinates.
+pub fn country_index_at_lon_lat(lon: f64, lat: f64) -> Option<usize> {
+    if !lon.is_finite() || !lat.is_finite() {
+        return None;
+    }
+    let lon = wrap_dlon(lon);
+    let lat = lat.clamp(-90.0, 90.0);
+
+    let mut best_inside: Option<(usize, f64)> = None;
+    for (idx, c) in COUNTRIES.iter().enumerate() {
+        for ring in c.rings {
+            if let Some(area) = point_in_ring_bbox_area(lon, lat, ring)
+                && best_inside.is_none_or(|(_, best_area)| area < best_area)
+            {
+                best_inside = Some((idx, area));
+            }
+        }
+    }
+    best_inside.map(|(idx, _)| idx)
+}
+
+/// Returns the Natural Earth country name containing `(lon, lat)`, or `None` over open water.
+pub fn country_at_lon_lat(lon: f64, lat: f64) -> Option<&'static str> {
+    country_index_at_lon_lat(lon, lat).map(|idx| COUNTRIES[idx].name)
+}
+
 /// Resolves the country containing `(lon, lat)` via point-in-polygon ray-casting (returning
 /// `0.0` km distance for interior hits), or falls back to the nearest Natural Earth coastline
 /// vertex by exact geodesic Haversine distance when `(lon, lat)` lies over open water or in a
@@ -286,18 +314,8 @@ pub fn nearest_country(lon: f64, lat: f64) -> Option<(&'static str, f64)> {
     let lat = lat.clamp(-90.0, 90.0);
 
     // 1. Interior point-in-polygon check (smallest containing ring wins for enclaves).
-    let mut best_inside: Option<(&'static str, f64)> = None;
-    for c in COUNTRIES {
-        for ring in c.rings {
-            if let Some(area) = point_in_ring_bbox_area(lon, lat, ring)
-                && best_inside.is_none_or(|(_, best_area)| area < best_area)
-            {
-                best_inside = Some((c.name, area));
-            }
-        }
-    }
-    if let Some((name, _)) = best_inside {
-        return Some((name, 0.0));
+    if let Some(idx) = country_index_at_lon_lat(lon, lat) {
+        return Some((COUNTRIES[idx].name, 0.0));
     }
 
     // 2. Ocean / border-gap fallback: maximize spherical unit-vector dot product

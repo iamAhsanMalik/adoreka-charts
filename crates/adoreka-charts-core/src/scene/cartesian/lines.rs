@@ -55,6 +55,7 @@ pub(super) fn render_lines_areas_scatter(
                     value: Some("—".into()),
                     px: Some(px),
                     py: None,
+                    y_axis: side,
                 });
                 continue;
             }
@@ -71,6 +72,7 @@ pub(super) fn render_lines_areas_scatter(
                     value: Some("—".into()),
                     px: Some(px),
                     py: None,
+                    y_axis: side,
                 });
                 continue;
             }
@@ -122,6 +124,7 @@ pub(super) fn render_lines_areas_scatter(
                     value: Some("—".into()),
                     px: Some(px),
                     py: None,
+                    y_axis: side,
                 });
             } else {
                 let custom_val = if ctx.is_expanded {
@@ -132,7 +135,7 @@ pub(super) fn render_lines_areas_scatter(
                     };
                     Some(format!("{pct}%"))
                 } else {
-                    ctx.custom_for_side(side, raw_in)
+                    None
                 };
                 bucket.rows.push(TooltipRow {
                     name: Arc::clone(&s.name),
@@ -141,6 +144,7 @@ pub(super) fn render_lines_areas_scatter(
                     value: custom_val,
                     px: Some(px),
                     py: Some(py),
+                    y_axis: side,
                 });
             }
         }
@@ -149,15 +153,16 @@ pub(super) fn render_lines_areas_scatter(
             let band_d = build_area_band_path(&top_pts, &bot_pts, ctx.cfg.curve);
             if !band_d.is_empty() {
                 let gid = format!("dx-grad-{}-{}", ctx.cfg.kind.as_str(), si);
+                let gid_arc: Arc<str> = Arc::from(gid.as_str());
                 gradients.push(LinearGradientDef {
-                    id: gid.clone(),
+                    id: gid,
                     color: s.color.to_string(),
                     top_opacity: if ctx.is_stacked_area { 0.5 } else { 0.36 },
                     bot_opacity: 0.02,
                 });
                 ops.push(SceneOp::Path {
                     d: band_d,
-                    fill: Paint::Gradient(gid),
+                    fill: Paint::Gradient(gid_arc),
                     fill_opacity: 1.0,
                     stroke: Paint::None,
                     stroke_width: 0.0,
@@ -171,7 +176,7 @@ pub(super) fn render_lines_areas_scatter(
                     d: curve_d,
                     fill: Paint::None,
                     fill_opacity: 1.0,
-                    stroke: Paint::Color(s.color.to_string()),
+                    stroke: Paint::Color(Arc::clone(&s.color)),
                     stroke_width: if ctx.is_spark { 2.0 } else { 2.3 },
                 });
             }
@@ -189,7 +194,7 @@ pub(super) fn render_lines_areas_scatter(
                     } else {
                         3.8
                     },
-                    fill: Paint::Color(s.color.to_string()),
+                    fill: Paint::Color(Arc::clone(&s.color)),
                     fill_opacity: if ctx.cfg.kind == ChartKind::Scatter {
                         0.88
                     } else {

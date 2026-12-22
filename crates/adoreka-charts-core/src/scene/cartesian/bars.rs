@@ -52,7 +52,7 @@ pub(super) fn render_bars(
                 if !d.is_empty() {
                     ops.push(SceneOp::Path {
                         d,
-                        fill: Paint::Color(col_arc.to_string()),
+                        fill: Paint::Color(Arc::clone(&col_arc)),
                         fill_opacity: 1.0,
                         stroke: Paint::None,
                         stroke_width: 0.0,
@@ -83,6 +83,7 @@ pub(super) fn render_bars(
                     value: Some(txt),
                     px: Some(ctx.x_at(i)),
                     py: Some(y_val),
+                    y_axis: s.y_axis,
                 });
             }
         }
@@ -141,7 +142,7 @@ pub(super) fn render_bars(
                 if v.abs() > 1e-12 && !d.is_empty() {
                     ops.push(SceneOp::Path {
                         d,
-                        fill: Paint::Color(s.color.to_string()),
+                        fill: Paint::Color(Arc::clone(&s.color)),
                         fill_opacity: 1.0,
                         stroke: Paint::None,
                         stroke_width: 0.0,
@@ -151,9 +152,10 @@ pub(super) fn render_bars(
                     name: Arc::clone(&s.name),
                     color: Arc::clone(&s.color),
                     raw: v,
-                    value: ctx.cfg.y_formatter.as_ref().map(|f| f.format(v)),
+                    value: None,
                     px: Some(ctx.x_at(i)),
                     py: Some(py_anchor),
+                    y_axis: s.y_axis,
                 });
             }
             if ctx.cfg.show_labels && pos_acc > 0.0 {
@@ -204,7 +206,7 @@ pub(super) fn render_bars(
                 if !d.is_empty() {
                     ops.push(SceneOp::Path {
                         d,
-                        fill: Paint::Color(s.color.to_string()),
+                        fill: Paint::Color(Arc::clone(&s.color)),
                         fill_opacity: 1.0,
                         stroke: Paint::None,
                         stroke_width: 0.0,
@@ -228,9 +230,10 @@ pub(super) fn render_bars(
                     name: Arc::clone(&s.name),
                     color: Arc::clone(&s.color),
                     raw: v,
-                    value: ctx.custom_for_side(side, v),
+                    value: None,
                     px: Some(x + bar_w * 0.5),
                     py: Some(y),
+                    y_axis: side,
                 });
             }
         }

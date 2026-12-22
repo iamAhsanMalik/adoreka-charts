@@ -1,6 +1,6 @@
 //! SVG path builders for rectangular bands, rounded vertical/horizontal bars, and annular arcs.
 
-use super::fmt::push_xy_2;
+use super::fmt::{push_f64_2, push_xy_2};
 
 /// Generates a closed rectangular SVG path spanning `(x, y_top)` to `(x + w, y_bot)`.
 /// Returns an empty string for non-finite inputs or sub-half-pixel dimensions.
@@ -121,17 +121,34 @@ pub fn donut_arc_path(
     let x2 = cx + outer_r * e_cos;
     let y2 = cy + outer_r * e_sin;
 
+    let mut d = String::with_capacity(112);
     if inner_r <= 0.5 {
-        format!(
-            "M{cx:.2} {cy:.2} L{x1:.2} {y1:.2} A{outer_r:.2} {outer_r:.2} 0 {large} 1 {x2:.2} {y2:.2} Z"
-        )
+        push_xy_2(&mut d, "M", cx, cy);
+        push_xy_2(&mut d, " L", x1, y1);
+        push_xy_2(&mut d, " A", outer_r, outer_r);
+        d.push_str(if large == 1 { " 0 1 1 " } else { " 0 0 1 " });
+        push_f64_2(&mut d, x2);
+        d.push(' ');
+        push_f64_2(&mut d, y2);
+        d.push_str(" Z");
     } else {
         let ix1 = cx + inner_r * e_cos;
         let iy1 = cy + inner_r * e_sin;
         let ix2 = cx + inner_r * s_cos;
         let iy2 = cy + inner_r * s_sin;
-        format!(
-            "M{x1:.2} {y1:.2} A{outer_r:.2} {outer_r:.2} 0 {large} 1 {x2:.2} {y2:.2} L{ix1:.2} {iy1:.2} A{inner_r:.2} {inner_r:.2} 0 {large} 0 {ix2:.2} {iy2:.2} Z"
-        )
+        push_xy_2(&mut d, "M", x1, y1);
+        push_xy_2(&mut d, " A", outer_r, outer_r);
+        d.push_str(if large == 1 { " 0 1 1 " } else { " 0 0 1 " });
+        push_f64_2(&mut d, x2);
+        d.push(' ');
+        push_f64_2(&mut d, y2);
+        push_xy_2(&mut d, " L", ix1, iy1);
+        push_xy_2(&mut d, " A", inner_r, inner_r);
+        d.push_str(if large == 1 { " 0 1 0 " } else { " 0 0 0 " });
+        push_f64_2(&mut d, ix2);
+        d.push(' ');
+        push_f64_2(&mut d, iy2);
+        d.push_str(" Z");
     }
+    d
 }
