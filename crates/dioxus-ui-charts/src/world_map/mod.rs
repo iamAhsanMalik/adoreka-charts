@@ -6,6 +6,7 @@
 //! - Click-anywhere support: country clicks resolve full static [`CountryInfo`] (flag, ISO-2/3,
 //!   capital, continent/subregion, currency, dial code, UTC offset, area km², coordinates +
 //!   extensible `custom_metadata`); ocean clicks unproject `(lon, lat)` + nearest country
+//! - Respects `prefers-reduced-motion: reduce` on 3D Globe auto-rotation
 //! - Fully flexible headless placement: users choose where and which fields to display via
 //!   `world_map::CountryCard`, `world_map::Controls`, `world_map::Legend`, or custom `use_world_map()` UI.
 
@@ -217,6 +218,13 @@ pub fn Root(
             if !active {
                 return;
             }
+            let reduced_motion = web_sys::window()
+                .and_then(|w| w.match_media("(prefers-reduced-motion: reduce)").ok())
+                .flatten()
+                .is_some_and(|mql| mql.matches());
+            if reduced_motion {
+                return;
+            }
             loop {
                 gloo_timers::future::TimeoutFuture::new(50).await;
                 if !*rotate.peek()
@@ -417,7 +425,7 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
             svg {
                 "data-world-map-canvas": "",
                 tabindex: "0",
-                role: "img",
+                role: "group",
                 "aria-roledescription": "interactive world map",
                 "aria-label": "Interactive 177-country geospatial world map. Drag to rotate, scroll to zoom, click any country or ocean point to inspect, or use arrow keys.",
                 view_box: "{view_box}",

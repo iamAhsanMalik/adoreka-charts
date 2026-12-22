@@ -298,7 +298,7 @@ static COUNTRY_META_TABLE: &[CountryMeta] = &[
     CountryMeta { name: "Iraq", iso2: "IQ", iso3: "IRQ", capital: "Baghdad", continent: Continent::Asia, subregion: "Western Asia", currency_code: "IQD", currency_symbol: "ع.د", dial_code: "+964", utc_offset: "UTC+03:00", area_km2: 438_317 },
     CountryMeta { name: "Israel", iso2: "IL", iso3: "ISR", capital: "Jerusalem", continent: Continent::Asia, subregion: "Western Asia", currency_code: "ILS", currency_symbol: "₪", dial_code: "+972", utc_offset: "UTC+02:00", area_km2: 20_770 },
     CountryMeta { name: "Japan", iso2: "JP", iso3: "JPN", capital: "Tokyo", continent: Continent::Asia, subregion: "Eastern Asia", currency_code: "JPY", currency_symbol: "¥", dial_code: "+81", utc_offset: "UTC+09:00", area_km2: 377_975 },
-    CountryMeta { name: "Jordan", iso2: "JO", iso3: "JOR", capital: "Amman", continent: Continent::Asia, subregion: "Western Asia", currency_code: "JOD", currency_symbol: "د.ا", dial_code: "+962", utc_offset: "UTC+02:00", area_km2: 89_342 },
+    CountryMeta { name: "Jordan", iso2: "JO", iso3: "JOR", capital: "Amman", continent: Continent::Asia, subregion: "Western Asia", currency_code: "JOD", currency_symbol: "د.ا", dial_code: "+962", utc_offset: "UTC+03:00", area_km2: 89_342 },
     CountryMeta { name: "Kazakhstan", iso2: "KZ", iso3: "KAZ", capital: "Astana", continent: Continent::Asia, subregion: "Central Asia", currency_code: "KZT", currency_symbol: "₸", dial_code: "+7", utc_offset: "UTC+05:00", area_km2: 2_724_900 },
     CountryMeta { name: "Kuwait", iso2: "KW", iso3: "KWT", capital: "Kuwait City", continent: Continent::Asia, subregion: "Western Asia", currency_code: "KWD", currency_symbol: "د.ك", dial_code: "+965", utc_offset: "UTC+03:00", area_km2: 17_818 },
     CountryMeta { name: "Kyrgyzstan", iso2: "KG", iso3: "KGZ", capital: "Bishkek", continent: Continent::Asia, subregion: "Central Asia", currency_code: "KGS", currency_symbol: "с", dial_code: "+996", utc_offset: "UTC+06:00", area_km2: 199_951 },
@@ -336,7 +336,7 @@ static COUNTRY_META_TABLE: &[CountryMeta] = &[
     CountryMeta { name: "Belarus", iso2: "BY", iso3: "BLR", capital: "Minsk", continent: Continent::Europe, subregion: "Eastern Europe", currency_code: "BYN", currency_symbol: "Br", dial_code: "+375", utc_offset: "UTC+03:00", area_km2: 207_600 },
     CountryMeta { name: "Belgium", iso2: "BE", iso3: "BEL", capital: "Brussels", continent: Continent::Europe, subregion: "Western Europe", currency_code: "EUR", currency_symbol: "€", dial_code: "+32", utc_offset: "UTC+01:00", area_km2: 30_528 },
     CountryMeta { name: "Bosnia and Herzegovina", iso2: "BA", iso3: "BIH", capital: "Sarajevo", continent: Continent::Europe, subregion: "Southern Europe", currency_code: "BAM", currency_symbol: "KM", dial_code: "+387", utc_offset: "UTC+01:00", area_km2: 51_209 },
-    CountryMeta { name: "Bulgaria", iso2: "BG", iso3: "BGR", capital: "Sofia", continent: Continent::Europe, subregion: "Eastern Europe", currency_code: "BGN", currency_symbol: "лв", dial_code: "+359", utc_offset: "UTC+02:00", area_km2: 110_879 },
+    CountryMeta { name: "Bulgaria", iso2: "BG", iso3: "BGR", capital: "Sofia", continent: Continent::Europe, subregion: "Eastern Europe", currency_code: "EUR", currency_symbol: "€", dial_code: "+359", utc_offset: "UTC+02:00", area_km2: 110_879 },
     CountryMeta { name: "Croatia", iso2: "HR", iso3: "HRV", capital: "Zagreb", continent: Continent::Europe, subregion: "Southern Europe", currency_code: "EUR", currency_symbol: "€", dial_code: "+385", utc_offset: "UTC+01:00", area_km2: 56_594 },
     CountryMeta { name: "Czechia", iso2: "CZ", iso3: "CZE", capital: "Prague", continent: Continent::Europe, subregion: "Central Europe", currency_code: "CZK", currency_symbol: "Kč", dial_code: "+420", utc_offset: "UTC+01:00", area_km2: 78_871 },
     CountryMeta { name: "Denmark", iso2: "DK", iso3: "DNK", capital: "Copenhagen", continent: Continent::Europe, subregion: "Northern Europe", currency_code: "DKK", currency_symbol: "kr", dial_code: "+45", utc_offset: "UTC+01:00", area_km2: 43_094 },
@@ -422,7 +422,7 @@ static COUNTRY_META_TABLE: &[CountryMeta] = &[
     CountryMeta { name: "Uganda", iso2: "UG", iso3: "UGA", capital: "Kampala", continent: Continent::Africa, subregion: "Eastern Africa", currency_code: "UGX", currency_symbol: "USh", dial_code: "+256", utc_offset: "UTC+03:00", area_km2: 241_550 },
     CountryMeta { name: "Western Sahara", iso2: "EH", iso3: "ESH", capital: "Laayoune", continent: Continent::Africa, subregion: "Northern Africa", currency_code: "MAD", currency_symbol: "د.م.", dial_code: "+212", utc_offset: "UTC+01:00", area_km2: 266_000 },
     CountryMeta { name: "Zambia", iso2: "ZM", iso3: "ZMB", capital: "Lusaka", continent: Continent::Africa, subregion: "Southern Africa", currency_code: "ZMW", currency_symbol: "ZK", dial_code: "+260", utc_offset: "UTC+02:00", area_km2: 752_618 },
-    CountryMeta { name: "Zimbabwe", iso2: "ZW", iso3: "ZWE", capital: "Harare", continent: Continent::Africa, subregion: "Southern Africa", currency_code: "ZWL", currency_symbol: "$", dial_code: "+263", utc_offset: "UTC+02:00", area_km2: 390_757 },
+    CountryMeta { name: "Zimbabwe", iso2: "ZW", iso3: "ZWE", capital: "Harare", continent: Continent::Africa, subregion: "Southern Africa", currency_code: "ZWG", currency_symbol: "ZiG", dial_code: "+263", utc_offset: "UTC+02:00", area_km2: 390_757 },
 
     // North America
     CountryMeta { name: "Bahamas", iso2: "BS", iso3: "BHS", capital: "Nassau", continent: Continent::NorthAmerica, subregion: "Caribbean", currency_code: "BSD", currency_symbol: "$", dial_code: "+1", utc_offset: "UTC-05:00", area_km2: 13_878 },
@@ -453,7 +453,7 @@ static COUNTRY_META_TABLE: &[CountryMeta] = &[
     CountryMeta { name: "Ecuador", iso2: "EC", iso3: "ECU", capital: "Quito", continent: Continent::SouthAmerica, subregion: "South America", currency_code: "USD", currency_symbol: "$", dial_code: "+593", utc_offset: "UTC-05:00", area_km2: 283_561 },
     CountryMeta { name: "Falkland Islands", iso2: "FK", iso3: "FLK", capital: "Stanley", continent: Continent::SouthAmerica, subregion: "South America", currency_code: "FKP", currency_symbol: "£", dial_code: "+500", utc_offset: "UTC-03:00", area_km2: 12_173 },
     CountryMeta { name: "Guyana", iso2: "GY", iso3: "GUY", capital: "Georgetown", continent: Continent::SouthAmerica, subregion: "South America", currency_code: "GYD", currency_symbol: "$", dial_code: "+592", utc_offset: "UTC-04:00", area_km2: 214_969 },
-    CountryMeta { name: "Paraguay", iso2: "PY", iso3: "PRY", capital: "Asunción", continent: Continent::SouthAmerica, subregion: "South America", currency_code: "PYG", currency_symbol: "₲", dial_code: "+595", utc_offset: "UTC-04:00", area_km2: 406_752 },
+    CountryMeta { name: "Paraguay", iso2: "PY", iso3: "PRY", capital: "Asunción", continent: Continent::SouthAmerica, subregion: "South America", currency_code: "PYG", currency_symbol: "₲", dial_code: "+595", utc_offset: "UTC-03:00", area_km2: 406_752 },
     CountryMeta { name: "Peru", iso2: "PE", iso3: "PER", capital: "Lima", continent: Continent::SouthAmerica, subregion: "South America", currency_code: "PEN", currency_symbol: "S/", dial_code: "+51", utc_offset: "UTC-05:00", area_km2: 1_285_216 },
     CountryMeta { name: "Suriname", iso2: "SR", iso3: "SUR", capital: "Paramaribo", continent: Continent::SouthAmerica, subregion: "South America", currency_code: "SRD", currency_symbol: "$", dial_code: "+597", utc_offset: "UTC-03:00", area_km2: 163_820 },
     CountryMeta { name: "Uruguay", iso2: "UY", iso3: "URY", capital: "Montevideo", continent: Continent::SouthAmerica, subregion: "South America", currency_code: "UYU", currency_symbol: "$U", dial_code: "+598", utc_offset: "UTC-03:00", area_km2: 176_215 },
@@ -588,6 +588,11 @@ mod tests {
         assert_eq!(br.dial_code, "+55");
         assert_eq!(br.continent, Continent::SouthAmerica);
         assert_eq!(br.custom_fields.len(), 1);
+
+        assert_eq!(country_meta("Jordan").unwrap().utc_offset, "UTC+03:00");
+        assert_eq!(country_meta("Paraguay").unwrap().utc_offset, "UTC-03:00");
+        assert_eq!(country_meta("Bulgaria").unwrap().currency_code, "EUR");
+        assert_eq!(country_meta("Zimbabwe").unwrap().currency_code, "ZWG");
     }
 
     #[test]
