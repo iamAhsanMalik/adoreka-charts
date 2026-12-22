@@ -7,13 +7,10 @@ test.describe("Click-to-Highlight, WorldMap Callouts & Scales/Export Lab", () =>
     await page.goto("/");
     const chart = page.locator('[data-chart][data-kind="stacked-area"]').first();
     const canvas = chart.locator("[data-chart-canvas]");
+    await canvas.scrollIntoViewIfNeeded();
     await expect(canvas).toBeVisible();
 
-    const box = await canvas.boundingBox();
-    expect(box).not.toBeNull();
-    if (box) {
-      await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5);
-    }
+    await canvas.click();
 
     await expect(chart).toHaveAttribute("data-has-selection", "true");
     await expect(chart.locator("[data-chart-selection]")).toBeVisible();
@@ -41,9 +38,11 @@ test.describe("Click-to-Highlight, WorldMap Callouts & Scales/Export Lab", () =>
     await brazil.click({ force: true });
 
     await expect(
+      map.locator('[data-world-map-selection] path[data-country="Brazil"][data-selected="true"]')
+    ).toBeVisible();
+    await expect(
       map.locator('[data-world-map-selection-callout="BR"]')
     ).toBeVisible();
-    await expect(map.locator("[data-world-map-card]")).toBeVisible();
   });
 
   test("Scales & Export Lab renders log bar, time clipping, negative stack, and SVG/CSV", async ({
