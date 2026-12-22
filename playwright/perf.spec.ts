@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("Browser Performance & Interaction Stress", () => {
-  test("measures desktop render, DOM complexity, and continuous pointer hover stability", async ({
+  test("verifies hover overlay isolation, rAF frame times, and DOM complexity on desktop", async ({
     page,
     browserName,
   }) => {
@@ -34,7 +34,29 @@ test.describe("Browser Performance & Interaction Stress", () => {
       };
     });
 
-    // Sweep pointer across the stacked-area chart (20 steps) and verify tooltip responsiveness
+    // Tag static <g data-chart-scene> DOM node to prove hover never replaces/re-renders it
+    await page.evaluate(() => {
+      const sceneEl = document.querySelector(
+        '[data-chart][data-kind="stacked-area"] [data-chart-scene]'
+      );
+      if (sceneEl) {
+        (window as unknown as { __sceneRef?: Element }).__sceneRef = sceneEl;
+      }
+      const frames: number[] = [];
+      let last = performance.now();
+      let active = true;
+      (window as unknown as { __stopRaf?: () => number[] }).__stopRaf = () => {
+        active = false;
+        return frames;
+      };
+      const tick = (now: number) => {
+        frames.push(now - last);
+        last = now;
+        if (active) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+
     const areaCanvas = page
       .locator('[data-chart][data-kind="stacked-area"] [data-chart-canvas]')
       .first();
@@ -51,9 +73,30 @@ test.describe("Browser Performance & Interaction Stress", () => {
     }
     const hoverSweepMs = Date.now() - hoverStart;
 
+    const rafStats = await page.evaluate(() => {
+      const sceneEl = document.querySelector(
+        '[data-chart][data-kind="stacked-area"] [data-chart-scene]'
+      );
+      const sameSceneNode =
+        sceneEl !== null &&
+        sceneEl === (window as unknown as { __sceneRef?: Element }).__sceneRef;
+      const frames =
+        (window as unknown as { __stopRaf?: () => number[] }).__stopRaf?.() ??
+        [];
+      const sorted = [...frames].sort((a, b) => a - b);
+      const p95 =
+        sorted.length > 0
+          ? Number(
+              sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))].toFixed(2)
+            )
+          : null;
+      return { sameSceneNode, sampleCount: frames.length, p95FrameMs: p95 };
+    });
+
     await page.mouse.move(2, 2);
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
+    expect(rafStats.sameSceneNode).toBe(true);
     expect(metrics.chartCount).toBeGreaterThanOrEqual(15);
     expect(metrics.svgDomNodes).toBeGreaterThan(0);
 
@@ -63,6 +106,7 @@ test.describe("Browser Performance & Interaction Stress", () => {
         browser: browserName,
         firstChartMs,
         hoverSweep20StepsMs: hoverSweepMs,
+        p95FrameMs: rafStats.p95FrameMs ?? "unavailable",
         chartCount: metrics.chartCount,
         svgDomNodes: metrics.svgDomNodes,
         usedHeapMb: metrics.usedHeapMb ?? "unavailable",
@@ -70,7 +114,7 @@ test.describe("Browser Performance & Interaction Stress", () => {
     });
   });
 
-  test("runs interactive Performance Lab scenarios (1K, 100K LTTB, 4-chart grid, JSON/CSV export)", async ({
+  test("runs Perf Lab scenarios (1K, 100K LTTB, 10-chart dashboard, live stream, remount, JSON/CSV)", async ({
     page,
   }) => {
     const consoleErrors: string[] = [];
@@ -89,11 +133,11 @@ test.describe("Browser Performance & Interaction Stress", () => {
     await page.getByTestId("perf-run").click();
     await expect(page.getByTestId("perf-results-table")).toBeVisible();
 
-    // Scenario C: 100K points with LTTB downsampling + 4 simultaneous charts
+    // Scenario C + E: 100K points (LTTB 200) + 10 simultaneous charts
     await page.getByTestId("perf-size-100000").click();
-    await page.getByTestId("perf-charts-4").click();
+    await page.getByTestId("perf-charts-10").click();
     await page.getByTestId("perf-run").click();
-    await expect(page.locator("[data-perf-stage] [data-chart]")).toHaveCount(4);
+    await expect(page.locator("[data-perf-stage] [data-chart]")).toHaveCount(10);
 
     // Verify JSON and CSV export outputs contain real recorded runs
     await expect(page.getByTestId("perf-export-output")).toContainText(
@@ -104,9 +148,24 @@ test.describe("Browser Performance & Interaction Stress", () => {
       "run_id,chart_kind,input_points"
     );
 
+    // Scenario F: Live streaming start/stop cleanly
+    await page.getByTestId("perf-charts-1").click();
+    await page.getByTestId("perf-size-1000").click();
+    await page.getByTestId("perf-stream").click();
+    await expect(page.getByTestId("perf-stream")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    await page.waitForTimeout(300);
+    await page.getByTestId("perf-stream").click();
+    await expect(page.getByTestId("perf-stream")).toHaveAttribute(
+      "aria-pressed",
+      "false"
+    );
+
     // Scenario H: remount stability
     await page.getByTestId("perf-remount").click();
-    await expect(page.locator("[data-perf-stage] [data-chart]")).toHaveCount(4);
+    await expect(page.locator("[data-perf-stage] [data-chart]")).toHaveCount(1);
 
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);

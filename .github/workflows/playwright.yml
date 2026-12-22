@@ -60,7 +60,7 @@ jobs:
         run: |
           cd ./preview
           dx bundle --web --release
-      - name: Stage static preview bundle
+      - name: Stage static preview bundle & record WASM/JS sizes
         run: |
           PUBLIC_DIR=$(find target preview/target -type f -path '*/web/public/index.html' -printf '%h\n' 2>/dev/null | head -n 1)
           if [ -z "$PUBLIC_DIR" ]; then
@@ -69,6 +69,17 @@ jobs:
           fi
           mkdir -p dist-preview
           cp -r "$PUBLIC_DIR"/. dist-preview/
+          {
+            echo "## Preview Web Bundle Sizes"
+            echo ""
+            echo "| Asset | Raw (KB) | Gzip (KB) |"
+            echo "|---|---:|---:|"
+            find dist-preview -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.css' \) | sort | while read -r f; do
+              raw=$(stat -c%s "$f")
+              gz=$(gzip -c "$f" | wc -c)
+              awk -v name="${f#dist-preview/}" -v r="$raw" -v g="$gz" 'BEGIN { printf "| `%s` | %.1f | %.1f |\n", name, r/1024, g/1024 }'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: preview-web-dist

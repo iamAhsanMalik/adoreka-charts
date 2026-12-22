@@ -30,6 +30,9 @@ codegen-units = 1
 strip = false
 incremental = false
 
+[profile.release.package.adoreka-charts]
+opt-level = 3
+
 [profile.dev]
 debug = 0
 

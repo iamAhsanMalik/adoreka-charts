@@ -3,7 +3,8 @@ use std::hint::black_box;
 
 use adoreka_charts::{
     Candle, ChartKind, ChartSeries, CurveKind, DataPoint, SceneConfig, build_area_band_path,
-    build_chart_scene, build_curve_path, hit_test_scene_index, lttb_downsample,
+    build_chart_scene, build_curve_path, compute_tooltip_analytics, hit_test_scene_index,
+    lttb_downsample,
 };
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 
@@ -110,7 +111,7 @@ fn bench_curve_and_band_paths(c: &mut Criterion) {
     group.finish();
 }
 
-fn bench_hit_test(c: &mut Criterion) {
+fn bench_hit_test_and_analytics(c: &mut Criterion) {
     let mut group = c.benchmark_group("hit_test_scene_index");
     let hidden = BTreeSet::new();
 
@@ -129,6 +130,23 @@ fn bench_hit_test(c: &mut Criterion) {
         });
     }
     group.finish();
+
+    let mut agroup = c.benchmark_group("tooltip_analytics");
+    for &size in &[1_000usize, 10_000, 100_000] {
+        let series = vec![ChartSeries::new("Metric", synthetic_points(size))];
+        let cfg = SceneConfig {
+            kind: ChartKind::Line,
+            curve: CurveKind::Linear,
+            show_labels: false,
+            ..SceneConfig::default()
+        };
+        let scene = build_chart_scene(&series, &[], &hidden, &cfg);
+        let mid_bucket = &scene.hit_buckets[size / 2];
+        agroup.bench_with_input(BenchmarkId::from_parameter(size), &scene, |b, sc| {
+            b.iter(|| compute_tooltip_analytics(black_box(sc), black_box(mid_bucket)));
+        });
+    }
+    agroup.finish();
 }
 
 criterion_group!(
@@ -136,6 +154,6 @@ criterion_group!(
     bench_lttb_downsample,
     bench_scene_compilation,
     bench_curve_and_band_paths,
-    bench_hit_test
+    bench_hit_test_and_analytics
 );
 criterion_main!(benches);
