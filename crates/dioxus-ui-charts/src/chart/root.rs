@@ -38,13 +38,13 @@ pub fn SyncGroup(#[props(default = true)] enabled: ReadSignal<bool>, children: E
 /// directly by `ReadSignal` props (zero render-time `Signal::set` mutations) so pointer hover
 /// and keyboard navigation never recompute or deep-clone chart geometry.
 ///
-/// Note: `renderer` and `canvas_threshold` are accepted for forward compatibility;
-/// the active universal rendering backend is currently SVG (`"svg"`).
+/// Supports `RendererMode::Auto` (switches to HTML5 Canvas2D on `wasm32` at `canvas_threshold`),
+/// `RendererMode::Svg`, and `RendererMode::Canvas` (with automatic SVG fallback on SSR/Desktop/Blitz).
 #[component]
 pub fn Root(
     #[props(default)] kind: ReadSignal<ChartKind>,
-    #[props(default)] renderer: RendererMode,
-    #[props(default = 1500)] canvas_threshold: usize,
+    #[props(default)] renderer: ReadSignal<RendererMode>,
+    #[props(default = 1500usize)] canvas_threshold: ReadSignal<usize>,
     #[props(default)] curve: ReadSignal<CurveKind>,
     #[props(default)] series: ReadSignal<Vec<ChartSeries>>,
     #[props(default)] candles: ReadSignal<Vec<Candle>>,
@@ -68,13 +68,9 @@ pub fn Root(
     #[props(default)] class: String,
     children: Element,
 ) -> Element {
-    let _ = (renderer, canvas_threshold);
     let hidden_series = use_signal(BTreeSet::<String>::new);
     let hover_state = use_signal(|| None::<HoverState>);
     let sync = try_use_context::<ChartSyncContext>();
-
-    // SVG is the active universal backend across Web, Desktop, Mobile, SSR & Blitz.
-    let renderer_label = "svg";
 
     let scene = use_memo(move || {
         let pal = palette.read();
@@ -110,10 +106,11 @@ pub fn Root(
         ))
     });
 
-    use_context_provider(|| ChartContext {
+    let ctx = use_context_provider(|| ChartContext {
         kind,
         curve,
-        renderer_label,
+        renderer,
+        canvas_threshold,
         scene,
         series,
         hidden_series,
@@ -125,6 +122,8 @@ pub fn Root(
         show_callouts,
         sync,
     });
+
+    let renderer_label = ctx.active_renderer();
 
     rsx! {
         figure {

@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use adoreka_charts::{
-    ChartKind, ChartSeries, CurveKind, SceneIr, TooltipAnalytics, TooltipIndicator, TooltipMode,
-    compute_tooltip_analytics,
+    ChartKind, ChartSeries, CurveKind, RendererMode, SceneIr, TooltipAnalytics, TooltipIndicator,
+    TooltipMode, compute_tooltip_analytics,
 };
 use dioxus::prelude::*;
 
@@ -38,8 +38,10 @@ pub struct ChartContext {
     pub kind: ReadSignal<ChartKind>,
     /// Active line/area curve interpolation mode.
     pub curve: ReadSignal<CurveKind>,
-    /// Active rendering backend label (`"svg"`).
-    pub renderer_label: &'static str,
+    /// Requested rendering backend (`Auto`, `Svg`, or `Canvas`).
+    pub renderer: ReadSignal<RendererMode>,
+    /// Point/bucket threshold above which `RendererMode::Auto` switches to HTML5 Canvas2D on wasm32.
+    pub canvas_threshold: ReadSignal<usize>,
     /// Reference-counted memoized `SceneIr` (cloning the `Rc` on hot paths is O(1)).
     pub scene: Memo<Rc<SceneIr>>,
     /// Reactive series input signal.
@@ -63,6 +65,31 @@ pub struct ChartContext {
 }
 
 impl ChartContext {
+    /// Resolves the active renderer (`"canvas"` on wasm32 when `RendererMode::Canvas` or when
+    /// `RendererMode::Auto` exceeds `canvas_threshold`; `"svg"` everywhere else including SSR/Blitz).
+    pub fn active_renderer(&self) -> &'static str {
+        #[cfg(target_arch = "wasm32")]
+        {
+            match *self.renderer.read() {
+                RendererMode::Canvas => "canvas",
+                RendererMode::Svg => "svg",
+                RendererMode::Auto => {
+                    let threshold = *self.canvas_threshold.read();
+                    if self.scene.read().hit_buckets.len() >= threshold {
+                        "canvas"
+                    } else {
+                        "svg"
+                    }
+                }
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (&self.renderer, &self.canvas_threshold);
+            "svg"
+        }
+    }
+
     /// Toggles series visibility while guaranteeing at least one series remains visible.
     pub fn toggle_series(&mut self, name: &str) {
         let current_names: BTreeSet<String> =
