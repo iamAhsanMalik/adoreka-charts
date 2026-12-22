@@ -67,6 +67,7 @@ impl ScaleDomain {
 /// X-axis scaling mode for Cartesian charts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[non_exhaustive]
 pub enum XScaleKind {
     /// Evenly spaced categorical buckets (default).
     #[default]
@@ -81,6 +82,7 @@ pub enum XScaleKind {
 /// Y-axis scaling mode for Cartesian charts.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[non_exhaustive]
 pub enum YScaleKind {
     #[default]
     Linear,
@@ -115,16 +117,19 @@ impl ReferenceLine {
         }
     }
 
+    #[must_use]
     pub fn with_label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
         self
     }
 
+    #[must_use]
     pub fn with_color(mut self, color: impl Into<String>) -> Self {
         self.color = Some(color.into());
         self
     }
 
+    #[must_use]
     pub fn solid(mut self) -> Self {
         self.dashed = false;
         self
@@ -153,16 +158,19 @@ impl ReferenceBand {
         }
     }
 
+    #[must_use]
     pub fn with_label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
         self
     }
 
+    #[must_use]
     pub fn with_color(mut self, color: impl Into<String>) -> Self {
         self.color = Some(color.into());
         self
     }
 
+    #[must_use]
     pub fn with_opacity(mut self, opacity: f64) -> Self {
         self.opacity = opacity.clamp(0.02, 0.85);
         self
@@ -205,6 +213,7 @@ impl PartialEq for ValueFormatter {
 
 /// Pure-Rust continuous or categorical axis scale mapping domain values to pixel coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum Scale {
     Category {
         count: usize,
