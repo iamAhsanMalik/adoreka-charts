@@ -37,6 +37,7 @@
 //! ```
 
 pub mod chart;
+mod viewbox;
 #[cfg(feature = "world-map")]
 pub mod world_map;
 
@@ -44,17 +45,19 @@ pub use adoreka_charts_core as core;
 
 pub mod prelude {
     pub use crate::chart::{
-        self, ChartBrushEvent, ChartContext, ChartSelectEvent, ChartSyncContext, HoverState,
-        export_scene_to_png_data_url, use_chart,
+        self, ChartBrushEvent, ChartContext, ChartHoverEvent, ChartSelectEvent, ChartSyncContext,
+        HoverBucketState, HoverState, export_scene_to_png_data_url, use_chart,
     };
     #[cfg(feature = "world-map")]
     pub use crate::world_map::{
-        self, CountryClickEvent, InspectorPlacement, MapClickEvent, WorldMapContext, use_world_map,
+        self, CountryClickEvent, HoveredMapTarget, InspectorPlacement, MapClickEvent,
+        WorldMapContext, use_world_map,
     };
     pub use adoreka_charts_core::data::{
         Candle, CategoricalSeries, CategoricalSeriesRef, ChartData, ChartKind, ChartSeries,
-        ColumnarError, CurveKind, DEFAULT_PALETTE, DataPoint, DownsampleMode, NumericSeries,
-        NumericSeriesRef, RendererMode, TooltipIndicator, TooltipMode, YAxisSide, format_number,
+        ColumnarError, CurveKind, DEFAULT_PALETTE, DataPoint, DownsampleMode, LabelSlice,
+        NumericSeries, NumericSeriesRef, RendererMode, TooltipIndicator, TooltipMode, YAxisSide,
+        format_number,
     };
     pub use adoreka_charts_core::scene::{
         ADAPTIVE_AUTO_THRESHOLD, HitBucket, HitMode, LinearGradientDef, Paint, PeakCallout,
@@ -68,9 +71,10 @@ pub mod prelude {
         COUNTRIES, Continent, CountryGeometry, CountryInfo, CountryMeta, GeoLocation, MapCamera,
         MapProjection, MapRoute, MapTheme, PinnedCountryCallout, PlacedCallout, ProjectedCountry,
         ProjectedPoint, ProjectedRoute, ProjectedWorldScene, RouteMode, WorldMapConfig,
-        build_world_map_scene_with_config, compass_direction, country_center, country_meta,
-        country_names, distance_km, distance_miles, distance_nautical_miles,
-        estimated_transit_hours, great_circle_arc, infer_continent, initial_bearing_deg,
-        iso2_to_flag, nearest_country, port_presets, resolve_country_info, unproject_point,
+        build_world_map_scene_with_config, compass_direction, country_at_lon_lat, country_center,
+        country_index_at_lon_lat, country_meta, country_names, distance_km, distance_miles,
+        distance_nautical_miles, estimated_transit_hours, great_circle_arc, infer_continent,
+        initial_bearing_deg, iso2_to_flag, nearest_country, port_presets, resolve_country_info,
+        unproject_point,
     };
 }

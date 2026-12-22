@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::data::ChartKind;
+use crate::data::{ChartKind, YAxisSide};
 use crate::math::{donut_arc_path, push_f64_2};
 
 use super::{
@@ -67,7 +67,7 @@ pub(crate) fn build_pie_donut_scene(
             if !d.is_empty() {
                 ops.push(SceneOp::Path {
                     d,
-                    fill: Paint::Color(color),
+                    fill: Paint::Color(Arc::clone(&col_arc)),
                     fill_opacity: 1.0,
                     stroke: Paint::Surface,
                     stroke_width: 2.0,
@@ -95,6 +95,7 @@ pub(crate) fn build_pie_donut_scene(
                 )),
                 px: None,
                 py: None,
+                y_axis: YAxisSide::Left,
             }],
         });
         angle += sweep;
@@ -134,6 +135,10 @@ pub(crate) fn build_pie_donut_scene(
         hit_mode: HitMode::PolarSlice,
         stats: SceneStats::default(),
         formatter: cfg.y_formatter.clone(),
+        y2_formatter: None,
+        x_scale: None,
+        y_scale: None,
+        y2_scale: None,
         clip_marks: false,
     }
 }
@@ -223,9 +228,10 @@ pub(crate) fn build_radar_scene(
                 name: Arc::clone(&s.name),
                 color: Arc::clone(&s.color),
                 raw: val,
-                value: cfg.y_formatter.as_ref().map(|f| f.format(val)),
+                value: None,
                 px: None,
                 py: None,
+                y_axis: YAxisSide::Left,
             });
         }
         hit_buckets.push(HitBucket {
@@ -256,9 +262,9 @@ pub(crate) fn build_radar_scene(
         if !poly.is_empty() {
             ops.push(SceneOp::Path {
                 d: poly,
-                fill: Paint::Color(s.color.to_string()),
+                fill: Paint::Color(Arc::clone(&s.color)),
                 fill_opacity: 0.22,
-                stroke: Paint::Color(s.color.to_string()),
+                stroke: Paint::Color(Arc::clone(&s.color)),
                 stroke_width: 2.0,
             });
         }
@@ -279,6 +285,10 @@ pub(crate) fn build_radar_scene(
         hit_mode: HitMode::PolarRadar,
         stats: SceneStats::default(),
         formatter: cfg.y_formatter.clone(),
+        y2_formatter: None,
+        x_scale: None,
+        y_scale: None,
+        y2_scale: None,
         clip_marks: false,
     }
 }
@@ -347,7 +357,7 @@ pub(crate) fn build_radial_bar_scene(
             if !val_d.is_empty() {
                 ops.push(SceneOp::Path {
                     d: val_d,
-                    fill: Paint::Color(col),
+                    fill: Paint::Color(Arc::clone(&col_arc)),
                     fill_opacity: 0.92,
                     stroke: Paint::None,
                     stroke_width: 0.0,
@@ -371,11 +381,12 @@ pub(crate) fn build_radial_bar_scene(
             primary_value: Some(v),
             rows: vec![TooltipRow {
                 name: Arc::clone(&s.name),
-                value: cfg.y_formatter.as_ref().map(|f| f.format(v)),
+                value: None,
                 raw: v,
                 color: col_arc,
                 px: Some(px),
                 py: Some(py),
+                y_axis: YAxisSide::Left,
             }],
         });
     }
@@ -414,6 +425,10 @@ pub(crate) fn build_radial_bar_scene(
         hit_mode: HitMode::PolarRing,
         stats: SceneStats::default(),
         formatter: cfg.y_formatter.clone(),
+        y2_formatter: None,
+        x_scale: None,
+        y_scale: None,
+        y2_scale: None,
         clip_marks: false,
     }
 }

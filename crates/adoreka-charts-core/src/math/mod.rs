@@ -10,7 +10,6 @@ mod shapes;
 pub use curves::{build_area_band_path, build_curve_path};
 #[cfg(feature = "world-map")]
 pub(crate) use fmt::push_f64_1;
-#[cfg(feature = "polar")]
 pub(crate) use fmt::push_f64_2;
 pub use lttb::{
     lttb_downsample, lttb_downsample_by, lttb_downsample_indices, lttb_downsample_multi, nice_ticks,

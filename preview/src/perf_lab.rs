@@ -236,12 +236,9 @@ pub fn PerfLabView() -> Element {
         let generated = generate_numeric_series(pts, sc, 0.0);
         let t1 = now_ms();
 
-        let cfg = SceneConfig {
-            kind,
-            max_points: effective_cap,
-            show_labels: false,
-            ..SceneConfig::default()
-        };
+        let cfg = SceneConfig::new(kind)
+            .with_max_points(effective_cap)
+            .with_show_labels(false);
         let hidden = BTreeSet::new();
         let refs: Vec<NumericSeriesRef<'_>> = generated.iter().map(|s| s.as_ref()).collect();
         let c0 = now_ms();

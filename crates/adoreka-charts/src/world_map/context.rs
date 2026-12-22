@@ -1,5 +1,5 @@
-//! Reactive `WorldMapContext`, click event payloads, `InspectorPlacement`, camera helper,
-//! and `use_world_map()` hook.
+//! Reactive `WorldMapContext`, structured `HoveredMapTarget`, click event payloads,
+//! `InspectorPlacement`, camera helpers, and `use_world_map()` hook.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -9,6 +9,30 @@ use adoreka_charts_core::world_map::{
     ProjectedWorldScene, resolve_country_info,
 };
 use dioxus::prelude::*;
+
+/// Structured target describing what the user is currently hovering or focusing on the map.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum HoveredMapTarget {
+    /// A Natural Earth country polygon.
+    Country {
+        name: String,
+        iso2: String,
+        value: Option<f64>,
+    },
+    /// A great-circle SLERP route.
+    Route {
+        id: String,
+        label: String,
+        distance_km: f64,
+    },
+    /// A pinned country callout marker.
+    Callout {
+        name: String,
+        code: String,
+        primary_metric: String,
+    },
+}
 
 /// Event payload emitted when a user clicks any of the 177 countries on `world_map::Canvas`.
 #[derive(Debug, Clone, PartialEq)]
@@ -56,6 +80,8 @@ impl InspectorPlacement {
 /// `Legend`, `Tooltip`, and custom user components via [`use_world_map`].
 #[derive(Clone, Copy)]
 pub struct WorldMapContext {
+    /// Deterministic instance ID used to scope SVG `<defs>` gradient IDs and ARIA links.
+    pub surface_id: ReadSignal<String>,
     /// Active map projection (`MapProjection::Globe` or `MapProjection::Flat`).
     pub projection: Signal<MapProjection>,
     /// Active visual color theme (`MapTheme::AppleDark`, `AppleLight`, `Political`, `Atlas`, `Monochrome`).
@@ -66,6 +92,8 @@ pub struct WorldMapContext {
     pub show_country_on_hover: Signal<bool>,
     /// Whether the 3D Globe continuously rotates when idle (paused while dragging; off by default per WCAG 2.2.2).
     pub auto_rotate: Signal<bool>,
+    /// Whether plain mouse-wheel scrolling zooms the map (when `false`, requires Ctrl/Cmd + wheel).
+    pub wheel_zoom: ReadSignal<bool>,
     /// Internal drag state used to pause auto-rotation during pointer drags.
     pub is_dragging: Signal<bool>,
     /// Reactive list of pinned countries rendered with collision-free callout arrows.
@@ -80,10 +108,18 @@ pub struct WorldMapContext {
     pub selected_country: Signal<Option<String>>,
     /// Last clicked map coordinate & nearest country (works on ocean clicks too).
     pub last_map_click: Signal<Option<MapClickEvent>>,
+    /// Structured hovered or keyboard-focused map target.
+    pub hovered_target: Signal<Option<HoveredMapTarget>>,
     /// Currently hovered or keyboard-selected country/region summary.
     pub hovered_region: Signal<Option<String>>,
     /// Viewport client coordinates `(x, y)` for cursor-following hover tooltips (`None` on keyboard focus).
     pub hover_client: Signal<Option<(f64, f64)>>,
+    /// Optional callback fired when hover target changes.
+    pub on_hover: Option<EventHandler<Option<HoveredMapTarget>>>,
+    /// Optional callback fired when camera changes via user interaction or controls.
+    pub on_camera_change: Option<EventHandler<MapCamera>>,
+    /// Optional callback fired when projection toggles.
+    pub on_projection_change: Option<EventHandler<MapProjection>>,
     /// Optional callback fired when a user clicks a country polygon.
     pub on_country_click: Option<EventHandler<CountryClickEvent>>,
     /// Optional callback fired when a user clicks anywhere on the map (land or ocean).
@@ -97,6 +133,54 @@ pub struct WorldMapContext {
 }
 
 impl WorldMapContext {
+    /// Updates `camera` and notifies `on_camera_change`.
+    pub fn set_camera(&mut self, cam: MapCamera) {
+        self.camera.set(cam);
+        if let Some(cb) = self.on_camera_change {
+            cb.call(cam);
+        }
+    }
+
+    /// Updates `projection` (with default camera framing) and notifies `on_projection_change`.
+    pub fn set_projection(&mut self, proj: MapProjection) {
+        self.projection.set(proj);
+        let cam = resolve_initial_camera(proj, MapCamera::default());
+        self.set_camera(cam);
+        if let Some(cb) = self.on_projection_change {
+            cb.call(proj);
+        }
+    }
+
+    /// Updates both formatted `hovered_region` and structured `hovered_target`, notifying `on_hover`.
+    pub fn set_hovered(
+        &mut self,
+        target: Option<HoveredMapTarget>,
+        label: Option<String>,
+        client: Option<(f64, f64)>,
+    ) {
+        let target_changed = *self.hovered_target.peek() != target;
+        if target_changed {
+            self.hovered_target.set(target.clone());
+            self.hovered_region.set(label);
+            if let Some(cb) = self.on_hover {
+                cb.call(target);
+            }
+        }
+        if *self.hover_client.peek() != client {
+            self.hover_client.set(client);
+        }
+    }
+
+    /// Clears hover state when active.
+    pub fn clear_hover(&mut self) {
+        if self.hovered_target.peek().is_some()
+            || self.hovered_region.peek().is_some()
+            || self.hover_client.peek().is_some()
+        {
+            self.set_hovered(None, None, None);
+        }
+    }
+
     /// Resolves full static + extensible [`CountryInfo`] for any Natural Earth country name.
     pub fn country_info(&self, name: &str) -> Option<CountryInfo> {
         let metric = self.country_values.read().get(name).copied();
@@ -126,7 +210,7 @@ impl WorldMapContext {
         self.last_map_click.set(None);
     }
 
-    /// Cycles through the built-in [`MapTheme`] presets (`AppleDark -> AppleLight -> Political -> Atlas -> Monochrome`).
+    /// Cycles through the built-in [`MapTheme`] presets.
     pub fn cycle_theme(&mut self) {
         let next = self.theme.peek().next();
         self.theme.set(next);
@@ -142,7 +226,7 @@ impl WorldMapContext {
         let mut cam = *self.camera.peek();
         cam.lon = ((lon + 180.0).rem_euclid(360.0)) - 180.0;
         cam.lat = lat.clamp(-55.0, 55.0);
-        self.camera.set(cam);
+        self.set_camera(cam);
     }
 
     /// Adjusts camera zoom by a multiplicative factor, clamped safely to `[0.6, 5.0]`.
@@ -153,14 +237,13 @@ impl WorldMapContext {
         let mut cam = *self.camera.peek();
         let cur = if cam.zoom.is_finite() { cam.zoom } else { 1.0 };
         cam.zoom = (cur * factor).clamp(0.6, 5.0);
-        self.camera.set(cam);
+        self.set_camera(cam);
     }
 
     /// Resets the camera to the default framing for the active projection.
     pub fn reset_view(&mut self) {
         let proj = *self.projection.peek();
-        self.camera
-            .set(resolve_initial_camera(proj, MapCamera::default()));
+        self.set_camera(resolve_initial_camera(proj, MapCamera::default()));
     }
 }
 

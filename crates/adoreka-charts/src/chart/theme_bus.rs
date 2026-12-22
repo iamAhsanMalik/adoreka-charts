@@ -1,5 +1,7 @@
 //! Shared single-instance browser theme & DPR observer bus across all mounted `chart::Canvas`
-//! components (prevents creating N duplicate `MutationObserver`s on N-chart dashboards).
+//! components. Properly disconnects `MutationObserver`, `matchMedia`, and `resize` listeners
+//! when the last subscriber drops, ignores `resize` events with unchanged DPR, and coalesces
+//! redraw notifications via `requestAnimationFrame`.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,26 +15,56 @@ static NEXT_SUB_ID: AtomicU64 = AtomicU64::new(1);
 #[derive(Default)]
 struct ThemeBus {
     initialized: bool,
+    raf_pending: bool,
+    last_dpr: f64,
     subscribers: Vec<(u64, Signal<u32>)>,
-    _observer: Option<web_sys::MutationObserver>,
+    observer: Option<web_sys::MutationObserver>,
     _mut_cb: Option<Closure<dyn FnMut(js_sys::Array)>>,
-    _mql: Option<web_sys::MediaQueryList>,
-    _mql_cb: Option<Closure<dyn FnMut()>>,
-    _resize_cb: Option<Closure<dyn FnMut()>>,
+    mql: Option<web_sys::MediaQueryList>,
+    mql_cb: Option<Closure<dyn FnMut()>>,
+    resize_cb: Option<Closure<dyn FnMut()>>,
+    raf_cb: Option<Closure<dyn FnMut(f64)>>,
 }
 
 thread_local! {
     static BUS: RefCell<ThemeBus> = RefCell::new(ThemeBus::default());
 }
 
-fn notify_all() {
-    let targets: Vec<Signal<u32>> =
-        BUS.with(|cell| cell.borrow().subscribers.iter().map(|(_, s)| *s).collect());
+fn flush_notifications() {
+    let targets: Vec<Signal<u32>> = BUS.with(|cell| {
+        let mut bus = cell.borrow_mut();
+        bus.raf_pending = false;
+        bus.subscribers.iter().map(|(_, s)| *s).collect()
+    });
     for mut sig in targets {
         if let Ok(mut w) = sig.try_write() {
             *w = w.wrapping_add(1);
         }
     }
+}
+
+fn schedule_notify() {
+    BUS.with(|cell| {
+        let mut bus = cell.borrow_mut();
+        if bus.raf_pending || bus.subscribers.is_empty() {
+            return;
+        }
+        bus.raf_pending = true;
+        if let Some(window) = web_sys::window() {
+            let cb = bus
+                .raf_cb
+                .get_or_insert_with(|| Closure::new(move |_ts: f64| flush_notifications()));
+            if window
+                .request_animation_frame(cb.as_ref().unchecked_ref())
+                .is_ok()
+            {
+                return;
+            }
+        }
+        bus.raf_pending = false;
+        drop(bus);
+        flush_notifications();
+    });
 }
 
 fn ensure_initialized(bus: &mut ThemeBus) {
@@ -43,12 +75,13 @@ fn ensure_initialized(bus: &mut ThemeBus) {
     let Some(window) = web_sys::window() else {
         return;
     };
+    bus.last_dpr = window.device_pixel_ratio();
 
     if let Some(doc) = window.document()
         && let Some(root_el) = doc.document_element()
     {
         let cb = Closure::<dyn FnMut(js_sys::Array)>::new(move |_records: js_sys::Array| {
-            notify_all();
+            schedule_notify();
         });
         if let Ok(obs) = web_sys::MutationObserver::new(cb.as_ref().unchecked_ref()) {
             let opts = web_sys::MutationObserverInit::new();
@@ -56,25 +89,58 @@ fn ensure_initialized(bus: &mut ThemeBus) {
             let filter = js_sys::Array::of3(&"data-theme".into(), &"class".into(), &"style".into());
             opts.set_attribute_filter(&filter);
             let _ = obs.observe_with_options(&root_el, &opts);
-            bus._observer = Some(obs);
+            bus.observer = Some(obs);
             bus._mut_cb = Some(cb);
         }
     }
 
     if let Ok(Some(mql)) = window.match_media("(prefers-color-scheme: dark)") {
         let cb = Closure::<dyn FnMut()>::new(move || {
-            notify_all();
+            schedule_notify();
         });
         let _ = mql.add_event_listener_with_callback("change", cb.as_ref().unchecked_ref());
-        bus._mql = Some(mql);
-        bus._mql_cb = Some(cb);
+        bus.mql = Some(mql);
+        bus.mql_cb = Some(cb);
     }
 
     let resize_cb = Closure::<dyn FnMut()>::new(move || {
-        notify_all();
+        let Some(win) = web_sys::window() else {
+            return;
+        };
+        let dpr = win.device_pixel_ratio();
+        let dpr_changed = BUS.with(|cell| {
+            let mut b = cell.borrow_mut();
+            if (b.last_dpr - dpr).abs() > 1e-3 {
+                b.last_dpr = dpr;
+                true
+            } else {
+                false
+            }
+        });
+        if dpr_changed {
+            schedule_notify();
+        }
     });
     let _ = window.add_event_listener_with_callback("resize", resize_cb.as_ref().unchecked_ref());
-    bus._resize_cb = Some(resize_cb);
+    bus.resize_cb = Some(resize_cb);
+}
+
+fn teardown(bus: &mut ThemeBus) {
+    if !bus.initialized {
+        return;
+    }
+    if let Some(obs) = bus.observer.take() {
+        obs.disconnect();
+    }
+    bus._mut_cb = None;
+    if let (Some(mql), Some(cb)) = (bus.mql.take(), bus.mql_cb.take()) {
+        let _ = mql.remove_event_listener_with_callback("change", cb.as_ref().unchecked_ref());
+    }
+    if let (Some(win), Some(cb)) = (web_sys::window(), bus.resize_cb.take()) {
+        let _ = win.remove_event_listener_with_callback("resize", cb.as_ref().unchecked_ref());
+    }
+    bus.raf_pending = false;
+    bus.initialized = false;
 }
 
 pub(crate) struct ThemeSubscriptionGuard {
@@ -87,6 +153,9 @@ impl Drop for ThemeSubscriptionGuard {
         let _ = BUS.try_with(|cell| {
             if let Ok(mut bus) = cell.try_borrow_mut() {
                 bus.subscribers.retain(|(sid, _)| *sid != id);
+                if bus.subscribers.is_empty() {
+                    teardown(&mut bus);
+                }
             }
         });
     }

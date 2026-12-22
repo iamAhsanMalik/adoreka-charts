@@ -1,11 +1,11 @@
 //! Headless composable `world_map` UI primitives: `CountryCard`, `Controls`, `Legend`,
 //! and `Tooltip`.
 
-use adoreka_charts_core::world_map::{Continent, MapCamera, MapProjection};
+use adoreka_charts_core::world_map::{Continent, MapProjection};
 use adoreka_charts_core::{TooltipMode, format_number};
 use dioxus::prelude::*;
 
-use super::context::{InspectorPlacement, resolve_initial_camera, use_world_map};
+use super::context::{InspectorPlacement, use_world_map};
 
 /// Headless composable Country Inspector card.
 #[component]
@@ -175,11 +175,26 @@ pub fn Controls(
     #[props(default = true)] show_rotate: bool,
     #[props(default = true)] show_reset: bool,
     #[props(default)] class: String,
+    /// Optional custom controls overriding the default toolbar buttons.
+    #[props(default)]
+    children: Option<Element>,
 ) -> Element {
     let mut ctx = use_world_map();
+    if let Some(custom) = children {
+        return rsx! {
+            div {
+                "data-world-map-controls": "",
+                role: "toolbar",
+                "aria-label": "World map controls",
+                class: "{class}",
+                {custom}
+            }
+        };
+    }
     let is_flat = *ctx.projection.read() == MapProjection::Flat;
     let active_theme = *ctx.theme.read();
     let is_rot = *ctx.auto_rotate.read();
+    let show_rotate_btn = show_rotate && cfg!(target_arch = "wasm32");
 
     rsx! {
         div {
@@ -193,19 +208,12 @@ pub fn Controls(
                     "data-map-control": "projection",
                     "aria-pressed": if !is_flat { "true" } else { "false" },
                     onclick: move |_| {
-                        if *ctx.projection.peek() == MapProjection::Globe {
-                            ctx.projection.set(MapProjection::Flat);
-                            ctx.camera.set(resolve_initial_camera(
-                                MapProjection::Flat,
-                                MapCamera::default(),
-                            ));
+                        let next = if *ctx.projection.peek() == MapProjection::Globe {
+                            MapProjection::Flat
                         } else {
-                            ctx.projection.set(MapProjection::Globe);
-                            ctx.camera.set(resolve_initial_camera(
-                                MapProjection::Globe,
-                                MapCamera::default(),
-                            ));
-                        }
+                            MapProjection::Globe
+                        };
+                        ctx.set_projection(next);
                     },
                     if is_flat { "3D Globe" } else { "Flat Map" }
                 }
@@ -218,7 +226,7 @@ pub fn Controls(
                     "Theme: {active_theme.label()}"
                 }
             }
-            if show_rotate {
+            if show_rotate_btn {
                 button {
                     r#type: "button",
                     "data-map-control": "auto-rotate",
@@ -226,11 +234,7 @@ pub fn Controls(
                     onclick: move |_| {
                         let next = !*ctx.auto_rotate.peek();
                         if next && *ctx.projection.peek() == MapProjection::Flat {
-                            ctx.projection.set(MapProjection::Globe);
-                            ctx.camera.set(resolve_initial_camera(
-                                MapProjection::Globe,
-                                MapCamera::default(),
-                            ));
+                            ctx.set_projection(MapProjection::Globe);
                         }
                         ctx.auto_rotate.set(next);
                     },
@@ -270,8 +274,24 @@ pub fn Controls(
 
 /// Headless legend displaying active continent theme swatches.
 #[component]
-pub fn Legend(#[props(default)] class: String) -> Element {
+pub fn Legend(
+    #[props(default)] class: String,
+    /// Optional custom legend content overriding the default continent swatches.
+    #[props(default)]
+    children: Option<Element>,
+) -> Element {
     let ctx = use_world_map();
+    if let Some(custom) = children {
+        return rsx! {
+            div {
+                "data-world-map-legend": "",
+                role: "group",
+                "aria-label": "Map theme legend",
+                class: "{class}",
+                {custom}
+            }
+        };
+    }
     let theme = *ctx.theme.read();
     let continents = [
         Continent::NorthAmerica,
@@ -302,14 +322,30 @@ pub fn Legend(#[props(default)] class: String) -> Element {
     }
 }
 
-/// Accessible `role="status"` live-region tooltip displaying the hovered or focused country/route.
-/// Defaults to `TooltipMode::Cursor` (floats smoothly next to the pointer, falling back to inline
-/// display when triggered via keyboard navigation).
+/// Accessible tooltip displaying the hovered or focused country/route.
+/// Uses `role="status"` + `aria-live="polite"` on keyboard focus (cursor = `None`) and
+/// `role="tooltip"` during continuous pointer hover to avoid flooding screen readers.
 #[component]
-pub fn Tooltip(#[props(default)] mode: TooltipMode, #[props(default)] class: String) -> Element {
+pub fn Tooltip(
+    #[props(default)] mode: TooltipMode,
+    #[props(default)] class: String,
+    /// Optional custom tooltip content overriding the default pill.
+    #[props(default)]
+    children: Option<Element>,
+) -> Element {
     let ctx = use_world_map();
     if mode == TooltipMode::Off {
         return rsx! {};
+    }
+    if let Some(custom) = children {
+        return rsx! {
+            div {
+                class: "{class}",
+                "data-world-map-tooltip": "",
+                "data-mode": mode.as_str(),
+                {custom}
+            }
+        };
     }
     let enabled = *ctx.show_country_on_hover.read();
     let hovered = if enabled {
@@ -318,8 +354,17 @@ pub fn Tooltip(#[props(default)] mode: TooltipMode, #[props(default)] class: Str
         None
     };
     let cursor = *ctx.hover_client.read();
-
     let is_active = hovered.is_some();
+    let announce_live = is_active && cursor.is_none();
+    let role_attr = if !is_active {
+        None
+    } else if announce_live {
+        Some("status")
+    } else {
+        Some("tooltip")
+    };
+    let live_attr = if announce_live { Some("polite") } else { None };
+
     let style = if !is_active {
         "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;"
             .to_string()
@@ -337,9 +382,10 @@ pub fn Tooltip(#[props(default)] mode: TooltipMode, #[props(default)] class: Str
 
     rsx! {
         div {
-            role: "status",
-            "aria-live": "polite",
-            "aria-atomic": "true",
+            role: role_attr,
+            "aria-hidden": if !is_active { Some("true") } else { None },
+            "aria-live": live_attr,
+            "aria-atomic": if announce_live { Some("true") } else { None },
             class: "{class}",
             "data-world-map-tooltip": "",
             "data-mode": mode.as_str(),

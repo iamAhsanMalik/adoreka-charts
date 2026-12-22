@@ -83,7 +83,11 @@ pub fn time_ticks(min_ms: f64, max_ms: f64, target_count: usize) -> Vec<f64> {
     let mut cur = start;
     while cur <= max_ms + 0.5 && out.len() < 64 {
         out.push(cur);
-        cur += step;
+        let next = cur + step;
+        if !next.is_finite() || next <= cur {
+            break;
+        }
+        cur = next;
     }
     if out.is_empty() {
         out.push(min_ms);
@@ -223,8 +227,15 @@ pub fn format_timestamp_ms(ms: f64, span_ms: f64) -> String {
     if !ms.is_finite() {
         return "—".to_string();
     }
-    let total_secs = (ms / 1000.0).floor() as i64;
-    let ms_part = ms.rem_euclid(1000.0).floor() as i64;
+    let mut total_secs = (ms / 1000.0).floor() as i64;
+    let mut ms_part = ms.rem_euclid(1000.0).floor() as i64;
+    if ms_part >= 1000 {
+        ms_part -= 1000;
+        total_secs = total_secs.saturating_add(1);
+    } else if ms_part < 0 {
+        ms_part += 1000;
+        total_secs = total_secs.saturating_sub(1);
+    }
     let days = total_secs.div_euclid(86_400);
     let sod = total_secs.rem_euclid(86_400);
     let hour = sod / 3_600;

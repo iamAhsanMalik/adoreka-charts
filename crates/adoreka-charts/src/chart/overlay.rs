@@ -12,7 +12,7 @@ use crate::chart::context::use_chart;
 pub(crate) fn ChartHoverOverlay() -> Element {
     let ctx = use_chart();
     let scene = Rc::clone(&ctx.scene.read());
-    let hover = ctx.effective_hover();
+    let hover = ctx.effective_hover_bucket();
     let selected_idx = *ctx.selected_bucket.read();
     let brush_preview = *ctx.brush_preview.read();
     let show_callouts = *ctx.show_callouts.read();

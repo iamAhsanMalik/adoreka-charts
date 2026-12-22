@@ -197,6 +197,14 @@ pub fn build_area_band_path(top: &[(f64, f64)], bottom: &[(f64, f64)], curve: Cu
 
     if top.len() == bottom.len() {
         let mut d = String::with_capacity(cap);
+        let all_finite = top
+            .iter()
+            .zip(bottom.iter())
+            .all(|(t, b)| t.0.is_finite() && t.1.is_finite() && b.0.is_finite() && b.1.is_finite());
+        if all_finite {
+            append_area_band_run(&mut d, top, bottom, curve);
+            return d;
+        }
         let mut run_top = Vec::with_capacity(top.len());
         let mut run_bot = Vec::with_capacity(bottom.len());
         for (&t, &b) in top.iter().zip(bottom.iter()) {

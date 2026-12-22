@@ -15,6 +15,8 @@ pub mod export;
 mod format;
 mod ir;
 #[cfg(any(feature = "cartesian", feature = "candlestick"))]
+mod layout;
+#[cfg(any(feature = "cartesian", feature = "candlestick"))]
 mod overlays;
 #[cfg(feature = "polar")]
 mod polar;
@@ -107,7 +109,7 @@ impl<'a> SeriesSource<'a> {
             Self::Categorical(cat) => cat
                 .labels()
                 .get(i)
-                .map(|l| Cow::Borrowed(l.as_ref()))
+                .map(Cow::Borrowed)
                 .unwrap_or_else(|| Cow::Owned((i + 1).to_string())),
             Self::Numeric(num) => match num.x() {
                 Some(xs) => xs
@@ -339,7 +341,39 @@ pub fn build_chart_scene_data(
                     )
                 })
                 .collect(),
+            ChartData::NumericOwned(series) => series
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| !hidden_series.contains(s.name()))
+                .map(|(idx, s)| {
+                    make_visible(
+                        idx,
+                        s.name(),
+                        s.color(),
+                        s.y_axis(),
+                        SeriesSource::Numeric(s.as_ref()),
+                        &cfg.palette,
+                        lttb_cap,
+                    )
+                })
+                .collect(),
             ChartData::Categorical(series) => series
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| !hidden_series.contains(s.name()))
+                .map(|(idx, s)| {
+                    make_visible(
+                        idx,
+                        s.name(),
+                        s.color(),
+                        s.y_axis(),
+                        SeriesSource::Categorical(*s),
+                        &cfg.palette,
+                        lttb_cap,
+                    )
+                })
+                .collect(),
+            ChartData::CategoricalOwned(series) => series
                 .iter()
                 .enumerate()
                 .filter(|(_, s)| !hidden_series.contains(s.name()))

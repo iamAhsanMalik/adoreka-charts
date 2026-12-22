@@ -13,11 +13,11 @@ categories.workspace = true
 [features]
 default = ["canvas", "cartesian", "polar", "candlestick"]
 full = ["default", "world-map", "serde"]
-canvas = []
+canvas = ["dep:js-sys", "dep:wasm-bindgen", "dep:web-sys"]
 cartesian = ["adoreka-charts-core/cartesian"]
 polar = ["adoreka-charts-core/polar"]
 candlestick = ["adoreka-charts-core/candlestick"]
-world-map = ["adoreka-charts-core/world-map"]
+world-map = ["adoreka-charts-core/world-map", "dep:js-sys", "dep:wasm-bindgen", "dep:web-sys"]
 serde = ["adoreka-charts-core/serde"]
 # Backwards-compatible aliases for fine-grained chart flags
 area = ["cartesian"]
@@ -34,14 +34,14 @@ dioxus = { workspace = true, features = ["html", "hooks", "signals", "macro"] }
 adoreka-charts-core = { workspace = true, default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-gloo-timers = { version = "0.4", features = ["futures"] }
-js-sys = "0.3"
-wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = [
+js-sys = { version = "0.3", optional = true }
+wasm-bindgen = { version = "0.2", optional = true }
+web-sys = { version = "0.3", optional = true, features = [
     "CanvasGradient",
     "CanvasRenderingContext2d",
     "CssStyleDeclaration",
     "Document",
+    "DomRectReadOnly",
     "Element",
     "EventTarget",
     "HtmlCanvasElement",
@@ -50,6 +50,8 @@ web-sys = { version = "0.3", features = [
     "MutationObserverInit",
     "Node",
     "Path2d",
+    "ResizeObserver",
+    "ResizeObserverEntry",
     "Window",
 ] }
 

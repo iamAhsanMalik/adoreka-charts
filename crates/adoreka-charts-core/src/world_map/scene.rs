@@ -15,12 +15,13 @@ use crate::world_map::meta::{
     Continent, country_geom_index, country_meta_by_geom_index, infer_continent,
 };
 use crate::world_map::projection::{
-    MapCamera, MapProjection, ProjectedPoint, RingScratch, append_projected_ring_with_scratch,
-    project_point, project_polyline_path,
+    MapCamera, MapProjection, ProjectedPoint, ProjectionFrame, RingScratch, project_point,
 };
 
 /// Configuration options controlling [`build_world_map_scene_with_config`].
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[non_exhaustive]
 pub struct WorldMapConfig {
     /// Minimum clamped scene width in SVG user units.
     pub min_width: f64,
@@ -45,6 +46,78 @@ impl Default for WorldMapConfig {
             fallback_width: 880.0,
             fallback_height: 410.0,
             route_steps: 36,
+        }
+    }
+}
+
+impl WorldMapConfig {
+    /// Sets the minimum clamped viewport dimensions.
+    #[must_use]
+    pub const fn with_min_size(mut self, min_width: f64, min_height: f64) -> Self {
+        self.min_width = min_width;
+        self.min_height = min_height;
+        self
+    }
+
+    /// Sets the maximum clamped viewport dimension.
+    #[must_use]
+    pub const fn with_max_dimension(mut self, max_dimension: f64) -> Self {
+        self.max_dimension = max_dimension;
+        self
+    }
+
+    /// Sets fallback viewport dimensions used when callers pass non-finite values.
+    #[must_use]
+    pub const fn with_fallback_size(mut self, width: f64, height: f64) -> Self {
+        self.fallback_width = width;
+        self.fallback_height = height;
+        self
+    }
+
+    /// Sets the number of spherical interpolation segments per great-circle route.
+    #[must_use]
+    pub const fn with_route_steps(mut self, steps: usize) -> Self {
+        self.route_steps = steps;
+        self
+    }
+
+    /// Returns a panic-safe copy with finite positive bounds, `max_dimension >= min_*`,
+    /// clamped fallbacks, and `route_steps >= 1`.
+    #[must_use]
+    pub fn sanitized(self) -> Self {
+        let min_w = if self.min_width.is_finite() && self.min_width > 0.0 {
+            self.min_width
+        } else {
+            60.0
+        };
+        let min_h = if self.min_height.is_finite() && self.min_height > 0.0 {
+            self.min_height
+        } else {
+            60.0
+        };
+        let req_max = if self.max_dimension.is_finite() && self.max_dimension > 0.0 {
+            self.max_dimension
+        } else {
+            16_384.0
+        };
+        let max_dim = req_max.max(min_w).max(min_h);
+        let fb_w = if self.fallback_width.is_finite() {
+            self.fallback_width.clamp(min_w, max_dim)
+        } else {
+            880.0_f64.clamp(min_w, max_dim)
+        };
+        let fb_h = if self.fallback_height.is_finite() {
+            self.fallback_height.clamp(min_h, max_dim)
+        } else {
+            410.0_f64.clamp(min_h, max_dim)
+        };
+        Self {
+            min_width: min_w,
+            min_height: min_h,
+            max_dimension: max_dim,
+            fallback_width: fb_w,
+            fallback_height: fb_h,
+            route_steps: self.route_steps.max(1),
         }
     }
 }
@@ -274,6 +347,7 @@ pub fn build_world_map_scene_with_config(
     pinned_callouts: &[PinnedCountryCallout],
     config: WorldMapConfig,
 ) -> ProjectedWorldScene {
+    let config = config.sanitized();
     let w = if width.is_finite() {
         width.clamp(config.min_width, config.max_dimension)
     } else {
@@ -293,7 +367,8 @@ pub fn build_world_map_scene_with_config(
             1.0
         },
     };
-    let globe_radius = (w.min(h) * 0.44) * cam.zoom;
+    let frame = ProjectionFrame::new(projection, cam, w, h);
+    let globe_radius = frame.r;
 
     let mut graticule = Vec::with_capacity(10);
     let mut grat_pts = Vec::with_capacity(37);
@@ -302,7 +377,7 @@ pub fn build_world_map_scene_with_config(
         for lon in (-180..=180).step_by(10) {
             grat_pts.push((lon as f64, lat));
         }
-        let d = project_polyline_path(&grat_pts, projection, cam, w, h);
+        let d = frame.project_polyline(&grat_pts);
         if !d.is_empty() {
             graticule.push(d);
         }
@@ -312,7 +387,7 @@ pub fn build_world_map_scene_with_config(
         for lat in (-80..=80).step_by(10) {
             grat_pts.push((lon, lat as f64));
         }
-        let d = project_polyline_path(&grat_pts, projection, cam, w, h);
+        let d = frame.project_polyline(&grat_pts);
         if !d.is_empty() {
             graticule.push(d);
         }
@@ -347,30 +422,16 @@ pub fn build_world_map_scene_with_config(
     let mut countries = Vec::with_capacity(COUNTRIES.len());
     let mut clip_scratch = RingScratch::with_capacity(256);
     for (index, country) in COUNTRIES.iter().enumerate() {
-        let est_verts: usize = country.rings.iter().map(|r| r.len()).sum();
-        let mut d = String::with_capacity(est_verts * 13);
+        // Defer heap allocation until the first visible ring segment is emitted (~85 back-facing
+        // countries are culled in Globe mode without allocating a single byte).
+        let mut d = String::new();
         for ring in country.rings {
-            append_projected_ring_with_scratch(
-                &mut d,
-                ring,
-                projection,
-                cam,
-                w,
-                h,
-                &mut clip_scratch,
-            );
+            frame.append_ring(&mut d, ring, &mut clip_scratch);
         }
         if d.is_empty() {
             continue;
         }
-        let c_pt = project_point(
-            country.centroid_lon,
-            country.centroid_lat,
-            projection,
-            cam,
-            w,
-            h,
-        );
+        let c_pt = frame.project(country.centroid_lon, country.centroid_lat);
         let meta_opt = country_meta_by_geom_index(index);
         let iso2 = meta_opt.map(|m| m.iso2).unwrap_or("");
         let continent = meta_opt
@@ -408,12 +469,12 @@ pub fn build_world_map_scene_with_config(
             route.to.lat,
             route_steps,
         );
-        let d = project_polyline_path(&arc, projection, cam, w, h);
+        let d = frame.project_polyline(&arc);
         if d.is_empty() {
             continue;
         }
-        let start = project_point(route.from.lon, route.from.lat, projection, cam, w, h);
-        let end = project_point(route.to.lon, route.to.lat, projection, cam, w, h);
+        let start = frame.project(route.from.lon, route.from.lat);
+        let end = frame.project(route.to.lon, route.to.lat);
         let dist = distance_km(route.from.lon, route.from.lat, route.to.lon, route.to.lat);
         let bearing =
             initial_bearing_deg(route.from.lon, route.from.lat, route.to.lon, route.to.lat);

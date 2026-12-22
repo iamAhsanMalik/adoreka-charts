@@ -1,9 +1,9 @@
 # Adoreka Charts — Measured Benchmark Results
 
-All numbers below are **real, reproducible measurements** executed on branch `feat/production-grade-improvements` (base `0b839eb`, Windows `x86_64`, Rust `1.99.0`, Criterion `0.5`, `--warm-up-time 1 --measurement-time 2 --sample-size 10`, `opt-level = 3` for `adoreka-charts-core`). Zero simulated or estimated values.
+All numbers below are **real, reproducible measurements** executed on branch `feat/v0.1.0-release-hardening` (base `d73ab7b`, Windows `x86_64`, Rust `1.99.0`, Criterion `0.5`, `--warm-up-time 1 --measurement-time 2 --sample-size 10`, `opt-level = 3` for `adoreka-charts-core`). Zero simulated or estimated values.
 
 > [!NOTE]
-> These figures were measured on native Windows `x86_64` (not the earlier Linux x86_64 PR #5 runner) and reflect the new zero-copy columnar pipeline, normalized multi-series LTTB, candlestick brush-before-aggregation OHLC spans, and `render_complexity` tracking. Compare relative ratios within the same runner (e.g., `numeric_ref` vs `chart_series`).
+> These figures were measured on native Windows `x86_64` and reflect the `0.1.0` release hardening changes: lazy `TooltipRow` formatting, dense flat `join_by_label` matrix, `ProjectionFrame` per-frame precomputed trig, zero-alloc finite fast path in `build_area_band_path`, `push_f64_2` in `donut_arc_path`, and streaming XML SVG export. Compare **relative ratios** within the same run (e.g., `numeric_ref` vs `chart_series`, `globe` vs `flat`) because laptop CPU boost/thermal state can shift absolute wall-clock baselines across runs.
 
 ---
 
@@ -11,57 +11,58 @@ All numbers below are **real, reproducible measurements** executed on branch `fe
 
 | Benchmark | Median | Mean | Std Dev |
 |---|---:|---:|---:|
-| `build_chart_scene/area/1000` | 465.12 µs | 466.64 µs | 6.13 µs |
-| `build_chart_scene/area/10000` | 5.40 ms | 5.55 ms | 437.95 µs |
-| `build_chart_scene/area/50000` | 33.79 ms | 34.29 ms | 1.47 ms |
-| `build_chart_scene/area_lttb_200/100000` | 685.24 µs | 717.16 µs | 98.97 µs |
-| `build_chart_scene/area_lttb_200/1000000` | 7.90 ms | 8.48 ms | 1.08 ms |
-| `build_chart_scene/area_lttb_200/5000000` | 40.22 ms | 41.74 ms | 5.22 ms |
-| `build_chart_scene/bar/1000` | 563.32 µs | 579.53 µs | 30.04 µs |
-| `build_chart_scene/bar/10000` | 7.61 ms | 7.68 ms | 261.35 µs |
-| `build_chart_scene/bar/50000` | 46.42 ms | 46.88 ms | 2.45 ms |
-| `build_chart_scene/line/1000` | 255.53 µs | 258.26 µs | 6.30 µs |
-| `build_chart_scene/line/10000` | 3.87 ms | 3.94 ms | 524.38 µs |
-| `build_chart_scene/line/50000` | 21.02 ms | 21.16 ms | 608.00 µs |
-| `build_chart_scene/stacked_area/1000` | 462.54 µs | 466.77 µs | 10.85 µs |
-| `build_chart_scene/stacked_area/10000` | 5.60 ms | 6.08 ms | 887.58 µs |
-| `build_chart_scene/stacked_area/50000` | 32.55 ms | 32.79 ms | 641.06 µs |
-| `candlestick_ohlc_200/100000` | 634.91 µs | 664.05 µs | 69.69 µs |
-| `curve_paths/area_band_monotone_1000` | 207.08 µs | 208.10 µs | 3.84 µs |
-| `curve_paths/linear/1000` | 39.20 µs | 39.08 µs | 5.49 µs |
-| `curve_paths/linear/10000` | 356.67 µs | 356.85 µs | 5.70 µs |
-| `curve_paths/monotone/1000` | 103.30 µs | 104.21 µs | 3.31 µs |
-| `curve_paths/monotone/10000` | 1.12 ms | 1.12 ms | 23.75 µs |
-| `curve_paths/step/1000` | 51.31 µs | 53.35 µs | 4.97 µs |
-| `curve_paths/step/10000` | 557.25 µs | 577.39 µs | 46.30 µs |
-| `hit_test_scene_index/1000` | 30.8 ns | 30.9 ns | 0.7 ns |
-| `hit_test_scene_index/10000` | 44.0 ns | 44.2 ns | 1.0 ns |
-| `hit_test_scene_index/100000` | 53.2 ns | 53.7 ns | 2.0 ns |
-| `lttb_downsample/1000` | 16.57 µs | 17.29 µs | 1.60 µs |
-| `lttb_downsample/10000` | 45.65 µs | 45.82 µs | 703.0 ns |
-| `lttb_downsample/100000` | 334.50 µs | 343.25 µs | 29.00 µs |
-| `lttb_downsample/1000000` | 4.06 ms | 4.14 ms | 262.04 µs |
-| `lttb_downsample/5000000` | 19.81 ms | 20.05 ms | 1.77 ms |
-| `lttb_downsample_multi_2s/10000` | 114.22 µs | 121.35 µs | 16.15 µs |
-| `lttb_downsample_multi_2s/100000` | 1.09 ms | 1.13 ms | 111.58 µs |
-| `lttb_downsample_multi_2s/1000000` | 10.69 ms | 11.20 ms | 1.02 ms |
-| `series_vs_numeric_ref/chart_series/100000` | 648.22 µs | 698.17 µs | 86.12 µs |
-| `series_vs_numeric_ref/chart_series/1000000` | 7.97 ms | 8.10 ms | 352.13 µs |
-| `series_vs_numeric_ref/numeric_ref/100000` | 612.93 µs | 618.79 µs | 21.42 µs |
-| `series_vs_numeric_ref/numeric_ref/1000000` | **6.70 ms** | 6.74 ms | 217.09 µs |
-| `tooltip_analytics/1000` | 31.4 ns | 31.4 ns | 0.4 ns |
-| `tooltip_analytics/10000` | 40.2 ns | 40.4 ns | 0.7 ns |
-| `tooltip_analytics/100000` | 47.2 ns | 47.2 ns | 0.4 ns |
-| `world_map_177_countries/flat` | 412.48 µs | 433.18 µs | 48.86 µs |
-| `world_map_177_countries/globe` | 481.82 µs | 491.41 µs | 33.17 µs |
-| `world_map_177_countries/nearest_country` | 26.54 µs | 26.81 µs | 641.7 ns |
-| `world_map_177_countries/unproject_globe` | 56.0 ns | 56.2 ns | 0.9 ns |
+| `build_chart_scene/area/1000` | 321.85 µs | 322.91 µs | 5.43 µs |
+| `build_chart_scene/area/10000` | 3.74 ms | 3.70 ms | 118.06 µs |
+| `build_chart_scene/area/50000` | 27.85 ms | 27.27 ms | 2.27 ms |
+| `build_chart_scene/area_lttb_200/100000` | 491.84 µs | 494.59 µs | 7.21 µs |
+| `build_chart_scene/area_lttb_200/1000000` | 4.70 ms | 4.78 ms | 447.12 µs |
+| `build_chart_scene/area_lttb_200/5000000` | 23.43 ms | 23.23 ms | 1.25 ms |
+| `build_chart_scene/bar/1000` | 354.83 µs | 356.71 µs | 5.31 µs |
+| `build_chart_scene/bar/10000` | 5.18 ms | 5.25 ms | 358.81 µs |
+| `build_chart_scene/bar/50000` | 31.91 ms | 32.23 ms | 1.48 ms |
+| `build_chart_scene/line/1000` | 180.76 µs | 180.74 µs | 1.21 µs |
+| `build_chart_scene/line/10000` | 2.15 ms | 2.20 ms | 121.45 µs |
+| `build_chart_scene/line/50000` | 15.73 ms | 15.77 ms | 667.96 µs |
+| `build_chart_scene/stacked_area/1000` | 321.51 µs | 321.43 µs | 1.69 µs |
+| `build_chart_scene/stacked_area/10000` | 3.81 ms | 3.82 ms | 87.14 µs |
+| `build_chart_scene/stacked_area/50000` | 25.55 ms | 25.37 ms | 1.30 ms |
+| `candlestick_ohlc_200/100000` | 382.61 µs | 384.14 µs | 3.96 µs |
+| `curve_paths/area_band_monotone_1000` | 142.89 µs | 143.28 µs | 830.2 ns |
+| `curve_paths/linear/1000` | 23.05 µs | 23.04 µs | 203.1 ns |
+| `curve_paths/linear/10000` | 250.13 µs | 250.46 µs | 1.62 µs |
+| `curve_paths/monotone/1000` | 71.11 µs | 71.29 µs | 997.4 ns |
+| `curve_paths/monotone/10000` | 768.33 µs | 772.56 µs | 9.89 µs |
+| `curve_paths/step/1000` | 34.64 µs | 34.65 µs | 213.7 ns |
+| `curve_paths/step/10000` | 376.53 µs | 376.24 µs | 1.13 µs |
+| `hit_test_scene_index/1000` | 21.5 ns | 21.5 ns | 0.1 ns |
+| `hit_test_scene_index/10000` | 29.2 ns | 29.2 ns | 0.2 ns |
+| `hit_test_scene_index/100000` | 35.9 ns | 36.0 ns | 0.3 ns |
+| `lttb_downsample/1000` | 10.48 µs | 10.51 µs | 121.6 ns |
+| `lttb_downsample/10000` | 30.83 µs | 31.05 µs | 500.2 ns |
+| `lttb_downsample/100000` | 256.25 µs | 255.17 µs | 7.25 µs |
+| `lttb_downsample/1000000` | 3.12 ms | 3.12 ms | 142.35 µs |
+| `lttb_downsample/5000000` | 14.15 ms | 14.19 ms | 409.57 µs |
+| `lttb_downsample_multi_2s/10000` | 76.32 µs | 76.77 µs | 1.53 µs |
+| `lttb_downsample_multi_2s/100000` | 735.42 µs | 734.15 µs | 4.91 µs |
+| `lttb_downsample_multi_2s/1000000` | 8.29 ms | 8.31 ms | 145.59 µs |
+| `series_vs_numeric_ref/chart_series/100000` | 495.41 µs | 496.40 µs | 5.63 µs |
+| `series_vs_numeric_ref/chart_series/1000000` | 4.77 ms | 4.78 ms | 103.40 µs |
+| `series_vs_numeric_ref/numeric_ref/100000` | 430.87 µs | 431.56 µs | 4.07 µs |
+| `series_vs_numeric_ref/numeric_ref/1000000` | **3.57 ms** | 3.67 ms | 334.59 µs |
+| `tooltip_analytics/1000` | 21.0 ns | 21.0 ns | 0.1 ns |
+| `tooltip_analytics/10000` | 27.0 ns | 27.1 ns | 0.3 ns |
+| `tooltip_analytics/100000` | 31.6 ns | 31.6 ns | 0.2 ns |
+| `world_map_177_countries/flat` | 313.06 µs | 312.42 µs | 1.55 µs |
+| `world_map_177_countries/globe` | 361.99 µs | 361.98 µs | 5.85 µs |
+| `world_map_177_countries/nearest_country` | 18.71 µs | 18.75 µs | 127.1 ns |
+| `world_map_177_countries/unproject_globe` | 38.3 ns | 38.4 ns | 0.2 ns |
 
 ### Key Highlights
-- **Direct columnar `numeric_ref` vs `chart_series` (1M pts):** **6.70 ms vs 7.97 ms** median (**~16% faster** in scene compilation alone, plus zero per-point label `String` allocations during ingestion).
-- **Candlestick OHLC aggregation (100K candles → 200 bars + `source_spans`):** **634.91 µs** median.
-- **Normalized multi-series LTTB (2 series × 1M pts → 200):** **10.69 ms** median.
-- **`O(log N)` hit-testing & analytics at 100K pts:** **53.2 ns** / **47.2 ns** median.
+- **Direct columnar `numeric_ref` vs `chart_series` (1M pts):** **3.57 ms vs 4.77 ms** median (**~25% faster** in scene compilation alone, plus zero per-point label `String` allocations during ingestion).
+- **Candlestick OHLC aggregation (100K candles → 200 bars + `source_spans`):** **382.61 µs** median.
+- **3D Globe vs Flat WorldMap (177 countries):** **361.99 µs vs 313.06 µs** median (only **1.16×** flat thanks to `ProjectionFrame` per-frame precomputed trig).
+- **Normalized multi-series LTTB (2 series × 1M pts → 200):** **8.29 ms** median.
+- **`O(log N)` hit-testing & analytics at 100K pts:** **35.9 ns** / **31.6 ns** median.
 
 ---
 
@@ -71,15 +72,15 @@ Profile: Workspace `opt-level = "z"`, `lto = "thin"`, `codegen-units = 1`, `stri
 
 | Asset | Raw (KB) | Gzip (KB) |
 |---|---:|---:|
-| `preview_bg.wasm` | **2,521.1** | **811.7** |
-| `preview.js` | **61.6** | **14.8** |
+| `preview_bg.wasm` | **2,594.6** | **832.1** |
+| `preview.js` | **63.0** | **15.0** |
 | `linear-shell.css` | 34.8 | 5.7 |
 | `tailwind.css` | 24.7 | 4.9 |
-| `kit-bridge.css` | 23.1 | 4.5 |
+| `kit-bridge.css` | 23.1 | 4.4 |
 | `main.css` | 22.2 | 4.2 |
 | `preview.css` | 16.8 | 3.5 |
-| `dx-components-theme.css` | 6.4 | 1.7 |
+| `dx-components-theme.css` | 6.4 | 1.6 |
 | `world_map_v2.css` | 2.8 | 1.0 |
 | `hero.css` | 2.6 | 0.9 |
 
-*(Note: `preview_bg.wasm` above reflects `strip = false` without an external `wasm-opt` pass; CI's Linux runner with `wasm-opt` produces smaller release artifacts.)*
+*(Note: `preview_bg.wasm` above reflects `strip = false` without an external `wasm-opt` pass; CI's Linux runner with `wasm-opt` produces smaller release artifacts. The small delta over the pre-hardening bundle reflects the new controlled-state props, `ResizeObserver` responsive mode, per-series/world-map accessible data tables, and delegated `country_index_at_lon_lat` hit-testing.)*

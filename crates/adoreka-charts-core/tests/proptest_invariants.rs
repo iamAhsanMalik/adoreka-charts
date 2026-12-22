@@ -67,11 +67,7 @@ proptest! {
         let hidden = BTreeSet::new();
 
         for kind in [ChartKind::Line, ChartKind::Area, ChartKind::Bar, ChartKind::StackedBar] {
-            let cfg = SceneConfig {
-                kind,
-                x_scale: XScaleKind::Linear,
-                ..SceneConfig::default()
-            };
+            let cfg = SceneConfig::new(kind).with_x_scale(XScaleKind::Linear);
             let scene = build_chart_scene(&[s1.clone(), s2.clone()], &[], &hidden, &cfg);
 
             // Hit buckets must be monotonically non-decreasing in X
@@ -113,11 +109,7 @@ fn unsorted_time_series_sorts_buckets_and_hits_exact_date() {
         &[s1],
         &[],
         &BTreeSet::new(),
-        &SceneConfig {
-            kind: ChartKind::Line,
-            x_scale: XScaleKind::Time,
-            ..SceneConfig::default()
-        },
+        &SceneConfig::new(ChartKind::Line).with_x_scale(XScaleKind::Time),
     );
     let labels: Vec<&str> = scene.hit_buckets.iter().map(|b| b.label.as_str()).collect();
     assert_eq!(labels, vec!["2026-01-05", "2026-01-12", "2026-01-20"]);
@@ -139,11 +131,7 @@ fn invalid_dates_fall_back_gracefully_without_1970_epoch() {
         &[s],
         &[],
         &BTreeSet::new(),
-        &SceneConfig {
-            kind: ChartKind::Line,
-            x_scale: XScaleKind::Time,
-            ..SceneConfig::default()
-        },
+        &SceneConfig::new(ChartKind::Line).with_x_scale(XScaleKind::Time),
     );
     let svg = scene.to_svg_string();
     assert!(!svg.contains("1970"), "must not inject 1970 epoch: {svg}");
@@ -165,11 +153,7 @@ fn log_bar_gives_smallest_bar_nonzero_height_and_time_bars_stay_in_plot_box() {
         &log_series,
         &[],
         &BTreeSet::new(),
-        &SceneConfig {
-            kind: ChartKind::Bar,
-            y_scale: YScaleKind::log10(),
-            ..SceneConfig::default()
-        },
+        &SceneConfig::new(ChartKind::Bar).with_y_scale(YScaleKind::log10()),
     );
     let min_bar_py = log_scene.hit_buckets[0].rows[0].py.unwrap();
     let baseline = log_scene.plot_box.y + log_scene.plot_box.h;
@@ -190,11 +174,7 @@ fn log_bar_gives_smallest_bar_nonzero_height_and_time_bars_stay_in_plot_box() {
         &time_bars,
         &[],
         &BTreeSet::new(),
-        &SceneConfig {
-            kind: ChartKind::Bar,
-            x_scale: XScaleKind::Time,
-            ..SceneConfig::default()
-        },
+        &SceneConfig::new(ChartKind::Bar).with_x_scale(XScaleKind::Time),
     );
     let first_x = tb_scene.hit_buckets[0].x.unwrap();
     let last_x = tb_scene.hit_buckets[2].x.unwrap();
@@ -216,10 +196,7 @@ fn stacked_bar_preserves_negative_values_below_zero() {
         &[s1, s2],
         &[],
         &BTreeSet::new(),
-        &SceneConfig {
-            kind: ChartKind::StackedBar,
-            ..SceneConfig::default()
-        },
+        &SceneConfig::new(ChartKind::StackedBar),
     );
     assert_eq!(scene.hit_buckets[0].rows[0].raw, 100.0);
     assert_eq!(scene.hit_buckets[0].rows[1].raw, -40.0);

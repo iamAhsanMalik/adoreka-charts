@@ -177,7 +177,8 @@ pub fn lttb_downsample_multi(
         return vec![0, n - 1];
     }
 
-    // Compute per-series finite (min, inv_span) normalization factors.
+    // Compute per-series finite (lo, inv_span, scale_half) normalization factors.
+    // When `hi - lo` overflows to `inf` (e.g. `lo = -1e308, hi = 1e308`), scale by `0.5` first.
     let mut norms = Vec::with_capacity(series_count);
     for s in 0..series_count {
         let mut lo = f64::INFINITY;
@@ -193,22 +194,26 @@ pub fn lttb_downsample_multi(
                 }
             }
         }
-        if !lo.is_finite() || !hi.is_finite() {
-            norms.push((0.0, 0.0));
+        if !lo.is_finite() || !hi.is_finite() || hi <= lo {
+            norms.push((0.0, 0.0, 1.0));
         } else {
             let span = hi - lo;
-            let inv_span = if span > 0.0 && (1.0 / span).is_finite() {
-                1.0 / span
+            if span.is_finite() && (1.0 / span).is_finite() {
+                norms.push((lo, 1.0 / span, 1.0));
             } else {
-                0.0
-            };
-            norms.push((lo, inv_span));
+                let half_span = hi * 0.5 - lo * 0.5;
+                if half_span.is_finite() && half_span > 0.0 && (1.0 / half_span).is_finite() {
+                    norms.push((lo * 0.5, 1.0 / half_span, 0.5));
+                } else {
+                    norms.push((0.0, 0.0, 1.0));
+                }
+            }
         }
     }
 
     let normalize = |s: usize, v: f64| -> f64 {
-        let (lo, inv) = norms[s];
-        if inv == 0.0 { 0.5 } else { (v - lo) * inv }
+        let (lo, inv, k) = norms[s];
+        if inv == 0.0 { 0.5 } else { (v * k - lo) * inv }
     };
 
     let mut out = Vec::with_capacity(threshold);

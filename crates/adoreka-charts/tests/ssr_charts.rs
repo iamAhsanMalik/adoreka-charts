@@ -372,3 +372,99 @@ fn ssr_renders_candlestick_with_brush_enabled() {
     assert!(html.contains("data-zoomed=\"false\""));
     assert!(!html.contains("NaN"));
 }
+
+#[component]
+fn MultiChartPaletteAndSlotsHarness() -> Element {
+    let s1 = vec![ChartSeries::new(
+        "Alpha",
+        vec![DataPoint::new("A", 10.0), DataPoint::new("B", 20.0)],
+    )];
+    let s2 = vec![ChartSeries::new(
+        "Beta",
+        vec![DataPoint::new("A", 15.0), DataPoint::new("B", 25.0)],
+    )];
+    rsx! {
+        div {
+            chart::Root {
+                id: Some("chart-one".to_string()),
+                kind: ChartKind::Area,
+                palette: vec!["#ff1122".to_string()],
+                series: s1,
+                chart::Header {
+                    chart::Title { "One" }
+                    chart::Legend { show_single_series: true }
+                }
+                chart::Canvas {
+                    text { "annot-one" }
+                }
+                chart::Tooltip {
+                    div { "custom-tip-one" }
+                }
+            }
+            chart::Root {
+                id: Some("chart-two".to_string()),
+                kind: ChartKind::Area,
+                palette: vec!["#00cc88".to_string()],
+                series: s2,
+                chart::Header {
+                    chart::Title { "Two" }
+                    chart::Legend { show_single_series: true }
+                }
+                chart::Canvas {}
+                chart::Tooltip {}
+            }
+        }
+    }
+}
+
+#[test]
+fn ssr_scopes_svg_defs_ids_honors_legend_palette_and_custom_slots() {
+    let mut dom = VirtualDom::new(MultiChartPaletteAndSlotsHarness);
+    dom.rebuild_in_place();
+    let html = dioxus_ssr::render(&dom);
+
+    assert!(html.contains("id=\"dx-chart-one-dx-grad-area-0\""));
+    assert!(html.contains("id=\"dx-chart-two-dx-grad-area-0\""));
+    assert!(html.contains("url(#dx-chart-one-dx-grad-area-0)"));
+    assert!(html.contains("url(#dx-chart-two-dx-grad-area-0)"));
+    assert!(html.contains("background:#ff1122"));
+    assert!(html.contains("background:#00cc88"));
+    assert!(html.contains("annot-one"));
+    assert!(html.contains("custom-tip-one"));
+    assert!(!html.contains("transition:opacity 160ms ease"));
+}
+
+#[cfg(feature = "world-map")]
+#[component]
+fn MultiWorldMapChoroplethHarness() -> Element {
+    let mut values = std::collections::HashMap::new();
+    values.insert("Malaysia".to_string(), 1234.0);
+    rsx! {
+        div {
+            world_map::Root {
+                id: Some("map-a".to_string()),
+                initial_projection: MapProjection::Flat,
+                country_values: values.clone(),
+                world_map::Canvas {}
+            }
+            world_map::Root {
+                id: Some("map-b".to_string()),
+                initial_projection: MapProjection::Globe,
+                world_map::Canvas {}
+            }
+        }
+    }
+}
+
+#[cfg(feature = "world-map")]
+#[test]
+fn ssr_world_map_scopes_gradients_and_emits_choropleth_a11y_table() {
+    let mut dom = VirtualDom::new(MultiWorldMapChoroplethHarness);
+    dom.rebuild_in_place();
+    let html = dioxus_ssr::render(&dom);
+
+    assert!(html.contains("id=\"dx-map-map-a-ocean\""));
+    assert!(html.contains("id=\"dx-map-map-b-ocean\""));
+    assert!(html.contains("data-world-map-a11y-table"));
+    assert!(html.contains("1234"));
+}

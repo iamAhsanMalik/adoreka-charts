@@ -287,6 +287,14 @@ pub fn compute_peak_callout(scene: &SceneIr) -> Option<PeakCallout> {
             .filter_map(|b| bucket_summary(b).map(f64::abs))
             .sum()
     };
+    if !scene.width.is_finite()
+        || !scene.height.is_finite()
+        || scene.width <= 0.0
+        || scene.height <= 0.0
+    {
+        return None;
+    }
+
     let (best, best_val) = scene
         .hit_buckets
         .iter()
@@ -315,9 +323,9 @@ pub fn compute_peak_callout(scene: &SceneIr) -> Option<PeakCallout> {
                 scene.plot_box.y + 28.0
             };
             let text = format!("Peak: {short_lbl} · {}", scene.format_value(best_val));
-            let max_bw = (scene.width - 16.0).clamp(60.0, 176.0);
-            let box_w =
-                ((text.chars().count() as f64) * 6.2 + 18.0).clamp(60.0_f64.min(max_bw), max_bw);
+            let max_bw = (scene.width - 16.0).clamp(1.0, 176.0);
+            let min_bw = 60.0_f64.min(max_bw);
+            let box_w = ((text.chars().count() as f64) * 6.2 + 18.0).clamp(min_bw, max_bw);
             let on_right = ax < scene.width * 0.62;
             let tx = (if on_right {
                 ax + 36.0
@@ -355,9 +363,9 @@ pub fn compute_peak_callout(scene: &SceneIr) -> Option<PeakCallout> {
                 0
             };
             let text = format!("{short_lbl} · {share}%");
-            let max_bw = (scene.width - 16.0).clamp(60.0, 156.0);
-            let box_w =
-                ((text.chars().count() as f64) * 6.3 + 16.0).clamp(60.0_f64.min(max_bw), max_bw);
+            let max_bw = (scene.width - 16.0).clamp(1.0, 156.0);
+            let min_bw = 60.0_f64.min(max_bw);
+            let box_w = ((text.chars().count() as f64) * 6.3 + 16.0).clamp(min_bw, max_bw);
             let on_right = mid_rad.cos() >= 0.0;
             let tx = (if on_right {
                 kx + 10.0
@@ -399,6 +407,7 @@ mod tests {
             value: None,
             px: None,
             py,
+            y_axis: crate::data::YAxisSide::Left,
         }
     }
 
@@ -444,6 +453,10 @@ mod tests {
             hit_mode: HitMode::CartesianX,
             stats: SceneStats::default(),
             formatter: None,
+            y2_formatter: None,
+            x_scale: None,
+            y_scale: None,
+            y2_scale: None,
             clip_marks: false,
         }
         .finalize_stats();
@@ -482,6 +495,10 @@ mod tests {
             hit_mode: HitMode::PolarRing,
             stats: SceneStats::default(),
             formatter: None,
+            y2_formatter: None,
+            x_scale: None,
+            y_scale: None,
+            y2_scale: None,
             clip_marks: false,
         }
         .finalize_stats();

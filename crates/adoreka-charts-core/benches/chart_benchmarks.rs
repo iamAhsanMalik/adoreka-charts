@@ -89,13 +89,10 @@ fn bench_scene_compilation(c: &mut Criterion) {
             ("stacked_area", ChartKind::StackedArea),
             ("bar", ChartKind::Bar),
         ] {
-            let cfg = SceneConfig {
-                kind,
-                curve: CurveKind::Monotone,
-                show_labels: false,
-                downsample_mode: DownsampleMode::None,
-                ..SceneConfig::default()
-            };
+            let cfg = SceneConfig::new(kind)
+                .with_curve(CurveKind::Monotone)
+                .with_show_labels(false)
+                .with_downsample_mode(DownsampleMode::None);
             group.bench_with_input(BenchmarkId::new(label, size), &series, |b, s| {
                 b.iter(|| {
                     build_chart_scene(black_box(s), black_box(empty), black_box(&hidden), &cfg)
@@ -106,13 +103,10 @@ fn bench_scene_compilation(c: &mut Criterion) {
 
     for &size in &[100_000usize, 1_000_000, 5_000_000] {
         let series = vec![ChartSeries::new("Metric", synthetic_points(size))];
-        let cfg = SceneConfig {
-            kind: ChartKind::Area,
-            curve: CurveKind::Monotone,
-            max_points: Some(200),
-            show_labels: false,
-            ..SceneConfig::default()
-        };
+        let cfg = SceneConfig::new(ChartKind::Area)
+            .with_curve(CurveKind::Monotone)
+            .with_max_points(200)
+            .with_show_labels(false);
         group.throughput(Throughput::Elements(size as u64));
         group.bench_with_input(BenchmarkId::new("area_lttb_200", size), &series, |b, s| {
             b.iter(|| build_chart_scene(black_box(s), black_box(empty), black_box(&hidden), &cfg));
@@ -127,13 +121,10 @@ fn bench_scene_compilation(c: &mut Criterion) {
         let (xs, ys) = synthetic_numeric_xy(size);
         let num_ref = NumericSeriesRef::try_new("Metric", &xs, &ys).unwrap();
         let num_slice = [num_ref];
-        let cfg = SceneConfig {
-            kind: ChartKind::Area,
-            curve: CurveKind::Monotone,
-            max_points: Some(200),
-            show_labels: false,
-            ..SceneConfig::default()
-        };
+        let cfg = SceneConfig::new(ChartKind::Area)
+            .with_curve(CurveKind::Monotone)
+            .with_max_points(200)
+            .with_show_labels(false);
         cmp.throughput(Throughput::Elements(size as u64));
         cmp.bench_with_input(BenchmarkId::new("chart_series", size), &series, |b, s| {
             b.iter(|| build_chart_scene(black_box(s), black_box(empty), black_box(&hidden), &cfg));
@@ -206,13 +197,10 @@ fn bench_hit_test_and_analytics(c: &mut Criterion) {
 
     for &size in &[1_000usize, 10_000, 100_000] {
         let series = vec![ChartSeries::new("Metric", synthetic_points(size))];
-        let cfg = SceneConfig {
-            kind: ChartKind::Line,
-            curve: CurveKind::Linear,
-            show_labels: false,
-            downsample_mode: DownsampleMode::None,
-            ..SceneConfig::default()
-        };
+        let cfg = SceneConfig::new(ChartKind::Line)
+            .with_curve(CurveKind::Linear)
+            .with_show_labels(false)
+            .with_downsample_mode(DownsampleMode::None);
         let scene = build_chart_scene(&series, &[], &hidden, &cfg);
         let probe_x = scene.plot_box.x + scene.plot_box.w * 0.63;
         group.bench_with_input(BenchmarkId::from_parameter(size), &scene, |b, sc| {
@@ -224,13 +212,10 @@ fn bench_hit_test_and_analytics(c: &mut Criterion) {
     let mut agroup = c.benchmark_group("tooltip_analytics");
     for &size in &[1_000usize, 10_000, 100_000] {
         let series = vec![ChartSeries::new("Metric", synthetic_points(size))];
-        let cfg = SceneConfig {
-            kind: ChartKind::Line,
-            curve: CurveKind::Linear,
-            show_labels: false,
-            downsample_mode: DownsampleMode::None,
-            ..SceneConfig::default()
-        };
+        let cfg = SceneConfig::new(ChartKind::Line)
+            .with_curve(CurveKind::Linear)
+            .with_show_labels(false)
+            .with_downsample_mode(DownsampleMode::None);
         let scene = build_chart_scene(&series, &[], &hidden, &cfg);
         let mid_bucket = &scene.hit_buckets[size / 2];
         agroup.bench_with_input(BenchmarkId::from_parameter(size), &scene, |b, sc| {

@@ -213,21 +213,18 @@ pub fn EnterpriseLabView() -> Element {
     ];
 
     let export_scene = use_memo(move || {
-        let cfg = SceneConfig {
-            kind: ChartKind::Bar,
-            y_scale: if *use_log.read() {
+        let cfg = SceneConfig::new(ChartKind::Bar)
+            .with_y_scale(if *use_log.read() {
                 YScaleKind::log10()
             } else {
                 YScaleKind::Linear
-            },
-            y_formatter: Some(ValueFormatter::new(|v| format!("RM{v:.0}"))),
-            reference_lines: vec![
+            })
+            .with_y_formatter(Some(ValueFormatter::new(|v| format!("RM{v:.0}"))))
+            .with_reference_lines(vec![
                 ReferenceLine::new(500.0)
                     .with_label("SLA 500")
                     .with_color("#f59e0b"),
-            ],
-            ..SceneConfig::default()
-        };
+            ]);
         build_chart_scene(&log_series.read(), &[], &BTreeSet::new(), &cfg)
     });
 
