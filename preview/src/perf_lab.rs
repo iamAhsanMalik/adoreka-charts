@@ -1,6 +1,7 @@
 //! Interactive Performance Laboratory for `adoreka-charts` + `dioxus-ui-charts`.
 //! Measures real client-side dataset generation, LTTB downsampling, Scene IR compilation,
-//! SVG DOM element count, multi-chart dashboard rendering, live streaming, and JSON/CSV export.
+//! throughput (M pts/sec), SVG DOM element count, multi-chart dashboard rendering,
+//! live streaming, and JSON/CSV export up to 5,000,000 data points.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -17,7 +18,7 @@ pub const PERF_LAB_TOC: &[TocEntry] = &[
     },
     TocEntry {
         id: "perf-controls",
-        label: "Stress Controls",
+        label: "Heavy Stress Controls",
     },
     TocEntry {
         id: "perf-stage",
@@ -96,16 +97,21 @@ fn generate_series(points: usize, series_count: usize, phase: f64) -> Vec<ChartS
     (0..series_count)
         .map(|s| {
             let offset = (s as f64) * 1.15 + phase;
-            let data: Vec<DataPoint> = (0..points)
-                .map(|i| {
-                    let x = i as f64;
-                    let v = 420.0
-                        + (x * 0.017 + offset).sin() * 190.0
-                        + (x * 0.004 + offset * 0.5).cos() * 85.0
-                        + (s as f64) * 35.0;
-                    DataPoint::new(format!("T{i}"), v)
-                })
-                .collect();
+            let mut data = Vec::with_capacity(points);
+            for i in 0..points {
+                let x = i as f64;
+                let v = 420.0
+                    + (x * 0.017 + offset).sin() * 190.0
+                    + (x * 0.004 + offset * 0.5).cos() * 85.0
+                    + (s as f64) * 35.0;
+                // Keep labels lightweight on multi-million-point datasets to avoid JS/WASM string OOM
+                let label = if points > 200_000 {
+                    String::new()
+                } else {
+                    format!("T{i}")
+                };
+                data.push(DataPoint::new(label, v));
+            }
             ChartSeries::new(format!("Series {}", s + 1), data)
                 .with_color(palette[s % palette.len()])
         })
@@ -195,7 +201,6 @@ pub fn PerfLabView() -> Element {
 
     let ua = use_memo(browser_user_agent);
 
-    // Scenario F: live streaming updates driven by reactive `use_resource` (zero idle timers)
     #[cfg(target_arch = "wasm32")]
     {
         let mut s_sig = active_series;
@@ -223,7 +228,6 @@ pub fn PerfLabView() -> Element {
         let sc = *series_count.peek();
         let cc = *chart_count.peek();
         let kind = *chart_kind.peek();
-        // Guard against rendering >10K raw SVG elements without LTTB downsampling
         let effective_cap = match *lttb_cap.peek() {
             None if pts > 10_000 => Some(500),
             other => other,
@@ -289,15 +293,15 @@ pub fn PerfLabView() -> Element {
                 span { class: "dx-kicker", "LIVE BROWSER PERFORMANCE LABORATORY" }
                 h1 { class: "dx-h1", "Dioxus Charts Performance Lab" }
                 p { class: "dx-lead",
-                    "Real-time, client-side benchmark laboratory running the actual pure-Rust adoreka-charts engine and dioxus-ui-charts SVG primitives in your browser. Zero simulated or hardcoded numbers."
+                    "Real-time, client-side benchmark laboratory running the actual pure-Rust adoreka-charts engine and dioxus-ui-charts SVG primitives in your browser — up to 5,000,000 points live. Zero simulated numbers."
                 }
             }
 
             section { id: "perf-controls", class: "dx-doc-section",
-                h2 { class: "dx-h2", "Stress Test Controls" }
+                h2 { class: "dx-h2", "Heavy Stress Test Controls" }
                 div { class: "toolbar",
                     span { class: "doc-pill", "Dataset:" }
-                    for &n in &[1_000usize, 10_000, 100_000, 1_000_000] {
+                    for &n in &[1_000usize, 10_000, 100_000, 1_000_000, 2_000_000, 5_000_000] {
                         button {
                             key: "pts-{n}",
                             r#type: "button",
@@ -305,7 +309,7 @@ pub fn PerfLabView() -> Element {
                             "data-testid": "perf-size-{n}",
                             "aria-pressed": if pts_val == n { "true" } else { "false" },
                             onclick: move |_| point_count.set(n),
-                            if n >= 1_000_000 { "1M" } else { "{n / 1_000}K" }
+                            if n >= 1_000_000 { "{n / 1_000_000}M" } else { "{n / 1_000}K" }
                         }
                     }
 
@@ -417,28 +421,38 @@ pub fn PerfLabView() -> Element {
                 }
 
                 if let Some(ref r) = latest {
-                    div { class: "dx-perf-grid", "data-testid": "perf-summary",
-                        div { class: "dx-perf-card",
-                            strong { "Dataset Generation ({r.input_points} pts × {r.series_count})" }
-                            p { "{r.gen_ms:.2} ms (measured live on your device)" }
-                        }
-                        div { class: "dx-perf-card",
-                            strong { "LTTB + Scene IR Compile" }
-                            p { "{r.compile_ms:.2} ms · {r.rendered_buckets} buckets · {r.scene_ops} ops" }
-                        }
-                        div { class: "dx-perf-card",
-                            strong { "SVG DOM Nodes (Stage)" }
-                            p {
-                                if let Some(n) = r.svg_dom_nodes {
-                                    "{n} nodes across {r.chart_count} chart(s)"
-                                } else {
-                                    "unavailable"
+                    {
+                        let total_pts = (r.input_points * r.series_count) as f64;
+                        let mpts_sec = if r.compile_ms > 0.001 {
+                            (total_pts / 1_000_000.0) / (r.compile_ms / 1000.0)
+                        } else {
+                            0.0
+                        };
+                        rsx! {
+                            div { class: "dx-perf-grid", "data-testid": "perf-summary",
+                                div { class: "dx-perf-card",
+                                    strong { "Dataset Generation ({r.input_points} pts × {r.series_count})" }
+                                    p { "{r.gen_ms:.2} ms (measured live on your device)" }
+                                }
+                                div { class: "dx-perf-card",
+                                    strong { "LTTB + Scene IR Compile" }
+                                    p { "{r.compile_ms:.2} ms ({mpts_sec:.1} M pts/s) · {r.rendered_buckets} buckets · {r.scene_ops} ops" }
+                                }
+                                div { class: "dx-perf-card",
+                                    strong { "SVG DOM Nodes (Stage)" }
+                                    p {
+                                        if let Some(n) = r.svg_dom_nodes {
+                                            "{n} nodes across {r.chart_count} chart(s)"
+                                        } else {
+                                            "unavailable"
+                                        }
+                                    }
+                                }
+                                div { class: "dx-perf-card",
+                                    strong { "Runtime Environment" }
+                                    p { "{ua_str}" }
                                 }
                             }
-                        }
-                        div { class: "dx-perf-card",
-                            strong { "Runtime Environment" }
-                            p { "{ua_str}" }
                         }
                     }
                 }

@@ -1,6 +1,7 @@
 //! Headless composable `world_map::*` primitives (`Root`, `Canvas`, `CountryCard`, `Controls`,
 //! `Legend`, `Tooltip`) powered by the 177-country Natural Earth 1:110m dataset:
 //! - `Memo<Rc<ProjectedWorldScene>>` so hovering countries never re-projects any geometry
+//! - Isolated `WorldMapSelectionOverlay` so clicking a country re-renders 1 `<path>`, not 177
 //! - Apple Maps–inspired colorful palettes (`MapTheme::AppleDark`, `AppleLight`, `Political`, `Atlas`, `Monochrome`)
 //! - Click-anywhere support: country clicks resolve full static [`CountryInfo`] (flag, ISO-2/3,
 //!   capital, continent/subregion, currency, dial code, UTC offset, area km², coordinates +
@@ -298,17 +299,18 @@ fn resolve_initial_camera(
 
 /// Renders the memoized 177-country Natural Earth globe/flat map surface with Apple Maps–style
 /// color themes, exact orthographic horizon clipping, choropleth fills, great-circle SLERP routes,
-/// click-anywhere coordinate unprojection, drag rotation, wheel zoom, keyboard nav, and a11y table.
+/// click-anywhere coordinate unprojection, isolated 1-path selection overlay, drag rotation,
+/// wheel zoom, keyboard nav, and a11y table.
 #[component]
 pub fn Canvas(#[props(default)] class: String) -> Element {
     let mut ctx = use_world_map();
     let scene = Rc::clone(&ctx.scene.read());
     let active_theme = *ctx.theme.read();
-    let selected = ctx.selected_country.read().clone();
     let w = scene.width;
     let h = scene.height;
     let view_box = format!("0 0 {w} {h}");
     let mut drag_anchor = use_signal(|| None::<(f64, f64, f64, f64)>);
+    let mut last_drag_px = use_signal(|| (0.0_f64, 0.0_f64));
     let mut did_drag = use_signal(|| false);
     let mut active_pin_idx = use_signal(|| None::<usize>);
     let mut svg_rect = use_signal(|| None::<(f64, f64, f64, f64)>);
@@ -458,12 +460,18 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                     let pt = evt.client_coordinates();
                     let c = *ctx.camera.peek();
                     drag_anchor.set(Some((pt.x, pt.y, c.lon, c.lat)));
+                    last_drag_px.set((pt.x, pt.y));
                     did_drag.set(false);
                     ctx.is_dragging.set(true);
                 },
                 onpointermove: move |evt| {
                     if let Some((sx, sy, start_lon, start_lat)) = *drag_anchor.peek() {
                         let pt = evt.client_coordinates();
+                        let (lx, ly) = *last_drag_px.peek();
+                        if (pt.x - lx).abs() < 0.75 && (pt.y - ly).abs() < 0.75 {
+                            return;
+                        }
+                        last_drag_px.set((pt.x, pt.y));
                         let dx = pt.x - sx;
                         let dy = pt.y - sy;
                         if dx.abs() > 3.0 || dy.abs() > 3.0 {
@@ -523,6 +531,7 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                             country: None,
                             nearest_country: nearest,
                         };
+                        ctx.selected_country.set(None);
                         ctx.last_map_click.set(Some(map_evt.clone()));
                         if let Some(cb) = ctx.on_map_click {
                             cb.call(map_evt);
@@ -533,11 +542,19 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                 defs {
                     radialGradient {
                         id: "dx-ocean-grad",
-                        cx: "42%",
-                        cy: "38%",
+                        cx: "40%",
+                        cy: "36%",
                         r: "68%",
                         stop { offset: "0%", stop_color: "{ocean_inner}" }
                         stop { offset: "100%", stop_color: "{ocean_outer}" }
+                    }
+                    radialGradient {
+                        id: "dx-globe-atmo",
+                        cx: "50%",
+                        cy: "50%",
+                        r: "50%",
+                        stop { offset: "86%", stop_color: "#38bdf8", stop_opacity: "0" }
+                        stop { offset: "100%", stop_color: "#60a5fa", stop_opacity: "0.26" }
                     }
                 }
 
@@ -545,9 +562,16 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                     circle {
                         cx: "{w * 0.5}",
                         cy: "{h * 0.5}",
+                        r: "{scene.globe_radius + 4.0}",
+                        fill: "url(#dx-globe-atmo)",
+                        "aria-hidden": "true",
+                    }
+                    circle {
+                        cx: "{w * 0.5}",
+                        cy: "{h * 0.5}",
                         r: "{scene.globe_radius}",
                         fill: "url(#dx-ocean-grad)",
-                        stroke: "var(--dx-map-border, #3f3f46)",
+                        stroke: "rgba(96, 165, 250, 0.35)",
                         stroke_width: "1.4",
                     }
                 } else {
@@ -572,38 +596,29 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                             fill: "none",
                             stroke: "var(--dx-map-border, #3f3f46)",
                             stroke_width: "0.55",
-                            stroke_opacity: "0.26",
+                            stroke_opacity: "0.24",
                         }
                     }
                 }
 
-                // 177 Natural Earth 1:110m countries with Apple Maps themes, choropleth, hover & click
+                // 177 Natural Earth 1:110m countries — never re-diffs on country click/selection
                 g { "data-world-map-land": "",
                     for country in scene.countries.iter() {
                         {
                             let country_name = country.name;
                             let country_iso2 = country.iso2;
                             let country_cont = country.continent;
-                            let is_selected = selected.as_deref() == Some(country_name);
                             let has_val = country.value.is_some();
-                            let fill = if is_selected || has_val {
+                            let fill = if has_val {
                                 "var(--dx-accent, #6366f1)"
                             } else {
                                 active_theme.country_fill(country_cont, country.index)
                             };
-                            let fill_opacity = if is_selected {
-                                "0.96".to_string()
-                            } else if has_val {
-                                format!("{:.2}", 0.34 + country.intensity * 0.62)
+                            let fill_opacity = if has_val {
+                                format!("{:.2}", 0.36 + country.intensity * 0.60)
                             } else {
                                 "1".to_string()
                             };
-                            let stroke = if is_selected {
-                                "#ffffff"
-                            } else {
-                                base_stroke
-                            };
-                            let stroke_width = if is_selected { "1.3" } else { "0.55" };
                             let flag = iso2_to_flag(country_iso2);
                             let hover_label = match country.value {
                                 Some(v) => format!("{flag} {country_name} — {}", format_number(v)),
@@ -616,13 +631,12 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                                     "data-country": "{country_name}",
                                     "data-iso2": "{country_iso2}",
                                     "data-continent": "{country_cont.slug()}",
-                                    "data-selected": if is_selected { "true" } else { "false" },
                                     "data-has-value": if has_val { "true" } else { "false" },
                                     d: "{country.d}",
                                     fill: "{fill}",
                                     fill_opacity: "{fill_opacity}",
-                                    stroke: "{stroke}",
-                                    stroke_width: "{stroke_width}",
+                                    stroke: "{base_stroke}",
+                                    stroke_width: "0.55",
                                     style: "cursor:pointer;",
                                     onpointerenter: move |_| {
                                         if ctx.hovered_region.peek().as_deref() != Some(hover_label.as_str()) {
@@ -668,6 +682,9 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                         }
                     }
                 }
+
+                // Isolated 1-path selection overlay — clicking a country never re-diffs 177 paths
+                WorldMapSelectionOverlay {}
 
                 // Great-circle SLERP routes
                 if !scene.routes.is_empty() {
@@ -846,13 +863,37 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
     }
 }
 
+/// Isolated 1-path selection overlay so clicking any country highlights it with zero
+/// re-diffing of the 177-country base `<g data-world-map-land>` layer.
+#[component]
+fn WorldMapSelectionOverlay() -> Element {
+    let ctx = use_world_map();
+    let selected = ctx.selected_country.read().clone();
+    let Some(name) = selected else {
+        return rsx! {};
+    };
+    let scene = Rc::clone(&ctx.scene.read());
+    let Some(country) = scene.countries.iter().find(|c| c.name == name) else {
+        return rsx! {};
+    };
+
+    rsx! {
+        g { "data-world-map-selection": "", style: "pointer-events:none;",
+            path {
+                "data-part": "selected-country",
+                "data-country": "{country.name}",
+                "data-selected": "true",
+                d: "{country.d}",
+                fill: "var(--dx-accent, #6366f1)",
+                fill_opacity: "0.92",
+                stroke: "#ffffff",
+                stroke_width: "1.4",
+            }
+        }
+    }
+}
+
 /// Headless composable Country Inspector card.
-/// Shows static reference facts (`flag`, `ISO-2/3`, `capital`, `continent/subregion`, `currency`,
-/// `dial_code`, `utc_offset`, `area_km2`, `coordinates`, plus extensible `custom_metadata`) when a
-/// country is clicked, or ocean coordinates + nearest country when water is clicked.
-///
-/// Users control **where** it renders (`placement`) and **which fields** appear, or pass custom
-/// `children` to take over rendering completely while using `use_world_map().selected_info()`.
 #[component]
 pub fn CountryCard(
     #[props(default)] placement: InspectorPlacement,
