@@ -74,12 +74,12 @@ impl CurveKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum RendererMode {
-    /// Automatically chooses the best available backend.
+    /// Automatically selects the active backend (currently SVG).
     #[default]
     Auto,
-    /// Pure inline SVG (works everywhere including Blitz Native & SSR).
+    /// Pure inline SVG (works across Web, Desktop, Mobile, Blitz Native & SSR).
     Svg,
-    /// HiDPI HTML5 `<canvas>` 2D (falls back to SVG when Canvas2D is unavailable).
+    /// Reserved for a future Canvas2D backend; currently renders via SVG.
     Canvas,
 }
 

@@ -264,26 +264,16 @@ pub fn build_curve_path(pts: &[(f64, f64)], curve: CurveKind) -> String {
     d
 }
 
-/// Builds a closed SVG area polygon between `top` (left->right) and `bottom` (left->right).
-/// Computes monotone cubics in increasing-X order for both edges and reverses the bottom
-/// Bezier control points so adjacent stacked area bands share an exact seam-free boundary.
-pub fn build_area_band_path(top: &[(f64, f64)], bottom: &[(f64, f64)], curve: CurveKind) -> String {
-    let clean_top: Vec<(f64, f64)> = top
-        .iter()
-        .copied()
-        .filter(|(x, y)| x.is_finite() && y.is_finite())
-        .collect();
-    let clean_bot: Vec<(f64, f64)> = bottom
-        .iter()
-        .copied()
-        .filter(|(x, y)| x.is_finite() && y.is_finite())
-        .collect();
+fn append_area_band_run(
+    d: &mut String,
+    clean_top: &[(f64, f64)],
+    clean_bot: &[(f64, f64)],
+    curve: CurveKind,
+) {
     if clean_top.is_empty() || clean_bot.is_empty() {
-        return String::new();
+        return;
     }
-
-    let mut d = String::new();
-    append_run_forward(&mut d, &clean_top, curve);
+    append_run_forward(d, clean_top, curve);
 
     let last_bot = clean_bot[clean_bot.len() - 1];
     let _ = write!(d, " L{:.2} {:.2}", last_bot.0, last_bot.1);
@@ -310,7 +300,7 @@ pub fn build_area_band_path(top: &[(f64, f64)], bottom: &[(f64, f64)], curve: Cu
                 }
             }
             CurveKind::Monotone => {
-                for (p0, cp1, cp2, p1) in monotone_cubics(&clean_bot).into_iter().rev() {
+                for (p0, cp1, cp2, p1) in monotone_cubics(clean_bot).into_iter().rev() {
                     if (p1.0 - p0.0).abs() <= 1e-9 {
                         let _ = write!(d, " L{:.2} {:.2}", p0.0, p0.1);
                     } else {
@@ -326,6 +316,45 @@ pub fn build_area_band_path(top: &[(f64, f64)], bottom: &[(f64, f64)], curve: Cu
     }
 
     d.push_str(" Z");
+}
+
+/// Builds a closed SVG area polygon between `top` (left->right) and `bottom` (left->right).
+/// Computes monotone cubics in increasing-X order for both edges and reverses the bottom
+/// Bezier control points so adjacent stacked area bands share an exact seam-free boundary.
+/// When `top` and `bottom` have equal length, non-finite points split into disjoint polygons.
+pub fn build_area_band_path(top: &[(f64, f64)], bottom: &[(f64, f64)], curve: CurveKind) -> String {
+    if top.len() == bottom.len() {
+        let mut d = String::new();
+        let mut run_top = Vec::new();
+        let mut run_bot = Vec::new();
+        for (&t, &b) in top.iter().zip(bottom.iter()) {
+            if t.0.is_finite() && t.1.is_finite() && b.0.is_finite() && b.1.is_finite() {
+                run_top.push(t);
+                run_bot.push(b);
+            } else if !run_top.is_empty() {
+                append_area_band_run(&mut d, &run_top, &run_bot, curve);
+                run_top.clear();
+                run_bot.clear();
+            }
+        }
+        if !run_top.is_empty() {
+            append_area_band_run(&mut d, &run_top, &run_bot, curve);
+        }
+        return d;
+    }
+
+    let clean_top: Vec<(f64, f64)> = top
+        .iter()
+        .copied()
+        .filter(|(x, y)| x.is_finite() && y.is_finite())
+        .collect();
+    let clean_bot: Vec<(f64, f64)> = bottom
+        .iter()
+        .copied()
+        .filter(|(x, y)| x.is_finite() && y.is_finite())
+        .collect();
+    let mut d = String::new();
+    append_area_band_run(&mut d, &clean_top, &clean_bot, curve);
     d
 }
 
@@ -478,14 +507,52 @@ mod tests {
 
     #[test]
     fn stacked_area_band_reverses_monotone_cubics_without_seams() {
+        let bot = [(0.0, 100.0), (50.0, 100.0), (100.0, 100.0), (150.0, 100.0)];
+        let mid = [(0.0, 60.0), (50.0, 45.0), (100.0, 70.0), (150.0, 50.0)];
         let top = [(0.0, 20.0), (50.0, 10.0), (100.0, 30.0), (150.0, 15.0)];
-        let bot = [(0.0, 60.0), (50.0, 45.0), (100.0, 70.0), (150.0, 50.0)];
-        let d = build_area_band_path(&top, &bot, CurveKind::Monotone);
-        // 3 forward cubics + 3 reversed cubics = 6 'C' commands
-        let c_count = d.matches(" C").count();
-        assert_eq!(c_count, 6, "cubic edges: {d}");
-        assert!(d.ends_with(" Z"));
-        assert!(!d.contains("NaN"));
+
+        let lower_band = build_area_band_path(&mid, &bot, CurveKind::Monotone);
+        let upper_band = build_area_band_path(&top, &mid, CurveKind::Monotone);
+
+        // Extract cubic segments before the closing L (top edge) vs after L (bottom edge)
+        let lower_top_part = lower_band.split(" L").next().unwrap();
+        let upper_bot_part = upper_band.split(" L").nth(1).unwrap().trim_end_matches(" Z");
+
+        let parse_cubics = |segment: &str| -> Vec<[(f64, f64); 3]> {
+            segment
+                .split(" C")
+                .skip(1)
+                .map(|c| {
+                    let mut pairs = c.split(',').map(|pair| {
+                        let mut nums = pair.trim().split_whitespace();
+                        let x: f64 = nums.next().unwrap().parse().unwrap();
+                        let y: f64 = nums.next().unwrap().parse().unwrap();
+                        (x, y)
+                    });
+                    [
+                        pairs.next().unwrap(),
+                        pairs.next().unwrap(),
+                        pairs.next().unwrap(),
+                    ]
+                })
+                .collect()
+        };
+
+        let lower_top_cubics = parse_cubics(lower_top_part);
+        let upper_bot_cubics = parse_cubics(upper_bot_part);
+        assert_eq!(lower_top_cubics.len(), 3);
+        assert_eq!(upper_bot_cubics.len(), 3);
+
+        // Every forward cubic (p0 -> cp1, cp2 -> p1) on lower_band's top edge must equal
+        // the exact reversed cubic (p1 -> cp2, cp1 -> p0) on upper_band's bottom edge.
+        for (i, fwd) in lower_top_cubics.iter().enumerate() {
+            let rev = upper_bot_cubics[2 - i];
+            assert_eq!(fwd[0], rev[1], "cp1 must match reversed cp2 at seg {i}");
+            assert_eq!(fwd[1], rev[0], "cp2 must match reversed cp1 at seg {i}");
+            assert_eq!(mid[i], rev[2], "reversed endpoint must match mid[{i}]");
+        }
+        assert!(upper_band.ends_with(" Z"));
+        assert!(!upper_band.contains("NaN"));
     }
 
     #[test]
@@ -500,5 +567,17 @@ mod tests {
         let d = build_curve_path(&pts, CurveKind::Linear);
         assert_eq!(d.matches('M').count(), 2, "NaN gap: {d}");
         assert!(!d.contains("NaN"));
+
+        let bot = [
+            (0.0, 50.0),
+            (10.0, 50.0),
+            (20.0, f64::NAN),
+            (30.0, 50.0),
+            (40.0, 50.0),
+        ];
+        let band = build_area_band_path(&pts, &bot, CurveKind::Monotone);
+        assert_eq!(band.matches('M').count(), 2, "Area NaN gap: {band}");
+        assert_eq!(band.matches(" Z").count(), 2);
+        assert!(!band.contains("NaN"));
     }
 }

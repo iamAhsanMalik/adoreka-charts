@@ -12,6 +12,13 @@ categories.workspace = true
 [dependencies]
 serde = { workspace = true, optional = true }
 
+[dev-dependencies]
+criterion = "0.5"
+
+[[bench]]
+name = "chart_benchmarks"
+harness = false
+
 [features]
 default = ["area", "bar", "line", "pie", "radar", "radial", "candlestick", "scatter", "sparkline"]
 full = ["default", "world-map", "serde"]
