@@ -2072,10 +2072,7 @@ mod tests {
             },
         );
         let r0 = &radial.hit_buckets[0];
-        assert_eq!(
-            hit_test_scene_index(&radial, r0.x.unwrap(), r0.y.unwrap()),
-            Some(0)
-        );
+        assert_eq!(hit_test_scene_index(&radial, r0.x.unwrap(), r0.y.unwrap()), Some(0));
 
         // PolarRadar (Radar)
         let radar = build_chart_scene(
@@ -2088,9 +2085,6 @@ mod tests {
             },
         );
         let a1 = &radar.hit_buckets[1];
-        assert_eq!(
-            hit_test_scene_index(&radar, a1.x.unwrap(), a1.y.unwrap()),
-            Some(1)
-        );
+        assert_eq!(hit_test_scene_index(&radar, a1.x.unwrap(), a1.y.unwrap()), Some(1));
     }
 }
