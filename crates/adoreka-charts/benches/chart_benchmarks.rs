@@ -61,9 +61,7 @@ fn bench_scene_compilation(c: &mut Criterion) {
                 ..SceneConfig::default()
             };
             group.bench_with_input(BenchmarkId::new(label, size), &series, |b, s| {
-                b.iter(|| {
-                    build_chart_scene(black_box(s), black_box(empty), black_box(&hidden), &cfg)
-                });
+                b.iter(|| build_chart_scene(black_box(s), black_box(empty), black_box(&hidden), &cfg));
             });
         }
     }

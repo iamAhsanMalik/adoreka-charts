@@ -266,11 +266,7 @@ pub fn compute_peak_callout(scene: &SceneIr) -> Option<PeakCallout> {
     let total_all: f64 = if scene.stats.bucket_totals.len() == scene.hit_buckets.len() {
         scene.stats.sum_abs
     } else {
-        scene
-            .hit_buckets
-            .iter()
-            .map(|b| bucket_total(b).abs())
-            .sum()
+        scene.hit_buckets.iter().map(|b| bucket_total(b).abs()).sum()
     };
     let best = scene
         .hit_buckets
