@@ -1,0 +1,21 @@
+//! Headless composable `chart::*` primitives (`Root`, `Header`, `Title`, `Legend`, `Canvas`,
+//! `Tooltip`, `SyncGroup`) and pure-Rust PNG export (`export_scene_to_png_data_url`).
+
+pub mod canvas;
+mod canvas2d;
+pub mod context;
+pub mod legend;
+mod overlay;
+pub mod root;
+#[cfg(target_arch = "wasm32")]
+mod theme_bus;
+pub mod tooltip;
+
+pub use canvas::Canvas;
+pub use canvas2d::export_scene_to_png_data_url;
+pub use context::{
+    ChartBrushEvent, ChartContext, ChartSelectEvent, ChartSyncContext, HoverState, use_chart,
+};
+pub use legend::{Header, Legend, Title};
+pub use root::{Root, SyncGroup};
+pub use tooltip::Tooltip;

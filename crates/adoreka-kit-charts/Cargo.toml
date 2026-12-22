@@ -1,0 +1,57 @@
+[package]
+name = "adoreka-kit-charts"
+description = "Headless, accessible SVG & HTML5 Canvas2D charts and 3D WorldMap compound primitives for Dioxus 0.8 (Web, Desktop, Mobile & Blitz)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+default = ["svg", "cartesian", "polar", "candlestick"]
+full = ["default", "world-map", "serde"]
+svg = []
+cartesian = ["adoreka-charts/cartesian"]
+polar = ["adoreka-charts/polar"]
+candlestick = ["adoreka-charts/candlestick"]
+world-map = ["adoreka-charts/world-map"]
+serde = ["adoreka-charts/serde"]
+# Backwards-compatible aliases for fine-grained chart flags
+area = ["cartesian"]
+bar = ["cartesian"]
+line = ["cartesian"]
+scatter = ["cartesian"]
+sparkline = ["cartesian"]
+pie = ["polar"]
+radar = ["polar"]
+radial = ["polar"]
+
+[dependencies]
+dioxus = { workspace = true, features = ["html", "hooks", "signals", "macro"] }
+adoreka-charts = { workspace = true, default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+gloo-timers = { version = "0.4", features = ["futures"] }
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = [
+    "CanvasGradient",
+    "CanvasRenderingContext2d",
+    "CssStyleDeclaration",
+    "Document",
+    "Element",
+    "EventTarget",
+    "HtmlCanvasElement",
+    "MediaQueryList",
+    "MutationObserver",
+    "MutationObserverInit",
+    "Node",
+    "Path2d",
+    "Window",
+] }
+
+[dev-dependencies]
+dioxus-ssr.workspace = true
