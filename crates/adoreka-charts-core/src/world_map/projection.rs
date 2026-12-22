@@ -422,15 +422,10 @@ fn append_flat_ring(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn append_globe_ring(
     d: &mut String,
     ring: &[(f32, f32)],
-    cam: MapCamera,
-    cam_lat: f64,
-    zoom: f64,
-    width: f64,
-    height: f64,
+    frame: &ProjectionFrame,
     scratch: &mut RingScratch,
 ) {
     let slice = if ring.len() > 1 && ring[0] == ring[ring.len() - 1] {
@@ -443,11 +438,12 @@ fn append_globe_ring(
         return;
     }
 
-    let r = (width.min(height) * 0.44) * zoom;
-    let cx = width * 0.5;
-    let cy = height * 0.5;
-    let lam0 = cam.lon.to_radians();
-    let (sin_p0, cos_p0) = cam_lat.to_radians().sin_cos();
+    let r = frame.r;
+    let cx = frame.cx;
+    let cy = frame.cy;
+    let lam0 = frame.lam0;
+    let sin_p0 = frame.sin_p0;
+    let cos_p0 = frame.cos_p0;
 
     scratch.globe_verts.clear();
     let mut prev_v = globe_cam_xyz(
@@ -523,7 +519,8 @@ pub(crate) fn append_projected_ring_with_scratch(
             append_flat_ring(d, ring, cam, cam_lat, zoom, width, height, scratch);
         }
         MapProjection::Globe => {
-            append_globe_ring(d, ring, cam, cam_lat, zoom, width, height, scratch);
+            let frame = ProjectionFrame::new(projection, cam, width, height);
+            append_globe_ring(d, ring, &frame, scratch);
         }
     }
 }
@@ -645,16 +642,7 @@ impl ProjectionFrame {
                 );
             }
             MapProjection::Globe => {
-                append_globe_ring(
-                    d,
-                    ring,
-                    self.cam,
-                    self.cam_lat,
-                    self.zoom,
-                    self.width,
-                    self.height,
-                    scratch,
-                );
+                append_globe_ring(d, ring, self, scratch);
             }
         }
     }
