@@ -101,7 +101,7 @@ pub fn Tooltip(
     let role_attr = if announce_live { "status" } else { "tooltip" };
     let live_attr = if announce_live { Some("polite") } else { None };
 
-    let style_pos = if mode == TooltipMode::Cursor && !h.is_selected {
+    let style_pos = if mode == TooltipMode::Cursor && !h.is_selected && !h.is_keyboard {
         let (cx, cy) = (*ctx.hover_pointer.read()).unwrap_or_else(|| {
             (
                 bucket.x.unwrap_or(scene.width * 0.5),

@@ -375,7 +375,6 @@ fn with_lower<R>(name: &str, f: impl FnOnce(&str) -> R) -> R {
         for (dst, src) in buf.iter_mut().zip(name.bytes()) {
             *dst = src.to_ascii_lowercase();
         }
-        // SAFETY: input was verified ASCII and ASCII lowercasing preserves valid UTF-8.
         let lower = std::str::from_utf8(&buf[..name.len()]).unwrap_or(name);
         f(lower)
     } else {

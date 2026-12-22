@@ -38,11 +38,17 @@ pub fn Canvas(
     let atmo_grad_id = format!("dx-map-{sid}-atmo");
     let ocean_grad_url = format!("url(#{ocean_grad_id})");
     let atmo_grad_url = format!("url(#{atmo_grad_id})");
+    let a11y_table_id = format!("dx-map-{sid}-a11y");
+    let has_a11y_table = !scene.callouts.is_empty()
+        || !scene.routes.is_empty()
+        || scene.countries.iter().any(|c| c.value.is_some());
+    let described_by = has_a11y_table.then(|| a11y_table_id.clone());
 
     let mut drag_anchor = use_signal(|| None::<(f64, f64, f64, f64)>);
     let mut last_drag_px = use_signal(|| (0.0_f64, 0.0_f64));
     let mut did_drag = use_signal(|| false);
     let mut active_pin_idx = use_signal(|| None::<usize>);
+    let mut pointer_over_overlay = use_signal(|| false);
     let mut svg_rect = use_signal(|| None::<(f64, f64, f64, f64)>);
     let mut mounted_svg = use_signal(|| None::<Rc<MountedData>>);
 
@@ -77,7 +83,7 @@ pub fn Canvas(
                     evt.prevent_default();
                     Some(match cur {
                         Some(0) | None => list.len() - 1,
-                        Some(i) => i - 1,
+                        Some(i) => i.min(list.len()).saturating_sub(1),
                     })
                 }
                 Key::Named(NamedKey::Home) => {
@@ -122,8 +128,10 @@ pub fn Canvas(
                 _ => return,
             };
             if let Some(idx) = next {
+                let Some(c) = list.get(idx) else {
+                    return;
+                };
                 active_pin_idx.set(Some(idx));
-                let c = &list[idx];
                 let lbl = format!(
                     "{} {} ({}) — {}",
                     iso2_to_flag(&c.code),
@@ -194,6 +202,7 @@ pub fn Canvas(
                 role: "group",
                 "aria-roledescription": "interactive world map",
                 "aria-label": "Interactive 177-country geospatial world map. Drag to rotate, use + and - keys (or Ctrl+scroll) to zoom, click any country or ocean point to inspect, or use arrow keys.",
+                "aria-describedby": described_by,
                 view_box: "{view_box}",
                 width: "{w}",
                 height: "{h}",
@@ -267,6 +276,10 @@ pub fn Canvas(
                     if !*ctx.show_country_on_hover.peek() {
                         return;
                     }
+                    if *pointer_over_overlay.peek() {
+                        ctx.hover_client.set(Some((pt.x, pt.y)));
+                        return;
+                    }
                     // Delegated hit-testing replaces 531 per-country boxed closures!
                     let sc = Rc::clone(&ctx.scene.peek());
                     let cam = *ctx.camera.peek();
@@ -310,68 +323,81 @@ pub fn Canvas(
                 },
                 onpointerleave: move |_| {
                     drag_anchor.set(None);
+                    pointer_over_overlay.set(false);
                     ctx.is_dragging.set(false);
                     ctx.clear_hover();
                 },
                 onclick: move |evt| {
-                    if *did_drag.peek() {
-                        did_drag.set(false);
-                        return;
-                    }
-                    let sc = Rc::clone(&ctx.scene.peek());
                     let client = evt.client_coordinates();
                     let coords = evt.element_coordinates();
-                    let tf = ViewBoxTransform::from_rect(*svg_rect.peek(), sc.width, sc.height);
-                    let (vx, vy) = if tf.valid {
-                        tf.client_to_viewbox(client.x, client.y)
-                    } else {
-                        (coords.x, coords.y)
-                    };
-                    if let Some((lon, lat)) = unproject_point(
-                        vx,
-                        vy,
-                        sc.projection,
-                        *ctx.camera.peek(),
-                        sc.width,
-                        sc.height,
-                    ) {
-                        if let Some(gidx) = country_index_at_lon_lat(lon, lat)
-                            && let Some(country) = sc.countries.iter().find(|c| c.index == gidx)
-                        {
-                            let country_name = country.name;
-                            ctx.selected_country.set(Some(country_name.to_string()));
-                            if let Some(info) = ctx.country_info(country_name) {
-                                let map_evt = MapClickEvent {
-                                    lon: info.centroid_lon,
-                                    lat: info.centroid_lat,
-                                    country: Some(info.clone()),
-                                    nearest_country: Some((info.name.clone(), 0.0)),
-                                };
-                                ctx.last_map_click.set(Some(map_evt.clone()));
-                                if let Some(cb) = ctx.on_country_click {
-                                    cb.call(CountryClickEvent {
-                                        info,
-                                        client_x: client.x,
-                                        client_y: client.y,
-                                    });
-                                }
-                                if let Some(cb) = ctx.on_map_click {
-                                    cb.call(map_evt);
-                                }
-                            }
+                    async move {
+                        if *did_drag.peek() {
+                            did_drag.set(false);
                             return;
                         }
-                        let nearest = nearest_country(lon, lat).map(|(n, d)| (n.to_string(), d));
-                        let map_evt = MapClickEvent {
-                            lon,
-                            lat,
-                            country: None,
-                            nearest_country: nearest,
+                        if let Some(data) = mounted_svg.peek().clone()
+                            && let Ok(rect) = data.get_client_rect().await
+                        {
+                            svg_rect.set(Some((
+                                rect.origin.x,
+                                rect.origin.y,
+                                rect.size.width,
+                                rect.size.height,
+                            )));
+                        }
+                        let sc = Rc::clone(&ctx.scene.peek());
+                        let tf = ViewBoxTransform::from_rect(*svg_rect.peek(), sc.width, sc.height);
+                        let (vx, vy) = if tf.valid {
+                            tf.client_to_viewbox(client.x, client.y)
+                        } else {
+                            (coords.x, coords.y)
                         };
-                        ctx.selected_country.set(None);
-                        ctx.last_map_click.set(Some(map_evt.clone()));
-                        if let Some(cb) = ctx.on_map_click {
-                            cb.call(map_evt);
+                        if let Some((lon, lat)) = unproject_point(
+                            vx,
+                            vy,
+                            sc.projection,
+                            *ctx.camera.peek(),
+                            sc.width,
+                            sc.height,
+                        ) {
+                            if let Some(gidx) = country_index_at_lon_lat(lon, lat)
+                                && let Some(country) = sc.countries.iter().find(|c| c.index == gidx)
+                            {
+                                let country_name = country.name;
+                                ctx.selected_country.set(Some(country_name.to_string()));
+                                if let Some(info) = ctx.country_info(country_name) {
+                                    let map_evt = MapClickEvent {
+                                        lon: info.centroid_lon,
+                                        lat: info.centroid_lat,
+                                        country: Some(info.clone()),
+                                        nearest_country: Some((info.name.clone(), 0.0)),
+                                    };
+                                    ctx.last_map_click.set(Some(map_evt.clone()));
+                                    if let Some(cb) = ctx.on_country_click {
+                                        cb.call(CountryClickEvent {
+                                            info,
+                                            client_x: client.x,
+                                            client_y: client.y,
+                                        });
+                                    }
+                                    if let Some(cb) = ctx.on_map_click {
+                                        cb.call(map_evt);
+                                    }
+                                }
+                                return;
+                            }
+                            let nearest = nearest_country(lon, lat).map(|(n, d)| (n.to_string(), d));
+                            let map_evt = MapClickEvent {
+                                lon,
+                                lat,
+                                country: None,
+                                nearest_country: nearest,
+                            };
+                            ctx.selected_country.set(None);
+                            ctx.last_map_click.set(Some(map_evt.clone()));
+                            if let Some(cb) = ctx.on_map_click {
+                                cb.call(map_evt);
+                            }
                         }
                     }
                 },
@@ -496,6 +522,7 @@ pub fn Canvas(
                                         key: "rt-{route.id}",
                                         "data-world-map-route": "{route.id}",
                                         onpointerenter: move |evt| {
+                                            pointer_over_overlay.set(true);
                                             if *ctx.show_country_on_hover.peek() {
                                                 let pt = evt.client_coordinates();
                                                 ctx.set_hovered(
@@ -509,7 +536,10 @@ pub fn Canvas(
                                                 );
                                             }
                                         },
-                                        onpointerleave: move |_| ctx.clear_hover(),
+                                        onpointerleave: move |_| {
+                                            pointer_over_overlay.set(false);
+                                            ctx.clear_hover();
+                                        },
                                         path {
                                             "data-part": "route",
                                             d: "{route.d}",
@@ -562,6 +592,7 @@ pub fn Canvas(
                                     key: "pc-{item.code}",
                                     "data-world-map-callout": "{item.code}",
                                     onpointerenter: move |evt| {
+                                        pointer_over_overlay.set(true);
                                         if *ctx.show_country_on_hover.peek() {
                                             let pt = evt.client_coordinates();
                                             ctx.set_hovered(
@@ -575,7 +606,10 @@ pub fn Canvas(
                                             );
                                         }
                                     },
-                                    onpointerleave: move |_| ctx.clear_hover(),
+                                    onpointerleave: move |_| {
+                                        pointer_over_overlay.set(false);
+                                        ctx.clear_hover();
+                                    },
                                     line {
                                         x1: "{item.px}",
                                         y1: "{item.py}",
@@ -642,7 +676,7 @@ pub fn Canvas(
                 }
             }
 
-            WorldMapA11yTable { scene }
+            WorldMapA11yTable { scene, table_id: a11y_table_id }
         }
     }
 }

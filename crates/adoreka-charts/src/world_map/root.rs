@@ -18,6 +18,7 @@ use super::context::{
 #[cfg(target_arch = "wasm32")]
 struct RafGuard {
     active: std::rc::Rc<std::cell::Cell<bool>>,
+    raf_id: std::rc::Rc<std::cell::Cell<Option<i32>>>,
     _cb: std::rc::Rc<std::cell::RefCell<Option<wasm_bindgen::closure::Closure<dyn FnMut(f64)>>>>,
 }
 
@@ -25,6 +26,11 @@ struct RafGuard {
 impl Drop for RafGuard {
     fn drop(&mut self) {
         self.active.set(false);
+        if let Some(id) = self.raf_id.take()
+            && let Some(window) = web_sys::window()
+        {
+            let _ = window.cancel_animation_frame(id);
+        }
         *self._cb.borrow_mut() = None;
     }
 }
@@ -137,14 +143,17 @@ pub fn Root(
 
             use wasm_bindgen::JsCast;
             let running = Rc::new(std::cell::Cell::new(true));
+            let raf_id = Rc::new(std::cell::Cell::new(None::<i32>));
             let cb_slot: Rc<
                 std::cell::RefCell<Option<wasm_bindgen::closure::Closure<dyn FnMut(f64)>>>,
             > = Rc::new(std::cell::RefCell::new(None));
             let last_ts = std::cell::Cell::new(0.0_f64);
 
             let running_cb = Rc::clone(&running);
+            let raf_id_cb = Rc::clone(&raf_id);
             let slot_cb = Rc::clone(&cb_slot);
             let cb = wasm_bindgen::closure::Closure::<dyn FnMut(f64)>::new(move |ts: f64| {
+                raf_id_cb.set(None);
                 if !running_cb.get() {
                     return;
                 }
@@ -171,13 +180,18 @@ pub fn Root(
                 if let Some(win) = web_sys::window()
                     && let Some(ref f) = *slot_cb.borrow()
                 {
-                    let _ = win.request_animation_frame(f.as_ref().unchecked_ref());
+                    raf_id_cb.set(win.request_animation_frame(f.as_ref().unchecked_ref()).ok());
                 }
             });
-            let _ = window.request_animation_frame(cb.as_ref().unchecked_ref());
+            raf_id.set(
+                window
+                    .request_animation_frame(cb.as_ref().unchecked_ref())
+                    .ok(),
+            );
             *cb_slot.borrow_mut() = Some(cb);
             *raf_eff.borrow_mut() = Some(RafGuard {
                 active: running,
+                raf_id,
                 _cb: cb_slot,
             });
         });

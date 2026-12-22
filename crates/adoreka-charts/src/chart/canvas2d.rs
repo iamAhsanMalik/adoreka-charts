@@ -173,7 +173,11 @@ fn draw_scene_to_canvas_el(
     use std::collections::HashMap;
     use wasm_bindgen::JsCast;
 
-    let dpr = dpr.clamp(1.0, 4.0);
+    let dpr = if dpr.is_finite() {
+        dpr.clamp(1.0, 4.0)
+    } else {
+        1.0
+    };
     let css_w = if use_client_size {
         canvas.client_width() as f64
     } else {
@@ -259,7 +263,7 @@ fn draw_scene_to_canvas_el(
 
     let mut clip_active = false;
     let mut cur_alpha = 1.0_f64;
-    let mut cur_dashed = false;
+    let mut cur_dashed: Option<bool> = None;
     let mut cur_line_w = -1.0_f64;
     let mut cur_font: u8 = 0; // 1=kpi, 2=val, 3=axis
     let mut cur_fill = String::new();
@@ -285,6 +289,7 @@ fn draw_scene_to_canvas_el(
             ctx.restore();
             clip_active = false;
             cur_alpha = -1.0;
+            cur_dashed = None;
             cur_line_w = -1.0;
             cur_font = 0;
             cur_fill.clear();
@@ -324,11 +329,11 @@ fn draw_scene_to_canvas_el(
                         ctx.set_line_width(*stroke_width);
                         cur_line_w = *stroke_width;
                     }
-                    if cur_dashed != *dashed {
+                    if cur_dashed != Some(*dashed) {
                         DASH_ARRAYS.with(|(on, off)| {
                             let _ = ctx.set_line_dash(if *dashed { on } else { off });
                         });
-                        cur_dashed = *dashed;
+                        cur_dashed = Some(*dashed);
                     }
                     ctx.begin_path();
                     ctx.move_to(*x1, *y1);
@@ -352,11 +357,11 @@ fn draw_scene_to_canvas_el(
                 else {
                     continue;
                 };
-                if cur_dashed {
+                if cur_dashed != Some(false) {
                     DASH_ARRAYS.with(|(_, off)| {
                         let _ = ctx.set_line_dash(off);
                     });
-                    cur_dashed = false;
+                    cur_dashed = Some(false);
                 }
 
                 match fill {
@@ -426,11 +431,11 @@ fn draw_scene_to_canvas_el(
                 {
                     continue;
                 }
-                if cur_dashed {
+                if cur_dashed != Some(false) {
                     DASH_ARRAYS.with(|(_, off)| {
                         let _ = ctx.set_line_dash(off);
                     });
-                    cur_dashed = false;
+                    cur_dashed = Some(false);
                 }
                 ctx.begin_path();
                 let _ = ctx.arc(*cx, *cy, *r, 0.0, std::f64::consts::TAU);

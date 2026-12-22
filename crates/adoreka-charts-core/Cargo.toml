@@ -30,6 +30,10 @@ required-features = ["cartesian"]
 name = "scene_integration"
 required-features = ["cartesian", "polar", "candlestick"]
 
+[[test]]
+name = "release_hardening"
+required-features = ["cartesian"]
+
 [features]
 default = ["cartesian", "polar", "candlestick"]
 full = ["default", "world-map", "serde"]

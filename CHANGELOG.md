@@ -16,6 +16,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
   - **Optional `wasm32` dependencies:** Gated `js-sys`, `wasm-bindgen`, and `web-sys` behind `canvas` and `world-map` features in `adoreka-charts` and removed `gloo-timers`.
 - **Modular Architecture:** Split `scene/layout.rs` (shared brush slicing, continuous X parsing/sorting, slot inset, ticks), `world_map/meta_table.rs`, `viewbox.rs`, `chart/{color,svg_layer,a11y_table}.rs`, and `world_map/{a11y,overlay}.rs`.
 - **Columnar Pipeline, Candlestick Brush/Zoom & Canvas2D Batching (PR #21):**
+  - Applied brush slicing before Candlestick OHLC aggregation while preserving original `source_spans` and `SceneStats`.
+  - Wired direct columnar `NumericSeriesRef` and `CategoricalSeriesRef` scene-building paths (`ChartData`), eliminating per-point label `String` allocations.
+  - Enabled adaptive `DownsampleMode::Auto` point caps and switched `RendererMode::Auto` to evaluate total `render_complexity` (not just bucket count).
+  - Normalized multi-series LTTB selection, added Canvas2D `Path2D` caching and grouped mark clipping, and aligned `svg`/canvas feature gating.
 - **Dual Y-Axis, Brush/Zoom Range Selection & Pure-Rust HiDPI PNG Export (PR #15 & #16):**
   - Added `YAxisSide::{Left, Right}`, `ChartSeries::with_y_axis()`, and `y2_scale` / `y2_domain` / `y2_formatter` on `SceneConfig` and `chart::Root` with independent right-axis scaling, dynamic gutter sizing, and formatted tick/tooltip rows.
   - Added interactive drag-to-zoom / brush range selection (`brush_enabled`, `on_brush`, `ChartBrushEvent`, `brush_range`, `reset_zoom()`, double-click / `Escape` reset, and mobile `touch-action: none`). Brush windows slice raw data **before** `max_points` LTTB downsampling (`SceneIr::source_index_for`) so zooming into large datasets reveals full underlying detail.
