@@ -47,6 +47,7 @@ pub struct LinearGradientDef {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TextAlign {
     Start,
     Middle,
@@ -64,6 +65,7 @@ impl TextAlign {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TextKind {
     Axis,
     Value,
@@ -73,6 +75,7 @@ pub enum TextKind {
 /// Typed semantic or literal paint for [`SceneOp`] primitives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum Paint {
     /// Transparent / no paint (`"none"`).
     None,
@@ -124,6 +127,7 @@ impl Paint {
 
 /// Renderer-agnostic SVG/Canvas draw primitive compiled into [`SceneIr`].
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum SceneOp {
     Line {
         x1: f64,
@@ -222,6 +226,7 @@ pub struct SceneStats {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum HitMode {
     CartesianX,
     CartesianY,
