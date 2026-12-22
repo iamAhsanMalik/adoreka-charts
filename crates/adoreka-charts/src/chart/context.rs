@@ -1,17 +1,34 @@
-//! Reactive `ChartContext`, `ChartSyncContext`, zero-clone `HoverState`,
+//! Reactive `ChartContext`, `ChartSyncContext`, zero-clone `HoverState` / `HoverBucketState`,
 //! click-to-highlight selection (`ChartSelectEvent`), interactive brush/zoom
-//! (`ChartBrushEvent`), PNG/SVG/CSV export helpers, and `use_chart()` hook.
+//! (`ChartBrushEvent`), bucket-change hover callback (`ChartHoverEvent`), PNG/SVG/CSV export
+//! helpers, and `use_chart()` hook.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use adoreka_charts_core::{
-    CategoricalSeries, ChartKind, ChartSeries, CurveKind, NumericSeries, RendererMode, SceneIr,
-    TooltipAnalytics, TooltipIndicator, TooltipMode, compute_tooltip_analytics,
+    CategoricalSeries, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE, NumericSeries,
+    RendererMode, SceneIr, TooltipAnalytics, TooltipIndicator, TooltipMode,
+    compute_tooltip_analytics,
 };
 use dioxus::prelude::*;
 
-use crate::chart::canvas2d::export_scene_to_png_data_url;
+use crate::chart::canvas2d::export_scene_rc_to_png_data_url;
+
+/// Zero-clone active bucket identity without high-frequency pointer coordinates (`Copy`).
+/// Splitting bucket identity from pointer coordinates prevents 1px mousemove inside the same
+/// bucket from re-rendering `ChartHoverOverlay` or recomputing tooltip analytics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HoverBucketState {
+    /// Index into `SceneIr::hit_buckets`.
+    pub bucket_idx: usize,
+    /// `true` when triggered from a sibling chart via `chart::SyncGroup`.
+    pub is_synced: bool,
+    /// `true` when derived from a pinned click/keyboard selection rather than live pointer hover.
+    pub is_selected: bool,
+    /// `true` when initiated by keyboard navigation (drives polite ARIA live announcements).
+    pub is_keyboard: bool,
+}
 
 /// Zero-clone active pointer, keyboard, or pinned-selection hover snapshot (`Copy`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -26,6 +43,17 @@ pub struct HoverState {
     pub is_synced: bool,
     /// `true` when derived from a pinned click/keyboard selection rather than live pointer hover.
     pub is_selected: bool,
+}
+
+/// Event payload emitted when hover enters a different chart bucket (not on every pixel).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChartHoverEvent {
+    /// Index into `SceneIr::hit_buckets`.
+    pub bucket_idx: usize,
+    /// Category or timestamp label of the hovered bucket.
+    pub label: String,
+    /// `true` when initiated by keyboard navigation.
+    pub is_keyboard: bool,
 }
 
 /// Event payload emitted when a user clicks or presses Enter/Space on a chart data bucket.
@@ -60,6 +88,8 @@ pub struct ChartSyncContext {
 /// Reactive chart state and compiled `Rc<SceneIr>` exposed by `chart::Root` via [`use_chart`].
 #[derive(Clone, Copy)]
 pub struct ChartContext {
+    /// Deterministic instance ID used to scope `<defs>` IDs, canvas IDs, and ARIA links.
+    pub surface_id: ReadSignal<String>,
     /// Active chart geometry kind.
     pub kind: ReadSignal<ChartKind>,
     /// Active line/area curve interpolation mode.
@@ -68,6 +98,8 @@ pub struct ChartContext {
     pub renderer: ReadSignal<RendererMode>,
     /// Point/bucket threshold above which `RendererMode::Auto` switches to HTML5 Canvas2D on wasm32.
     pub canvas_threshold: ReadSignal<usize>,
+    /// Active color palette configured on `chart::Root` (empty falls back to `DEFAULT_PALETTE`).
+    pub palette: ReadSignal<Vec<String>>,
     /// Reference-counted memoized `SceneIr` (cloning the `Rc` on hot paths is O(1)).
     pub scene: Memo<Rc<SceneIr>>,
     /// Reactive series input signal.
@@ -78,10 +110,14 @@ pub struct ChartContext {
     pub categorical_series: ReadSignal<Vec<CategoricalSeries>>,
     /// Set of series names currently toggled off via `chart::Legend`.
     pub hidden_series: Signal<BTreeSet<String>>,
-    /// Local pointer or keyboard hover state.
-    pub hover_state: Signal<Option<HoverState>>,
+    /// Bucket-only hover state (updates only when crossing bucket boundaries).
+    pub hover_bucket: Signal<Option<HoverBucketState>>,
+    /// High-frequency pointer coordinates `(client_x, client_y)` for `TooltipMode::Cursor`.
+    pub hover_pointer: Signal<Option<(f64, f64)>>,
     /// Currently pinned/highlighted bucket index toggled by click or Enter/Space.
     pub selected_bucket: Signal<Option<usize>>,
+    /// Optional callback emitted when hover changes bucket.
+    pub on_hover: Option<EventHandler<Option<ChartHoverEvent>>>,
     /// Optional callback emitted whenever `selected_bucket` changes.
     pub on_select: Option<EventHandler<ChartSelectEvent>>,
     /// Whether horizontal drag-to-zoom / brush range selection is enabled.
@@ -107,6 +143,31 @@ pub struct ChartContext {
 }
 
 impl ChartContext {
+    /// Returns the DOM ID for `chart::Title` linked by `aria-labelledby`.
+    pub fn title_element_id(&self) -> String {
+        format!("dx-chart-title-{}", self.surface_id.read())
+    }
+
+    /// Returns the DOM ID for the visually-hidden accessible data table (`aria-describedby`).
+    pub fn a11y_table_element_id(&self) -> String {
+        format!("dx-chart-table-{}", self.surface_id.read())
+    }
+
+    /// Returns the DOM ID for the HTML5 `<canvas>` backing element.
+    pub fn canvas_element_id(&self) -> String {
+        format!("dx-chart-canvas-{}", self.surface_id.read())
+    }
+
+    /// Resolves the active palette color at index `idx`, falling back to `DEFAULT_PALETTE`.
+    pub fn palette_color(&self, idx: usize) -> String {
+        let pal = self.palette.read();
+        if pal.is_empty() {
+            DEFAULT_PALETTE[idx % DEFAULT_PALETTE.len()].to_string()
+        } else {
+            pal[idx % pal.len()].clone()
+        }
+    }
+
     /// Resolves the active renderer (`"canvas"` on wasm32 when the `canvas` feature is enabled
     /// and `adoreka_charts_core::should_use_canvas` returns `true`; `"svg"` everywhere else
     /// including SSR, Desktop, and Blitz).
@@ -202,7 +263,7 @@ impl ChartContext {
     }
 
     /// Applies a brushed sub-window `(sub_lo, sub_hi)` relative to the currently visible buckets,
-    /// mapping through `SceneIr::source_index_for` so zooming into LTTB-downsampled charts
+    /// mapping through `SceneIr::source_range_for` so zooming into LTTB/OHLC-downsampled charts
     /// slices the raw dataset for full-resolution detail.
     pub fn apply_brush_subrange(&mut self, sub_lo: usize, sub_hi: usize) {
         let (lo, hi) = if sub_lo <= sub_hi {
@@ -222,7 +283,7 @@ impl ChartContext {
         }
         let next = Some((raw_lo, raw_hi));
         self.selected_bucket.set(None);
-        self.hover_state.set(None);
+        self.set_hover(None);
         self.brush_range.set(next);
         if let Some(cb) = self.on_brush {
             cb.call(ChartBrushEvent {
@@ -252,7 +313,8 @@ impl ChartContext {
 
     /// Exports the current compiled chart scene as a standalone XML SVG string.
     pub fn export_svg(&self) -> String {
-        self.scene.read().to_svg_string()
+        let sid = self.surface_id.read();
+        adoreka_charts_core::to_svg_string_with_prefix(self.scene.read().as_ref(), &format!("dx-{sid}"))
     }
 
     /// Exports the current compiled chart scene's data buckets as an RFC-4180 CSV string.
@@ -261,57 +323,90 @@ impl ChartContext {
     }
 
     /// Renders the current compiled chart scene to an offscreen HiDPI HTML5 Canvas2D on `wasm32`
-    /// and returns a `data:image/png;base64,...` data URL (returns `None` on non-wasm targets).
+    /// styled from this chart's own DOM element without cloning `SceneIr` (returns `None` on
+    /// non-wasm targets).
     pub fn export_png(&self, scale: f64) -> Option<String> {
         let sc = Rc::clone(&self.scene.read());
-        export_scene_to_png_data_url(&sc, scale)
+        let id = self.canvas_element_id();
+        export_scene_rc_to_png_data_url(&sc, scale, Some(&id))
     }
 
-    /// Updates local hover state and broadcasts the active bucket label to `SyncGroup` if enabled.
-    /// Skips redundant `SyncGroup` signal writes when the active label has not changed.
+    /// Updates hover state while keeping `hover_bucket` isolated from 1px pointer moves inside
+    /// the same bucket. Broadcasts bucket changes to `SyncGroup` and `on_hover`.
     pub fn set_hover(&mut self, next: Option<HoverState>) {
-        if let Some(mut sync) = self.sync
-            && *sync.enabled.peek()
-        {
-            let sc = self.scene.peek();
-            match next {
-                Some(h) => {
-                    if let Some(bucket) = sc.hit_buckets.get(h.bucket_idx) {
-                        let changed =
-                            sync.active_label.peek().as_deref() != Some(bucket.label.as_str());
-                        if changed {
-                            sync.active_label.set(Some(bucket.label.clone()));
+        self.set_hover_with_source(next, false);
+    }
+
+    /// Updates hover state, marking whether it originated from keyboard navigation (used for
+    /// polite ARIA live announcements without flooding screen readers on mousemove).
+    pub fn set_hover_with_source(&mut self, next: Option<HoverState>, is_keyboard: bool) {
+        let next_bucket = next.map(|h| HoverBucketState {
+            bucket_idx: h.bucket_idx,
+            is_synced: h.is_synced,
+            is_selected: h.is_selected,
+            is_keyboard,
+        });
+        let next_ptr = next.map(|h| (h.client_x, h.client_y));
+        let prev_bucket = *self.hover_bucket.peek();
+        let bucket_changed = prev_bucket != next_bucket;
+
+        if bucket_changed {
+            if let Some(mut sync) = self.sync
+                && *sync.enabled.peek()
+            {
+                let sc = self.scene.peek();
+                match next_bucket {
+                    Some(h) => {
+                        if let Some(bucket) = sc.hit_buckets.get(h.bucket_idx) {
+                            let changed =
+                                sync.active_label.peek().as_deref() != Some(bucket.label.as_str());
+                            if changed {
+                                sync.active_label.set(Some(bucket.label.clone()));
+                            }
+                        }
+                    }
+                    None => {
+                        let prev_lbl = prev_bucket
+                            .and_then(|h| sc.hit_buckets.get(h.bucket_idx))
+                            .map(|b| b.label.as_str());
+                        if prev_lbl.is_some() && sync.active_label.peek().as_deref() == prev_lbl {
+                            sync.active_label.set(None);
                         }
                     }
                 }
-                None => {
-                    let prev_lbl = (*self.hover_state.peek())
-                        .and_then(|h| sc.hit_buckets.get(h.bucket_idx))
-                        .map(|b| b.label.as_str());
-                    if prev_lbl.is_some() && sync.active_label.peek().as_deref() == prev_lbl {
-                        sync.active_label.set(None);
-                    }
-                }
+            }
+            self.hover_bucket.set(next_bucket);
+            if let Some(cb) = self.on_hover {
+                let evt = next_bucket.and_then(|h| {
+                    self.scene.peek().hit_buckets.get(h.bucket_idx).map(|b| {
+                        ChartHoverEvent {
+                            bucket_idx: h.bucket_idx,
+                            label: b.label.clone(),
+                            is_keyboard: h.is_keyboard,
+                        }
+                    })
+                });
+                cb.call(evt);
             }
         }
-        self.hover_state.set(next);
+
+        if *self.hover_pointer.peek() != next_ptr {
+            self.hover_pointer.set(next_ptr);
+        }
     }
 
-    /// Returns local hover state if active, otherwise falls back to pinned click selection,
-    /// and finally resolves a matching bucket index from `SyncGroup`.
-    pub fn effective_hover(&self) -> Option<HoverState> {
-        if let Some(local) = *self.hover_state.read() {
+    /// Returns active bucket identity without subscribing to high-frequency pointer coordinates.
+    pub fn effective_hover_bucket(&self) -> Option<HoverBucketState> {
+        if let Some(local) = *self.hover_bucket.read() {
             return Some(local);
         }
         if let Some(sel_idx) = *self.selected_bucket.read() {
-            let scene = self.scene.read();
-            if let Some(bucket) = scene.hit_buckets.get(sel_idx) {
-                return Some(HoverState {
+            if sel_idx < self.scene.read().hit_buckets.len() {
+                return Some(HoverBucketState {
                     bucket_idx: sel_idx,
-                    client_x: bucket.x.unwrap_or(scene.width * 0.5),
-                    client_y: bucket.y.unwrap_or(28.0),
                     is_synced: false,
                     is_selected: true,
+                    is_keyboard: false,
                 });
             }
         }
@@ -323,19 +418,45 @@ impl ChartContext {
         let label = active_label.as_deref()?;
         let scene = self.scene.read();
         let idx = scene.hit_buckets.iter().position(|b| b.label == label)?;
-        let bucket = &scene.hit_buckets[idx];
-        Some(HoverState {
+        Some(HoverBucketState {
             bucket_idx: idx,
-            client_x: bucket.x.unwrap_or(scene.width * 0.5),
-            client_y: bucket.y.unwrap_or(28.0),
             is_synced: true,
             is_selected: false,
+            is_keyboard: false,
+        })
+    }
+
+    /// Returns local hover state if active, otherwise falls back to pinned click selection,
+    /// and finally resolves a matching bucket index from `SyncGroup`.
+    pub fn effective_hover(&self) -> Option<HoverState> {
+        let bucket_state = self.effective_hover_bucket()?;
+        let scene = self.scene.read();
+        let bucket = scene.hit_buckets.get(bucket_state.bucket_idx)?;
+        let (client_x, client_y) = if !bucket_state.is_synced && !bucket_state.is_selected {
+            (*self.hover_pointer.read()).unwrap_or_else(|| {
+                (
+                    bucket.x.unwrap_or(scene.width * 0.5),
+                    bucket.y.unwrap_or(28.0),
+                )
+            })
+        } else {
+            (
+                bucket.x.unwrap_or(scene.width * 0.5),
+                bucket.y.unwrap_or(28.0),
+            )
+        };
+        Some(HoverState {
+            bucket_idx: bucket_state.bucket_idx,
+            client_x,
+            client_y,
+            is_synced: bucket_state.is_synced,
+            is_selected: bucket_state.is_selected,
         })
     }
 
     /// Computes live analytics (rank, % delta, % share, vs average) for the active hover bucket.
     pub fn tooltip_analytics(&self) -> Option<TooltipAnalytics> {
-        let hover = self.effective_hover()?;
+        let hover = self.effective_hover_bucket()?;
         let scene = self.scene.read();
         let bucket = scene.hit_buckets.get(hover.bucket_idx)?;
         Some(compute_tooltip_analytics(scene.as_ref(), bucket))

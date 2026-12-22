@@ -1,7 +1,7 @@
 //! `chart::Tooltip` — headless rich analytics tooltip (`Cursor | Pinned | Inline | Off`)
-//! with automatic Rank/Peak badge, % vs previous, % share, persistent ARIA live region,
-//! zero-clone bucket lookup, sticky selection fallback, custom `ValueFormatter` parity, and
-//! SyncGroup support.
+//! with lazy `SceneIr::format_row_value`, smart ARIA announcements (`role="tooltip"` on pointer
+//! hover; `role="status"` + `aria-live="polite"` only on keyboard/selection/inline), optional
+//! localization labels, and a custom `children` render slot.
 
 use adoreka_charts_core::{HitMode, TooltipMode, compute_tooltip_analytics};
 use dioxus::prelude::*;
@@ -10,14 +10,34 @@ use crate::chart::context::use_chart;
 
 /// Headless rich analytics tooltip rendered inside `chart::Root`.
 #[component]
-pub fn Tooltip(#[props(default)] class: String) -> Element {
+pub fn Tooltip(
+    #[props(default)] class: String,
+    #[props(default = "Hover, tap, or use arrow keys to inspect".to_string())]
+    empty_label: String,
+    #[props(default = "Total".to_string())] total_label: String,
+    #[props(default = "vs Avg".to_string())] vs_avg_label: String,
+    /// Optional custom tooltip content overriding the default analytics card.
+    #[props(default)]
+    children: Option<Element>,
+) -> Element {
     let ctx = use_chart();
     let mode = *ctx.tooltip_mode.read();
     if mode == TooltipMode::Off {
         return rsx! {};
     }
 
-    let hover = ctx.effective_hover();
+    if let Some(custom) = children {
+        return rsx! {
+            div {
+                class: "{class}",
+                "data-chart-tooltip": "",
+                "data-mode": mode.as_str(),
+                {custom}
+            }
+        };
+    }
+
+    let hover_bucket = ctx.effective_hover_bucket();
     let scene = ctx.scene.read();
     let is_sequential = scene.hit_mode == HitMode::CartesianX;
     let hide_label = *ctx.hide_tooltip_label.read();
@@ -25,7 +45,7 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
     let indicator = *ctx.tooltip_indicator.read();
 
     if mode == TooltipMode::Inline {
-        let bucket = hover.and_then(|h| scene.hit_buckets.get(h.bucket_idx));
+        let bucket = hover_bucket.and_then(|h| scene.hit_buckets.get(h.bucket_idx));
         let is_active = bucket.is_some();
         return rsx! {
             div {
@@ -44,17 +64,17 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
                         span { key: "ir-{i}", "data-tooltip-row": "",
                             span { "data-tooltip-swatch": "", "aria-hidden": "true", style: "background:{r.color}" }
                             span { "{r.name}: " }
-                            strong { "{r.display_value()}" }
+                            strong { "{scene.format_row_value(r)}" }
                         }
                     }
                 } else {
-                    span { "data-tooltip-empty": "", "Hover, tap, or use arrow keys to inspect" }
+                    span { "data-tooltip-empty": "", "{empty_label}" }
                 }
             }
         };
     }
 
-    let active_pair = match hover {
+    let active_pair = match hover_bucket {
         Some(h) if !(mode == TooltipMode::Cursor && h.is_synced) => {
             scene.hit_buckets.get(h.bucket_idx).map(|bucket| {
                 let meta = compute_tooltip_analytics(scene.as_ref(), bucket);
@@ -67,9 +87,7 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
     let Some((h, bucket, meta)) = active_pair else {
         return rsx! {
             div {
-                role: "status",
-                "aria-live": "polite",
-                "aria-atomic": "true",
+                role: "tooltip",
                 "data-chart-tooltip": "",
                 "data-mode": mode.as_str(),
                 "data-active": "false",
@@ -78,11 +96,23 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
         };
     };
 
+    // Only announce live updates on keyboard navigation or pinned selection so mousemove never
+    // floods screen readers.
+    let announce_live = h.is_keyboard || h.is_selected;
+    let role_attr = if announce_live { "status" } else { "tooltip" };
+    let live_attr = if announce_live { Some("polite") } else { None };
+
     let style_pos = if mode == TooltipMode::Cursor && !h.is_selected {
+        let (cx, cy) = (*ctx.hover_pointer.read()).unwrap_or_else(|| {
+            (
+                bucket.x.unwrap_or(scene.width * 0.5),
+                bucket.y.unwrap_or(28.0),
+            )
+        });
         format!(
             "position:fixed;left:clamp(10px, {:.0}px, calc(100vw - 240px));top:clamp(12px, {:.0}px, calc(100vh - 160px));pointer-events:none;",
-            h.client_x + 14.0,
-            h.client_y - 36.0
+            cx + 14.0,
+            cy - 36.0
         )
     } else {
         "position:absolute;right:12px;top:48px;pointer-events:none;".to_string()
@@ -92,9 +122,9 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
 
     rsx! {
         div {
-            role: "status",
-            "aria-live": "polite",
-            "aria-atomic": "true",
+            role: role_attr,
+            "aria-live": live_attr,
+            "aria-atomic": if announce_live { Some("true") } else { None },
             class: "{class}",
             style: "{style_pos}",
             "data-chart-tooltip": "",
@@ -134,19 +164,19 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
                             span { "data-tooltip-swatch": "", "aria-hidden": "true", style: "background:{r.color}" }
                             "{r.name}"
                         }
-                        span { "data-tooltip-value": "", "{r.display_value()}" }
+                        span { "data-tooltip-value": "", "{scene.format_row_value(r)}" }
                     }
                 }
             }
 
             if show_total && bucket.rows.len() > 1 {
                 div { "data-tooltip-footer": "",
-                    span { "Total" }
+                    span { "{total_label}" }
                     strong { "{total_formatted}" }
                 }
             } else if let Some(vs_avg) = meta.vs_avg_pct {
                 div { "data-tooltip-footer": "",
-                    span { "vs Avg" }
+                    span { "{vs_avg_label}" }
                     strong {
                         if vs_avg >= 0.0 { "+{vs_avg:.1}%" } else { "{vs_avg:.1}%" }
                     }

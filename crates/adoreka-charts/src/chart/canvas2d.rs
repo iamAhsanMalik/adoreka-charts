@@ -1,156 +1,9 @@
-//! Pure-Rust `web-sys` HiDPI HTML5 Canvas2D renderer, CSS `var(--*)` / `oklch()` /
-//! `color-mix()` color utilities, light/dark-safe contrast surface resolution, and
-//! offscreen PNG export (`export_scene_to_png_data_url`).
+//! Pure-Rust `web-sys` HiDPI HTML5 Canvas2D renderer with theme caching, sparse `Path2dCache`,
+//! dirty context-state tracking, CSS client-size backing-store resolution, and zero-clone
+//! offscreen PNG export (`export_scene_to_png_data_url` / `export_scene_rc_to_png_data_url`).
 
-/// Applies an opacity factor `[0.0, 1.0]` to any resolved CSS color string for Canvas2D gradients.
-#[cfg(any(all(target_arch = "wasm32", feature = "canvas"), test))]
-pub(crate) fn mix_color_with_alpha(color: &str, alpha: f64) -> String {
-    let trimmed = color.trim();
-    if trimmed.is_empty() {
-        return "transparent".to_string();
-    }
-    let a = alpha.clamp(0.0, 1.0);
-    if (a - 1.0).abs() < 1e-6 {
-        return trimmed.to_string();
-    }
-
-    if let Some(hex) = trimmed.strip_prefix('#') {
-        if hex.len() == 6
-            && let (Ok(r), Ok(g), Ok(b)) = (
-                u8::from_str_radix(&hex[0..2], 16),
-                u8::from_str_radix(&hex[2..4], 16),
-                u8::from_str_radix(&hex[4..6], 16),
-            )
-        {
-            return format!("rgba({r}, {g}, {b}, {a:.3})");
-        }
-        if hex.len() == 3
-            && let (Ok(r), Ok(g), Ok(b)) = (
-                u8::from_str_radix(&hex[0..1], 16),
-                u8::from_str_radix(&hex[1..2], 16),
-                u8::from_str_radix(&hex[2..3], 16),
-            )
-        {
-            return format!("rgba({}, {}, {}, {a:.3})", r * 17, g * 17, b * 17);
-        }
-    }
-
-    if let Some(inner) = trimmed
-        .strip_prefix("rgb(")
-        .and_then(|s| s.strip_suffix(')'))
-        && inner.contains(',')
-    {
-        return format!("rgba({inner}, {a:.3})");
-    }
-
-    if let Some(inner) = trimmed
-        .strip_prefix("rgba(")
-        .and_then(|s| s.strip_suffix(')'))
-        && inner.contains(',')
-    {
-        let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
-        if parts.len() == 4 {
-            let base_a = parts[3].parse::<f64>().unwrap_or(1.0);
-            return format!(
-                "rgba({}, {}, {}, {:.3})",
-                parts[0],
-                parts[1],
-                parts[2],
-                (base_a * a).clamp(0.0, 1.0)
-            );
-        }
-    }
-
-    format!(
-        "color-mix(in srgb, {trimmed} {:.1}%, transparent)",
-        a * 100.0
-    )
-}
-
-#[cfg(any(all(target_arch = "wasm32", feature = "canvas"), test))]
-fn parse_rgb_channels(color: &str) -> Option<(f64, f64, f64)> {
-    let trimmed = color.trim();
-    if let Some(hex) = trimmed.strip_prefix('#') {
-        if hex.len() == 6 {
-            let r = u8::from_str_radix(&hex[0..2], 16).ok()? as f64;
-            let g = u8::from_str_radix(&hex[2..4], 16).ok()? as f64;
-            let b = u8::from_str_radix(&hex[4..6], 16).ok()? as f64;
-            return Some((r, g, b));
-        }
-        if hex.len() == 3 {
-            let r = (u8::from_str_radix(&hex[0..1], 16).ok()? * 17) as f64;
-            let g = (u8::from_str_radix(&hex[1..2], 16).ok()? * 17) as f64;
-            let b = (u8::from_str_radix(&hex[2..3], 16).ok()? * 17) as f64;
-            return Some((r, g, b));
-        }
-    }
-    if let Some(inner) = trimmed
-        .strip_prefix("rgba(")
-        .or_else(|| trimmed.strip_prefix("rgb("))
-        .and_then(|s| s.strip_suffix(')'))
-    {
-        let nums: Vec<f64> = inner
-            .split(|c: char| c == ',' || c == '/' || c.is_whitespace())
-            .filter(|s| !s.is_empty())
-            .filter_map(|s| s.parse::<f64>().ok())
-            .collect();
-        if nums.len() >= 3 {
-            return Some((nums[0], nums[1], nums[2]));
-        }
-    }
-    None
-}
-
-#[cfg(any(all(target_arch = "wasm32", feature = "canvas"), test))]
-fn is_opaque_css_bg(bg: &str) -> bool {
-    let trimmed = bg.trim();
-    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("transparent") {
-        return false;
-    }
-    if let Some(inner) = trimmed
-        .strip_prefix("rgba(")
-        .and_then(|s| s.strip_suffix(')'))
-    {
-        let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
-        if parts.len() == 4
-            && let Ok(alpha) = parts[3].parse::<f64>()
-        {
-            return alpha > 0.1;
-        }
-    }
-    if let Some((_, alpha_part)) = trimmed.split_once('/')
-        && let Ok(alpha) = alpha_part.trim().trim_end_matches(')').parse::<f64>()
-    {
-        return alpha > 0.1;
-    }
-    true
-}
-
-/// Resolves a readable high-contrast surface background for PNG export and point cutouts:
-/// 1. Uses explicit `--dx-chart-surface` if set.
-/// 2. Otherwise uses computed opaque `background-color` if non-transparent.
-/// 3. Otherwise inspects `fg_color` luminance so dark text (light theme) gets `#ffffff`
-///    and light text (dark theme) gets `#09090b`.
-#[cfg(any(all(target_arch = "wasm32", feature = "canvas"), test))]
-pub(crate) fn pick_contrasting_surface_color(
-    explicit_surface: Option<&str>,
-    bg_color: Option<&str>,
-    fg_color: &str,
-) -> String {
-    if let Some(surf) = explicit_surface.map(str::trim).filter(|s| !s.is_empty()) {
-        return surf.to_string();
-    }
-    if let Some(bg) = bg_color.map(str::trim).filter(|s| is_opaque_css_bg(s)) {
-        return bg.to_string();
-    }
-    if let Some((r, g, b)) = parse_rgb_channels(fg_color) {
-        let luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
-        if luminance < 0.5 {
-            return "#ffffff".to_string();
-        }
-    }
-    "#09090b".to_string()
-}
+#[cfg(all(target_arch = "wasm32", feature = "canvas"))]
+use crate::chart::color::{mix_color_with_alpha, pick_contrasting_surface_color};
 
 #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
 fn resolve_css_color(raw: &str, style: Option<&web_sys::CssStyleDeclaration>) -> String {
@@ -188,91 +41,163 @@ fn color_with_alpha(
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
-fn resolve_canvas_paint(
-    paint: &adoreka_charts_core::Paint,
-    fg_color: &str,
-    surface_color: &str,
-    candle_up: &str,
-    candle_down: &str,
+struct ResolvedTheme {
+    tick: u32,
+    fg_color: String,
+    surface_color: String,
+    candle_up: String,
+    candle_down: String,
+    kpi_font: String,
+    val_font: String,
+    axis_font: String,
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "canvas"))]
+impl ResolvedTheme {
+    fn from_style(style: Option<&web_sys::CssStyleDeclaration>, tick: u32) -> Self {
+        let read_opt = |name: &str| -> Option<String> {
+            style
+                .and_then(|st| st.get_property_value(name).ok())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        };
+        let read_or = |name: &str, def: &str| read_opt(name).unwrap_or_else(|| def.to_string());
+        let fg_color = read_or("color", "#e4e4e7");
+        let font_family = read_or("font-family", "system-ui, sans-serif");
+        let explicit_surface = read_opt("--dx-chart-surface");
+        let bg_color = read_opt("background-color");
+        let surface_color = pick_contrasting_surface_color(
+            explicit_surface.as_deref(),
+            bg_color.as_deref(),
+            &fg_color,
+        );
+        Self {
+            tick,
+            fg_color,
+            surface_color,
+            candle_up: read_or("--dx-chart-candle-up", "#22c55e"),
+            candle_down: read_or("--dx-chart-candle-down", "#f43f5e"),
+            kpi_font: format!("700 24px {font_family}"),
+            val_font: format!("600 11px {font_family}"),
+            axis_font: format!("500 10.5px {font_family}"),
+        }
+    }
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "canvas"))]
+fn resolve_canvas_paint<'a>(
+    paint: &'a adoreka_charts_core::Paint,
+    theme: &'a ResolvedTheme,
     style: Option<&web_sys::CssStyleDeclaration>,
-) -> Option<(String, f64)> {
+) -> Option<(std::borrow::Cow<'a, str>, f64)> {
     use adoreka_charts_core::Paint;
+    use std::borrow::Cow;
     match paint {
         Paint::None | Paint::Gradient(_) => None,
-        Paint::Grid => Some((fg_color.to_string(), 0.14)),
-        Paint::GridStrong => Some((fg_color.to_string(), 0.26)),
-        Paint::Surface => Some((surface_color.to_string(), 1.0)),
-        Paint::CandleUp => Some((candle_up.to_string(), 1.0)),
-        Paint::CandleDown => Some((candle_down.to_string(), 1.0)),
-        Paint::Color(c) => Some((resolve_css_color(c, style), 1.0)),
+        Paint::Grid => Some((Cow::Borrowed(&theme.fg_color), 0.14)),
+        Paint::GridStrong => Some((Cow::Borrowed(&theme.fg_color), 0.26)),
+        Paint::Surface => Some((Cow::Borrowed(&theme.surface_color), 1.0)),
+        Paint::CandleUp => Some((Cow::Borrowed(&theme.candle_up), 1.0)),
+        Paint::CandleDown => Some((Cow::Borrowed(&theme.candle_down), 1.0)),
+        Paint::Color(c) => {
+            if c.starts_with("var(") {
+                Some((Cow::Owned(resolve_css_color(c, style)), 1.0))
+            } else {
+                Some((Cow::Borrowed(c.as_ref()), 1.0))
+            }
+        }
         _ => None,
     }
 }
 
-/// Per-`chart::Canvas` cache of parsed `web_sys::Path2d` objects keyed by a `Weak<SceneIr>`
-/// pointer (preventing ABA heap-address reuse) so theme toggles and click-selection dimming never
-/// re-parse SVG path strings.
+/// Per-`chart::Canvas` sparse cache of parsed `web_sys::Path2d` objects and resolved CSS theme,
+/// keyed by a `Weak<SceneIr>` pointer (preventing ABA heap-address reuse) so theme toggles,
+/// selection dimming, and scatter plots avoid unnecessary allocations and path re-parsing.
 #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
 #[derive(Default)]
 pub(crate) struct Path2dCache {
     scene_ref: Option<std::rc::Weak<adoreka_charts_core::SceneIr>>,
-    paths: Vec<Option<web_sys::Path2d>>,
+    paths: std::collections::HashMap<usize, web_sys::Path2d>,
+    theme: Option<ResolvedTheme>,
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
 impl Path2dCache {
     fn sync_for_scene(&mut self, scene: &std::rc::Rc<adoreka_charts_core::SceneIr>) {
         let weak = std::rc::Rc::downgrade(scene);
-        let matches = self
+        if self
             .scene_ref
             .as_ref()
             .is_some_and(|prev| std::rc::Weak::ptr_eq(prev, &weak))
-            && self.paths.len() == scene.ops.len();
-        if matches {
+        {
             return;
         }
         self.scene_ref = Some(weak);
         self.paths.clear();
-        self.paths.reserve(scene.ops.len());
-        for op in &scene.ops {
-            let compiled = match op {
-                adoreka_charts_core::SceneOp::Path { d, .. } if !d.is_empty() => {
-                    web_sys::Path2d::new_with_path_string(d).ok()
-                }
-                _ => None,
-            };
-            self.paths.push(compiled);
+        for (idx, op) in scene.ops.iter().enumerate() {
+            if let adoreka_charts_core::SceneOp::Path { d, .. } = op
+                && !d.is_empty()
+                && let Ok(p2d) = web_sys::Path2d::new_with_path_string(d)
+            {
+                self.paths.insert(idx, p2d);
+            }
         }
     }
 }
 
-/// Shared pure-Rust `web-sys` Canvas2D renderer used by both live `chart::Canvas` and
-/// offscreen HiDPI PNG export (`export_scene_to_png_data_url`). Batches consecutive clipped
-/// marks under a single `save`/`clip`/`restore` region, reuses cached `Path2d` objects when
-/// provided, and dims only data marks when `dim_marks` is `true`.
 #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
+thread_local! {
+    static DASH_ARRAYS: (js_sys::Array, js_sys::Array) = {
+        let dash_val = wasm_bindgen::JsValue::from_f64(3.0);
+        (js_sys::Array::of2(&dash_val, &dash_val), js_sys::Array::new())
+    };
+}
+
+/// Shared pure-Rust `web-sys` Canvas2D renderer used by both live `chart::Canvas` and
+/// offscreen HiDPI PNG export. Tracks dirty context state to skip redundant JS setters.
+#[cfg(all(target_arch = "wasm32", feature = "canvas"))]
+#[allow(clippy::too_many_arguments)]
 fn draw_scene_to_canvas_el(
     window: &web_sys::Window,
     canvas: &web_sys::HtmlCanvasElement,
     style_el: &web_sys::Element,
     scene: &std::rc::Rc<adoreka_charts_core::SceneIr>,
     dpr: f64,
+    theme_tick: u32,
     fill_background: bool,
     dim_marks: bool,
+    use_client_size: bool,
     mut path_cache: Option<&mut Path2dCache>,
 ) {
     use adoreka_charts_core::{Paint, SceneOp, TextAlign, TextKind};
     use std::collections::HashMap;
-    use wasm_bindgen::{JsCast, JsValue};
+    use wasm_bindgen::JsCast;
 
     let dpr = dpr.clamp(1.0, 4.0);
-    let target_w = (scene.width * dpr).round().max(1.0) as u32;
-    let target_h = (scene.height * dpr).round().max(1.0) as u32;
-    if canvas.width() != target_w {
-        canvas.set_width(target_w);
+    let css_w = if use_client_size {
+        canvas.client_width() as f64
+    } else {
+        0.0
+    };
+    let css_h = if use_client_size {
+        canvas.client_height() as f64
+    } else {
+        0.0
+    };
+    let (backing_w, backing_h, sx, sy) = if css_w > 1.0 && css_h > 1.0 && scene.width > 0.0 && scene.height > 0.0 {
+        let bw = (css_w * dpr).round().max(1.0) as u32;
+        let bh = (css_h * dpr).round().max(1.0) as u32;
+        (bw, bh, (css_w / scene.width) * dpr, (css_h / scene.height) * dpr)
+    } else {
+        let bw = (scene.width * dpr).round().max(1.0) as u32;
+        let bh = (scene.height * dpr).round().max(1.0) as u32;
+        (bw, bh, dpr, dpr)
+    };
+    if canvas.width() != backing_w {
+        canvas.set_width(backing_w);
     }
-    if canvas.height() != target_h {
-        canvas.set_height(target_h);
+    if canvas.height() != backing_h {
+        canvas.set_height(backing_h);
     }
 
     let Ok(Some(ctx_obj)) = canvas.get_context("2d") else {
@@ -282,40 +207,33 @@ fn draw_scene_to_canvas_el(
         return;
     };
 
-    let _ = ctx.set_transform(dpr, 0.0, 0.0, dpr, 0.0, 0.0);
+    let _ = ctx.set_transform(sx, 0.0, 0.0, sy, 0.0, 0.0);
     ctx.clear_rect(0.0, 0.0, scene.width, scene.height);
 
-    let computed = window.get_computed_style(style_el).ok().flatten();
+    let owned_theme: ResolvedTheme;
+    let computed: Option<web_sys::CssStyleDeclaration>;
+    let (theme, cached_paths): (&ResolvedTheme, Option<&std::collections::HashMap<usize, web_sys::Path2d>>) =
+        if let Some(cache) = path_cache.as_deref_mut() {
+            cache.sync_for_scene(scene);
+            let st = window.get_computed_style(style_el).ok().flatten();
+            if cache.theme.as_ref().is_none_or(|t| t.tick != theme_tick) {
+                cache.theme = Some(ResolvedTheme::from_style(st.as_ref(), theme_tick));
+            }
+            computed = st;
+            (cache.theme.as_ref().expect("just set"), Some(&cache.paths))
+        } else {
+            computed = window.get_computed_style(style_el).ok().flatten();
+            owned_theme = ResolvedTheme::from_style(computed.as_ref(), theme_tick);
+            (&owned_theme, None)
+        };
     let st_ref = computed.as_ref();
-
-    let read_prop_opt = |name: &str| -> Option<String> {
-        st_ref
-            .and_then(|st| st.get_property_value(name).ok())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-    };
-    let read_prop = |name: &str, default: &str| -> String {
-        read_prop_opt(name).unwrap_or_else(|| default.to_string())
-    };
-
-    let fg_color = read_prop("color", "#e4e4e7");
-    let font_family = read_prop("font-family", "system-ui, sans-serif");
-    let explicit_surface = read_prop_opt("--dx-chart-surface");
-    let bg_color = read_prop_opt("background-color");
-    let surface_color =
-        pick_contrasting_surface_color(explicit_surface.as_deref(), bg_color.as_deref(), &fg_color);
-    let candle_up = read_prop("--dx-chart-candle-up", "#22c55e");
-    let candle_down = read_prop("--dx-chart-candle-down", "#f43f5e");
 
     if fill_background {
         ctx.set_global_alpha(1.0);
-        ctx.set_fill_style_str(&surface_color);
+        ctx.set_fill_style_str(&theme.surface_color);
         ctx.fill_rect(0.0, 0.0, scene.width, scene.height);
     }
 
-    let kpi_font = format!("700 24px {font_family}");
-    let val_font = format!("600 11px {font_family}");
-    let axis_font = format!("500 10.5px {font_family}");
     let mark_dim = if dim_marks { 0.52 } else { 1.0 };
 
     let mut gradients: HashMap<&str, web_sys::CanvasGradient> =
@@ -331,15 +249,14 @@ fn draw_scene_to_canvas_el(
         gradients.insert(g.id.as_str(), cg);
     }
 
-    if let Some(cache) = path_cache.as_deref_mut() {
-        cache.sync_for_scene(scene);
-    }
-
-    let dash_val = JsValue::from_f64(3.0);
-    let dash_on = js_sys::Array::of2(&dash_val, &dash_val);
-    let dash_off = js_sys::Array::new();
-
     let mut clip_active = false;
+    let mut cur_alpha = 1.0_f64;
+    let mut cur_dashed = false;
+    let mut cur_line_w = -1.0_f64;
+    let mut cur_font: u8 = 0; // 1=kpi, 2=val, 3=axis
+    let mut cur_fill = String::new();
+    let mut cur_stroke = String::new();
+
     for (op_idx, op) in scene.ops.iter().enumerate() {
         let is_mark = op.is_clipped_mark();
         let need_clip = scene.clip_marks && is_mark;
@@ -355,9 +272,15 @@ fn draw_scene_to_canvas_el(
             );
             ctx.clip();
             clip_active = true;
+            // Canvas save/restore resets transform? No, clip only — state remains synced.
         } else if !need_clip && clip_active {
             ctx.restore();
             clip_active = false;
+            cur_alpha = -1.0;
+            cur_line_w = -1.0;
+            cur_font = 0;
+            cur_fill.clear();
+            cur_stroke.clear();
         }
 
         match op {
@@ -370,18 +293,35 @@ fn draw_scene_to_canvas_el(
                 stroke_width,
                 dashed,
             } => {
-                if let Some((col, alpha)) = resolve_canvas_paint(
-                    stroke,
-                    &fg_color,
-                    &surface_color,
-                    &candle_up,
-                    &candle_down,
-                    st_ref,
-                ) {
-                    ctx.set_global_alpha(alpha * op_dim);
-                    ctx.set_stroke_style_str(&col);
-                    ctx.set_line_width(*stroke_width);
-                    let _ = ctx.set_line_dash(if *dashed { &dash_on } else { &dash_off });
+                if !x1.is_finite()
+                    || !y1.is_finite()
+                    || !x2.is_finite()
+                    || !y2.is_finite()
+                    || !stroke_width.is_finite()
+                {
+                    continue;
+                }
+                if let Some((col, base_a)) = resolve_canvas_paint(stroke, theme, st_ref) {
+                    let target_a = (base_a * op_dim).clamp(0.0, 1.0);
+                    if (cur_alpha - target_a).abs() > 1e-4 {
+                        ctx.set_global_alpha(target_a);
+                        cur_alpha = target_a;
+                    }
+                    if cur_stroke != col.as_ref() {
+                        ctx.set_stroke_style_str(col.as_ref());
+                        cur_stroke.clear();
+                        cur_stroke.push_str(col.as_ref());
+                    }
+                    if (cur_line_w - *stroke_width).abs() > 1e-4 {
+                        ctx.set_line_width(*stroke_width);
+                        cur_line_w = *stroke_width;
+                    }
+                    if cur_dashed != *dashed {
+                        DASH_ARRAYS.with(|(on, off)| {
+                            let _ = ctx.set_line_dash(if *dashed { on } else { off });
+                        });
+                        cur_dashed = *dashed;
+                    }
                     ctx.begin_path();
                     ctx.move_to(*x1, *y1);
                     ctx.line_to(*x2, *y2);
@@ -395,62 +335,69 @@ fn draw_scene_to_canvas_el(
                 stroke,
                 stroke_width,
             } => {
-                if d.is_empty() {
+                if d.is_empty() || !fill_opacity.is_finite() || !stroke_width.is_finite() {
                     continue;
                 }
-                let cached = path_cache
-                    .as_deref()
-                    .and_then(|c| c.paths.get(op_idx))
-                    .and_then(Option::as_ref);
-                let owned_fallback;
-                let path = if let Some(p) = cached {
-                    p
-                } else {
-                    let Ok(p) = web_sys::Path2d::new_with_path_string(d) else {
-                        continue;
-                    };
-                    owned_fallback = p;
-                    &owned_fallback
+                let cached_p2d = cached_paths.and_then(|p| p.get(&op_idx).cloned());
+                let Some(p2d) =
+                    cached_p2d.or_else(|| web_sys::Path2d::new_with_path_string(d).ok())
+                else {
+                    continue;
                 };
+                if cur_dashed {
+                    DASH_ARRAYS.with(|(_, off)| {
+                        let _ = ctx.set_line_dash(off);
+                    });
+                    cur_dashed = false;
+                }
+
                 match fill {
-                    Paint::None => {}
                     Paint::Gradient(id) => {
-                        if let Some(grad) = gradients.get(id.as_str()) {
-                            ctx.set_global_alpha(*fill_opacity * op_dim);
-                            ctx.set_fill_style_canvas_gradient(grad);
-                            ctx.fill_with_path_2d(path);
+                        if let Some(cg) = gradients.get(id.as_ref()) {
+                            let target_a = (*fill_opacity * op_dim).clamp(0.0, 1.0);
+                            if (cur_alpha - target_a).abs() > 1e-4 {
+                                ctx.set_global_alpha(target_a);
+                                cur_alpha = target_a;
+                            }
+                            ctx.set_fill_style_canvas_gradient(cg);
+                            cur_fill.clear();
+                            ctx.fill_with_path_2d(&p2d);
                         }
                     }
                     other => {
-                        if let Some((col, alpha)) = resolve_canvas_paint(
-                            other,
-                            &fg_color,
-                            &surface_color,
-                            &candle_up,
-                            &candle_down,
-                            st_ref,
-                        ) {
-                            ctx.set_global_alpha(alpha * *fill_opacity * op_dim);
-                            ctx.set_fill_style_str(&col);
-                            ctx.fill_with_path_2d(path);
+                        if let Some((col, base_a)) = resolve_canvas_paint(other, theme, st_ref) {
+                            let target_a = (base_a * *fill_opacity * op_dim).clamp(0.0, 1.0);
+                            if (cur_alpha - target_a).abs() > 1e-4 {
+                                ctx.set_global_alpha(target_a);
+                                cur_alpha = target_a;
+                            }
+                            if cur_fill != col.as_ref() {
+                                ctx.set_fill_style_str(col.as_ref());
+                                cur_fill.clear();
+                                cur_fill.push_str(col.as_ref());
+                            }
+                            ctx.fill_with_path_2d(&p2d);
                         }
                     }
                 }
                 if *stroke_width > 0.0
-                    && let Some((col, alpha)) = resolve_canvas_paint(
-                        stroke,
-                        &fg_color,
-                        &surface_color,
-                        &candle_up,
-                        &candle_down,
-                        st_ref,
-                    )
+                    && let Some((col, base_a)) = resolve_canvas_paint(stroke, theme, st_ref)
                 {
-                    ctx.set_global_alpha(alpha * op_dim);
-                    ctx.set_stroke_style_str(&col);
-                    ctx.set_line_width(*stroke_width);
-                    let _ = ctx.set_line_dash(&dash_off);
-                    ctx.stroke_with_path(path);
+                    let target_a = (base_a * op_dim).clamp(0.0, 1.0);
+                    if (cur_alpha - target_a).abs() > 1e-4 {
+                        ctx.set_global_alpha(target_a);
+                        cur_alpha = target_a;
+                    }
+                    if cur_stroke != col.as_ref() {
+                        ctx.set_stroke_style_str(col.as_ref());
+                        cur_stroke.clear();
+                        cur_stroke.push_str(col.as_ref());
+                    }
+                    if (cur_line_w - *stroke_width).abs() > 1e-4 {
+                        ctx.set_line_width(*stroke_width);
+                        cur_line_w = *stroke_width;
+                    }
+                    ctx.stroke_with_path(&p2d);
                 }
             }
             SceneOp::Circle {
@@ -462,34 +409,53 @@ fn draw_scene_to_canvas_el(
                 stroke,
                 stroke_width,
             } => {
+                if !cx.is_finite()
+                    || !cy.is_finite()
+                    || !r.is_finite()
+                    || !fill_opacity.is_finite()
+                    || !stroke_width.is_finite()
+                    || *r <= 0.0
+                {
+                    continue;
+                }
+                if cur_dashed {
+                    DASH_ARRAYS.with(|(_, off)| {
+                        let _ = ctx.set_line_dash(off);
+                    });
+                    cur_dashed = false;
+                }
                 ctx.begin_path();
                 let _ = ctx.arc(*cx, *cy, *r, 0.0, std::f64::consts::TAU);
-                if let Some((col, alpha)) = resolve_canvas_paint(
-                    fill,
-                    &fg_color,
-                    &surface_color,
-                    &candle_up,
-                    &candle_down,
-                    st_ref,
-                ) {
-                    ctx.set_global_alpha(alpha * *fill_opacity * op_dim);
-                    ctx.set_fill_style_str(&col);
+                if let Some((col, base_a)) = resolve_canvas_paint(fill, theme, st_ref) {
+                    let target_a = (base_a * *fill_opacity * op_dim).clamp(0.0, 1.0);
+                    if (cur_alpha - target_a).abs() > 1e-4 {
+                        ctx.set_global_alpha(target_a);
+                        cur_alpha = target_a;
+                    }
+                    if cur_fill != col.as_ref() {
+                        ctx.set_fill_style_str(col.as_ref());
+                        cur_fill.clear();
+                        cur_fill.push_str(col.as_ref());
+                    }
                     ctx.fill();
                 }
                 if *stroke_width > 0.0
-                    && let Some((col, alpha)) = resolve_canvas_paint(
-                        stroke,
-                        &fg_color,
-                        &surface_color,
-                        &candle_up,
-                        &candle_down,
-                        st_ref,
-                    )
+                    && let Some((col, base_a)) = resolve_canvas_paint(stroke, theme, st_ref)
                 {
-                    ctx.set_global_alpha(alpha * op_dim);
-                    ctx.set_stroke_style_str(&col);
-                    ctx.set_line_width(*stroke_width);
-                    let _ = ctx.set_line_dash(&dash_off);
+                    let target_a = (base_a * op_dim).clamp(0.0, 1.0);
+                    if (cur_alpha - target_a).abs() > 1e-4 {
+                        ctx.set_global_alpha(target_a);
+                        cur_alpha = target_a;
+                    }
+                    if cur_stroke != col.as_ref() {
+                        ctx.set_stroke_style_str(col.as_ref());
+                        cur_stroke.clear();
+                        cur_stroke.push_str(col.as_ref());
+                    }
+                    if (cur_line_w - *stroke_width).abs() > 1e-4 {
+                        ctx.set_line_width(*stroke_width);
+                        cur_line_w = *stroke_width;
+                    }
                     ctx.stroke();
                 }
             }
@@ -500,15 +466,28 @@ fn draw_scene_to_canvas_el(
                 align,
                 kind,
             } => {
-                let (alpha, font) = match kind {
-                    TextKind::Kpi => (1.0, kpi_font.as_str()),
-                    TextKind::Value => (0.92, val_font.as_str()),
-                    TextKind::Axis => (0.68, axis_font.as_str()),
-                    _ => (0.92, val_font.as_str()),
+                if !x.is_finite() || !y.is_finite() {
+                    continue;
+                }
+                let (alpha, font_id, font_str) = match kind {
+                    TextKind::Axis => (0.68, 3u8, theme.axis_font.as_str()),
+                    TextKind::Value => (0.92, 2u8, theme.val_font.as_str()),
+                    TextKind::Kpi => (1.0, 1u8, theme.kpi_font.as_str()),
+                    _ => (0.92, 2u8, theme.val_font.as_str()),
                 };
-                ctx.set_global_alpha(alpha);
-                ctx.set_fill_style_str(&fg_color);
-                ctx.set_font(font);
+                if (cur_alpha - alpha).abs() > 1e-4 {
+                    ctx.set_global_alpha(alpha);
+                    cur_alpha = alpha;
+                }
+                if cur_fill != theme.fg_color {
+                    ctx.set_fill_style_str(&theme.fg_color);
+                    cur_fill.clear();
+                    cur_fill.push_str(&theme.fg_color);
+                }
+                if cur_font != font_id {
+                    ctx.set_font(font_str);
+                    cur_font = font_id;
+                }
                 ctx.set_text_align(match align {
                     TextAlign::Start => "left",
                     TextAlign::Middle => "center",
@@ -531,6 +510,7 @@ pub(crate) fn draw_scene_to_canvas2d(
     canvas_id: &str,
     scene: &std::rc::Rc<adoreka_charts_core::SceneIr>,
     dim_marks: bool,
+    theme_tick: u32,
     path_cache: &mut Path2dCache,
 ) -> bool {
     use wasm_bindgen::JsCast;
@@ -553,11 +533,45 @@ pub(crate) fn draw_scene_to_canvas2d(
         &el,
         scene,
         dpr,
+        theme_tick,
         false,
         dim_marks,
+        true,
         Some(path_cache),
     );
     true
+}
+
+/// Zero-clone internal PNG export helper allowing callers to pass a specific DOM element ID
+/// for theme style resolution.
+pub(crate) fn export_scene_rc_to_png_data_url(
+    scene_rc: &std::rc::Rc<adoreka_charts_core::SceneIr>,
+    scale: f64,
+    style_el_id: Option<&str>,
+) -> Option<String> {
+    #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
+    {
+        use wasm_bindgen::JsCast;
+        let window = web_sys::window()?;
+        let document = window.document()?;
+        let el = document.create_element("canvas").ok()?;
+        let canvas = el.dyn_into::<web_sys::HtmlCanvasElement>().ok()?;
+        let style_el = style_el_id
+            .and_then(|id| document.get_element_by_id(id))
+            .or_else(|| document.query_selector("[data-chart]").ok().flatten())
+            .or_else(|| document.query_selector("[data-theme]").ok().flatten())
+            .or_else(|| document.query_selector("body").ok().flatten())
+            .or_else(|| document.document_element())?;
+        draw_scene_to_canvas_el(
+            &window, &canvas, &style_el, scene_rc, scale, 0, true, false, false, None,
+        );
+        canvas.to_data_url_with_type("image/png").ok()
+    }
+    #[cfg(not(all(target_arch = "wasm32", feature = "canvas")))]
+    {
+        let _ = (scene_rc, scale, style_el_id);
+        None
+    }
 }
 
 /// Renders any compiled [`adoreka_charts_core::SceneIr`] onto an offscreen HiDPI HTML5 `<canvas>`
@@ -571,92 +585,12 @@ pub fn export_scene_to_png_data_url(
 ) -> Option<String> {
     #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
     {
-        use wasm_bindgen::JsCast;
-        let window = web_sys::window()?;
-        let document = window.document()?;
-        let el = document.create_element("canvas").ok()?;
-        let canvas = el.dyn_into::<web_sys::HtmlCanvasElement>().ok()?;
-        let style_el = document
-            .query_selector("[data-chart]")
-            .ok()
-            .flatten()
-            .or_else(|| document.query_selector("[data-theme]").ok().flatten())
-            .or_else(|| document.query_selector("body").ok().flatten())
-            .or_else(|| document.document_element())?;
         let scene_rc = std::rc::Rc::new(scene.clone());
-        draw_scene_to_canvas_el(
-            &window, &canvas, &style_el, &scene_rc, scale, true, false, None,
-        );
-        canvas.to_data_url_with_type("image/png").ok()
+        export_scene_rc_to_png_data_url(&scene_rc, scale, None)
     }
     #[cfg(not(all(target_arch = "wasm32", feature = "canvas")))]
     {
         let _ = (scene, scale);
         None
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{mix_color_with_alpha, pick_contrasting_surface_color};
-
-    #[test]
-    fn color_alpha_mixing_handles_hex_rgb_oklch_lab_and_named() {
-        assert_eq!(
-            mix_color_with_alpha("#6366f1", 0.36),
-            "rgba(99, 102, 241, 0.360)"
-        );
-        assert_eq!(
-            mix_color_with_alpha("#f0a", 0.5),
-            "rgba(255, 0, 170, 0.500)"
-        );
-        assert_eq!(
-            mix_color_with_alpha("rgb(10, 20, 30)", 0.25),
-            "rgba(10, 20, 30, 0.250)"
-        );
-        assert_eq!(
-            mix_color_with_alpha("rgba(10, 20, 30, 0.5)", 0.5),
-            "rgba(10, 20, 30, 0.250)"
-        );
-        assert_eq!(
-            mix_color_with_alpha("rgb(99 102 241)", 0.3),
-            "color-mix(in srgb, rgb(99 102 241) 30.0%, transparent)"
-        );
-        assert_eq!(
-            mix_color_with_alpha("oklch(0.65 0.2 260)", 0.36),
-            "color-mix(in srgb, oklch(0.65 0.2 260) 36.0%, transparent)"
-        );
-        assert_eq!(
-            mix_color_with_alpha("red", 0.4),
-            "color-mix(in srgb, red 40.0%, transparent)"
-        );
-        assert_eq!(
-            mix_color_with_alpha("oklch(0.65 0.2 260)", 1.0),
-            "oklch(0.65 0.2 260)"
-        );
-    }
-
-    #[test]
-    fn contrasting_surface_color_is_readable_on_light_and_dark_themes() {
-        // Explicit token wins
-        assert_eq!(
-            pick_contrasting_surface_color(Some("#111114"), Some("rgb(255, 255, 255)"), "#000"),
-            "#111114"
-        );
-        // Opaque computed background wins when token is unset
-        assert_eq!(
-            pick_contrasting_surface_color(None, Some("rgb(248, 250, 252)"), "rgb(15, 23, 42)"),
-            "rgb(248, 250, 252)"
-        );
-        // Transparent background + dark foreground (light theme) falls back to #ffffff
-        assert_eq!(
-            pick_contrasting_surface_color(None, Some("rgba(0, 0, 0, 0)"), "rgb(15, 23, 42)"),
-            "#ffffff"
-        );
-        // Transparent background + light foreground (dark theme) falls back to #09090b
-        assert_eq!(
-            pick_contrasting_surface_color(None, Some("transparent"), "rgb(250, 250, 250)"),
-            "#09090b"
-        );
     }
 }
