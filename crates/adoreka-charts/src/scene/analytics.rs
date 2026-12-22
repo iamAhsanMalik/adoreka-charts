@@ -1,7 +1,5 @@
 //! `O(log N)` hit-testing, precomputed `O(log N)` zero-allocation tooltip analytics,
-//! and idle peak callout geometry.
-
-use crate::data::format_number;
+//! and idle peak callout geometry (respecting custom `SceneIr::formatter`).
 
 use super::{HitBucket, HitMode, PeakCallout, SceneIr, TooltipAnalytics};
 
@@ -258,7 +256,7 @@ pub fn compute_tooltip_analytics(scene: &SceneIr, bucket: &HitBucket) -> Tooltip
     }
 }
 
-/// Computes idle peak/slice leader-line callout arrow geometry.
+/// Computes idle peak/slice leader-line callout arrow geometry, formatted with `scene.format_value`.
 pub fn compute_peak_callout(scene: &SceneIr) -> Option<PeakCallout> {
     if scene.hit_buckets.is_empty() {
         return None;
@@ -297,7 +295,7 @@ pub fn compute_peak_callout(scene: &SceneIr) -> Option<PeakCallout> {
             } else {
                 scene.plot_box.y + 28.0
             };
-            let text = format!("Peak: {short_lbl} · {}", format_number(best_val));
+            let text = format!("Peak: {short_lbl} · {}", scene.format_value(best_val));
             let max_bw = (scene.width - 16.0).clamp(60.0, 176.0);
             let box_w =
                 ((text.chars().count() as f64) * 6.2 + 18.0).clamp(60.0_f64.min(max_bw), max_bw);

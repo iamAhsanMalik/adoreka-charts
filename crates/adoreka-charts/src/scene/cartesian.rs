@@ -1,7 +1,8 @@
 //! Cartesian scene builders: HorizontalBar, Bar, StackedBar, DivergingBar,
 //! Area, StackedArea, StackedAreaExpanded, Line, Scatter, and Sparkline.
-//! Supports linear/logarithmic Y-scales, explicit `ScaleDomain`, custom `ValueFormatter`,
-//! `ReferenceLine`/`ReferenceBand` overlays, and label-based series joining (`join_by_label`).
+//! Supports Category/Linear/Time X-scales, Linear/Log Y-scales, exact `ScaleDomain::fixed`
+//! bounds with plot-box clipping, custom `ValueFormatter`, `ReferenceLine`/`ReferenceBand`
+//! overlays, and label-based series joining (`join_by_label`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -14,8 +15,8 @@ use crate::math::{
 
 use super::{
     HitBucket, HitMode, LinearGradientDef, Paint, PlotBox, Scale, SceneConfig, SceneIr, SceneOp,
-    SceneStats, TextAlign, TextKind, TooltipRow, VisibleSeries, YScaleKind, empty_scene,
-    format_compact_number, palette_color,
+    SceneStats, TextAlign, TextKind, TooltipRow, VisibleSeries, XScaleKind, YScaleKind,
+    empty_scene, format_compact_number, format_timestamp_ms, palette_color, parse_timestamp_ms,
 };
 
 #[inline]
@@ -49,18 +50,38 @@ pub(crate) fn build_horizontal_bar_scene(
     let pad_b = if cfg.show_axes { 28.0 } else { 12.0 };
     let plot_w = (w - pad_l - pad_r).max(40.0);
     let plot_h = (h - pad_t - pad_b).max(40.0);
+    let raw_min = cfg.y_domain.min.unwrap_or(0.0);
     let raw_max = cfg
         .y_domain
         .max
         .unwrap_or_else(|| pts.iter().map(|p| p.value).fold(10.0_f64, f64::max));
-    let ticks = nice_ticks(0.0, raw_max, 4);
-    let max_v = ticks.last().copied().unwrap_or(10.0).max(1e-9);
+    let nice = nice_ticks(raw_min, raw_max, 4);
+    let domain_min = cfg
+        .y_domain
+        .min
+        .unwrap_or_else(|| nice.first().copied().unwrap_or(0.0));
+    let max_v = cfg
+        .y_domain
+        .max
+        .unwrap_or_else(|| nice.last().copied().unwrap_or(10.0))
+        .max(domain_min + 1e-9);
+    let x_scale = Scale::Linear {
+        domain_min,
+        domain_max: max_v,
+        range_start: pad_l,
+        range_end: pad_l + plot_w,
+    };
+    let ticks = if cfg.y_domain.is_constrained() {
+        x_scale.ticks_in_domain(4)
+    } else {
+        nice
+    };
 
     let mut ops = Vec::with_capacity(pts.len() * 3 + ticks.len() * 2);
     let mut hit_buckets = Vec::with_capacity(pts.len());
 
     for (ti, &t) in ticks.iter().enumerate() {
-        let x = pad_l + (t / max_v) * plot_w;
+        let x = x_scale.map(t);
         if cfg.show_grid {
             ops.push(SceneOp::Line {
                 x1: x,
@@ -87,7 +108,8 @@ pub(crate) fn build_horizontal_bar_scene(
     let bar_h = (row_h * 0.62).min(24.0);
     for (i, p) in pts.iter().enumerate() {
         let y = pad_t + (i as f64) * row_h + (row_h - bar_h) * 0.5;
-        let bw = (p.value.max(0.0) / max_v) * plot_w;
+        let val = if p.value.is_finite() { p.value } else { 0.0 };
+        let bw = (x_scale.map(val) - pad_l).max(0.0);
         let col_arc: Arc<str> = match &p.color {
             Some(c) => Arc::from(c.as_str()),
             None => Arc::clone(s_color),
@@ -114,10 +136,11 @@ pub(crate) fn build_horizontal_bar_scene(
             stroke_width: 0.0,
         });
         if cfg.show_labels {
+            let lx = (pad_l + bw + 7.0).min(pad_l + plot_w + 42.0);
             ops.push(SceneOp::Text {
-                x: pad_l + bw + 7.0,
+                x: lx,
                 y: y + bar_h * 0.5 + 4.0,
-                text: fmt_val(cfg, p.value),
+                text: fmt_val(cfg, val),
                 align: TextAlign::Start,
                 kind: TextKind::Value,
             });
@@ -134,8 +157,8 @@ pub(crate) fn build_horizontal_bar_scene(
             rows: vec![TooltipRow {
                 name: Arc::from(p.label.as_str()),
                 color: col_arc,
-                raw: p.value,
-                value: cfg.y_formatter.as_ref().map(|f| f.format(p.value)),
+                raw: val,
+                value: cfg.y_formatter.as_ref().map(|f| f.format(val)),
                 px: Some(pad_l + bw),
                 py: Some(y + bar_h * 0.5),
             }],
@@ -156,6 +179,8 @@ pub(crate) fn build_horizontal_bar_scene(
         hit_buckets,
         hit_mode: HitMode::CartesianY,
         stats: SceneStats::default(),
+        formatter: cfg.y_formatter.clone(),
+        clip_marks: cfg.y_domain.is_constrained(),
     }
 }
 
@@ -177,6 +202,7 @@ pub(crate) fn build_cartesian_scene(
         cfg.kind,
         ChartKind::Bar | ChartKind::StackedBar | ChartKind::DivergingBar
     );
+    let is_log_y = matches!(cfg.y_scale, YScaleKind::Log { .. }) && !is_expanded;
 
     // Optional label-based series alignment (`join_by_label = true`)
     let joined_labels: Vec<String>;
@@ -270,21 +296,40 @@ pub(crate) fn build_cartesian_scene(
     let (auto_min, auto_max) = if is_expanded {
         (0.0, 100.0)
     } else if is_stacked_area || is_stacked_bar {
-        (0.0, totals.iter().copied().fold(10.0_f64, f64::max))
+        let mx = totals.iter().copied().fold(10.0_f64, f64::max);
+        let mn = if is_log_y {
+            totals
+                .iter()
+                .copied()
+                .filter(|&v| v.is_finite() && v > 0.0)
+                .fold(f64::INFINITY, f64::min)
+                .min(mx)
+        } else {
+            0.0
+        };
+        (if mn.is_finite() { mn } else { 1.0 }, mx)
     } else {
         let mut mn = f64::INFINITY;
+        let mut pos_mn = f64::INFINITY;
         let mut mx = f64::NEG_INFINITY;
         for si in 0..visible.len() {
             for i in 0..n {
                 let v = value_at(si, i);
                 if v.is_finite() {
                     mn = mn.min(v);
+                    if v > 0.0 {
+                        pos_mn = pos_mn.min(v);
+                    }
                     mx = mx.max(v);
                 }
             }
         }
         if !mn.is_finite() || !mx.is_finite() {
-            (0.0, 10.0)
+            (if is_log_y { 1.0 } else { 0.0 }, 10.0)
+        } else if is_log_y {
+            let lo = if pos_mn.is_finite() { pos_mn } else { 1.0 };
+            let hi = mx.max(lo * 10.0);
+            (lo, hi)
         } else {
             if is_bar {
                 mn = mn.min(0.0);
@@ -303,7 +348,7 @@ pub(crate) fn build_cartesian_scene(
 
     let y_scale = match cfg.y_scale {
         YScaleKind::Log { base } if !is_expanded => {
-            let lo = raw_min.max(1e-3);
+            let lo = raw_min.max(1e-6);
             let hi = raw_max.max(lo * base.max(2.0));
             let s = Scale::Log {
                 base,
@@ -313,18 +358,35 @@ pub(crate) fn build_cartesian_scene(
                 range_end: pad_t,
             };
             let t = s.ticks(4);
+            let d_min = cfg
+                .y_domain
+                .min
+                .map(|m| m.max(1e-6))
+                .unwrap_or_else(|| t.first().copied().unwrap_or(lo));
+            let d_max = cfg
+                .y_domain
+                .max
+                .unwrap_or_else(|| t.last().copied().unwrap_or(hi))
+                .max(d_min * 1.01);
             Scale::Log {
                 base,
-                domain_min: t.first().copied().unwrap_or(lo),
-                domain_max: t.last().copied().unwrap_or(hi),
+                domain_min: d_min,
+                domain_max: d_max,
                 range_start: pad_t + plot_h,
                 range_end: pad_t,
             }
         }
         _ => {
             let t = nice_ticks(raw_min, raw_max, 4);
-            let y_min = t.first().copied().unwrap_or(0.0);
-            let y_max = t.last().copied().unwrap_or(10.0).max(y_min + 1e-6);
+            let y_min = cfg
+                .y_domain
+                .min
+                .unwrap_or_else(|| t.first().copied().unwrap_or(0.0));
+            let y_max = cfg
+                .y_domain
+                .max
+                .unwrap_or_else(|| t.last().copied().unwrap_or(10.0))
+                .max(y_min + 1e-6);
             Scale::Linear {
                 domain_min: y_min,
                 domain_max: y_max,
@@ -334,16 +396,72 @@ pub(crate) fn build_cartesian_scene(
         }
     };
 
-    let ticks = y_scale.ticks(4);
-    let y_min = ticks.first().copied().unwrap_or(0.0);
-
-    let x_scale = Scale::Category {
-        count: n,
-        range_start: pad_l,
-        range_end: pad_l + plot_w,
-        padded: is_bar,
+    let ticks = if cfg.y_domain.is_constrained() {
+        y_scale.ticks_in_domain(4)
+    } else {
+        y_scale.ticks(4)
     };
-    let x_at = |i: usize| -> f64 { x_scale.map(i as f64) };
+    let y_min = match y_scale {
+        Scale::Linear { domain_min, .. } | Scale::Log { domain_min, .. } => domain_min,
+        _ => ticks.first().copied().unwrap_or(0.0),
+    };
+
+    // Build X scale (Category, Linear, or Time)
+    let mut parsed_x: Option<Vec<f64>> = None;
+    let x_scale = match cfg.x_scale {
+        XScaleKind::Category => Scale::Category {
+            count: n,
+            range_start: pad_l,
+            range_end: pad_l + plot_w,
+            padded: is_bar,
+        },
+        XScaleKind::Linear => {
+            let xs: Vec<f64> = (0..n)
+                .map(|i| {
+                    label_at(i)
+                        .trim()
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(i as f64)
+                })
+                .collect();
+            let auto_xmin = xs.iter().copied().fold(f64::INFINITY, f64::min);
+            let auto_xmax = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let d_min = cfg.x_domain.min.unwrap_or(auto_xmin);
+            let d_max = cfg.x_domain.max.unwrap_or(auto_xmax).max(d_min + 1e-9);
+            parsed_x = Some(xs);
+            Scale::Linear {
+                domain_min: d_min,
+                domain_max: d_max,
+                range_start: pad_l,
+                range_end: pad_l + plot_w,
+            }
+        }
+        XScaleKind::Time => {
+            let xs: Vec<f64> = (0..n)
+                .map(|i| parse_timestamp_ms(&label_at(i)).unwrap_or((i as f64) * 86_400_000.0))
+                .collect();
+            let auto_xmin = xs.iter().copied().fold(f64::INFINITY, f64::min);
+            let auto_xmax = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let d_min = cfg.x_domain.min.unwrap_or(auto_xmin);
+            let d_max = cfg.x_domain.max.unwrap_or(auto_xmax).max(d_min + 1.0);
+            parsed_x = Some(xs);
+            Scale::Time {
+                domain_min_ms: d_min,
+                domain_max_ms: d_max,
+                range_start: pad_l,
+                range_end: pad_l + plot_w,
+            }
+        }
+    };
+
+    let x_at = |i: usize| -> f64 {
+        match &parsed_x {
+            Some(xs) => x_scale.map(xs[i]),
+            None => x_scale.map(i as f64),
+        }
+    };
     let y_at = |v: f64| -> f64 { y_scale.map(v) };
 
     let mut ops = Vec::with_capacity(
@@ -436,21 +554,55 @@ pub(crate) fn build_cartesian_scene(
 
     if !is_spark && cfg.show_axes {
         let max_labels = ((plot_w / 68.0).floor() as usize).max(2);
-        let step = if n > max_labels {
-            n.div_ceil(max_labels)
-        } else {
-            1
-        };
-        let mut i = 0;
-        while i < n {
-            ops.push(SceneOp::Text {
-                x: x_at(i),
-                y: h - 8.0,
-                text: label_at(i),
-                align: TextAlign::Middle,
-                kind: TextKind::Axis,
-            });
-            i += step;
+        match x_scale {
+            Scale::Category { .. } => {
+                let step = if n > max_labels {
+                    n.div_ceil(max_labels)
+                } else {
+                    1
+                };
+                let mut i = 0;
+                while i < n {
+                    ops.push(SceneOp::Text {
+                        x: x_at(i),
+                        y: h - 8.0,
+                        text: label_at(i),
+                        align: TextAlign::Middle,
+                        kind: TextKind::Axis,
+                    });
+                    i += step;
+                }
+            }
+            Scale::Linear { .. } => {
+                let x_ticks = x_scale.ticks_in_domain(max_labels.min(7));
+                for t in x_ticks {
+                    ops.push(SceneOp::Text {
+                        x: x_scale.map(t),
+                        y: h - 8.0,
+                        text: format_compact_number(t),
+                        align: TextAlign::Middle,
+                        kind: TextKind::Axis,
+                    });
+                }
+            }
+            Scale::Time {
+                domain_min_ms,
+                domain_max_ms,
+                ..
+            } => {
+                let span_ms = (domain_max_ms - domain_min_ms).max(1.0);
+                let x_ticks = x_scale.ticks_in_domain(max_labels.min(7));
+                for t in x_ticks {
+                    ops.push(SceneOp::Text {
+                        x: x_scale.map(t),
+                        y: h - 8.0,
+                        text: format_timestamp_ms(t, span_ms),
+                        align: TextAlign::Middle,
+                        kind: TextKind::Axis,
+                    });
+                }
+            }
+            Scale::Log { .. } => {}
         }
     }
 
@@ -471,7 +623,7 @@ pub(crate) fn build_cartesian_scene(
 
     if is_bar {
         let slot_w = plot_w / (n as f64);
-        let zero_y = y_at(0.0);
+        let zero_y = if is_log_y { pad_t + plot_h } else { y_at(0.0) };
         if is_diverging {
             if let Some((s_name, _, _)) = visible.first() {
                 let bar_w = (slot_w * 0.56).min(38.0);
@@ -545,7 +697,11 @@ pub(crate) fn build_cartesian_scene(
                         0.0
                     };
                     let y_top = y_at(acc + v);
-                    let y_bot = y_at(acc);
+                    let y_bot = if is_log_y && acc <= 0.0 {
+                        pad_t + plot_h
+                    } else {
+                        y_at(acc)
+                    };
                     let d = if si == top_si {
                         rounded_bar_path(x, y_top, bar_w, y_bot - y_top, 5.0)
                     } else {
@@ -602,7 +758,7 @@ pub(crate) fn build_cartesian_scene(
                     let v = if raw_v.is_finite() { raw_v } else { 0.0 };
                     let x = start_x + (si as f64) * (bar_w + gap);
                     let y = y_at(v);
-                    let bar_y = if v >= 0.0 { y } else { zero_y };
+                    let bar_y = if v >= 0.0 || is_log_y { y } else { zero_y };
                     ops.push(SceneOp::Path {
                         d: rounded_bar_path(x, bar_y, bar_w, zero_y - y, 5.0),
                         fill: Paint::Color(s_color.to_string()),
@@ -611,7 +767,7 @@ pub(crate) fn build_cartesian_scene(
                         stroke_width: 0.0,
                     });
                     if cfg.show_labels {
-                        let ly = if v >= 0.0 {
+                        let ly = if v >= 0.0 || is_log_y {
                             (y - 6.0).max(pad_t + 10.0)
                         } else {
                             (y + 13.0).min(pad_t + plot_h - 4.0)
@@ -693,7 +849,12 @@ pub(crate) fn build_cartesian_scene(
                 let (b_y, t_val) = if is_stacked_area {
                     let prev = cum[i];
                     cum[i] = prev + v;
-                    (y_at(prev), prev + v)
+                    let base = if is_log_y && prev <= 0.0 {
+                        pad_t + plot_h
+                    } else {
+                        y_at(prev)
+                    };
+                    (base, prev + v)
                 } else {
                     (y_base, v)
                 };
@@ -853,5 +1014,7 @@ pub(crate) fn build_cartesian_scene(
         hit_buckets,
         hit_mode: HitMode::CartesianX,
         stats: SceneStats::default(),
+        formatter: cfg.y_formatter.clone(),
+        clip_marks: cfg.y_domain.is_constrained() || cfg.x_domain.is_constrained(),
     }
 }

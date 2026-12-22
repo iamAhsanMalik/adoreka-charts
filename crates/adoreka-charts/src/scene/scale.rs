@@ -1,6 +1,6 @@
 //! First-class axis `Scale` abstraction (`Category`, `Linear`, `Log`, `Time`),
 //! controlled axis domains (`ScaleDomain`), custom `ValueFormatter` callbacks,
-//! `format_compact_number` (`k`/`M`/`B`/`T`), `ReferenceLine`, and `ReferenceBand`.
+//! unified `format_compact_number` (`k`/`M`/`B`/`T`), `ReferenceLine`, and `ReferenceBand`.
 
 use std::fmt;
 use std::sync::Arc;
@@ -8,32 +8,26 @@ use std::sync::Arc;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
+use crate::data::format_number;
 use crate::math::nice_ticks;
 
-/// Compact human-readable number formatter with `k`, `M`, `B`, `T` suffixes and `-0.0` normalization.
+/// Compact human-readable number formatter with `k`, `M`, `B`, `T` suffixes, rounding-boundary
+/// promotion (`999_999 -> "1.0M"`), `-0.0` normalization, and small-decimal preservation
+/// (`0.001 -> "0.001"`). Delegates sub-million values to [`format_number`] as a single source
+/// of truth.
 pub fn format_compact_number(val: f64) -> String {
     if !val.is_finite() {
         return "0".to_string();
     }
-    let v = if val.abs() < 1e-12 { 0.0 } else { val };
-    let abs = v.abs();
-    if abs >= 1e12 {
-        format!("{:.1}T", v / 1e12)
-    } else if abs >= 1e9 {
-        format!("{:.1}B", v / 1e9)
-    } else if abs >= 1e6 {
-        format!("{:.1}M", v / 1e6)
-    } else if abs >= 1e3 {
-        let scaled = v / 1e3;
-        if scaled.abs() >= 100.0 {
-            format!("{:.0}k", scaled)
-        } else {
-            format!("{:.1}k", scaled)
-        }
-    } else if (v - v.round()).abs() < 1e-6 {
-        format!("{:.0}", v.round())
+    let abs = val.abs();
+    if abs >= 999_950_000_000.0 {
+        format!("{:.1}T", val / 1e12)
+    } else if abs >= 999_950_000.0 {
+        format!("{:.1}B", val / 1e9)
+    } else if abs >= 999_950.0 {
+        format!("{:.1}M", val / 1e6)
     } else {
-        format!("{v:.2}")
+        format_number(val)
     }
 }
 
@@ -55,13 +49,33 @@ impl ScaleDomain {
         }
     }
 
-    /// Explicit `[min, max]` domain bounds (useful for fixed ranges or controlled zoom).
+    /// Explicit `[min, max]` domain bounds (enforced exactly without tick expansion,
+    /// with plot-box clipping enabled for controlled zoom).
     pub const fn fixed(min: f64, max: f64) -> Self {
         Self {
             min: Some(min),
             max: Some(max),
         }
     }
+
+    /// Returns `true` if either bound is explicitly specified.
+    pub const fn is_constrained(&self) -> bool {
+        self.min.is_some() || self.max.is_some()
+    }
+}
+
+/// X-axis scaling mode for Cartesian charts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum XScaleKind {
+    /// Evenly spaced categorical buckets (default).
+    #[default]
+    Category,
+    /// Continuous numeric X-axis parsed from `DataPoint::label` (e.g. `"0"`, `"12.5"`).
+    Linear,
+    /// Continuous UTC timestamp X-axis parsed from `DataPoint::label` (Unix ms or ISO-8601
+    /// `"YYYY-MM-DD"` / `"YYYY-MM-DDTHH:MM:SSZ"`).
+    Time,
 }
 
 /// Y-axis scaling mode for Cartesian charts.
@@ -392,6 +406,48 @@ impl Scale {
             } => time_ticks(domain_min_ms, domain_max_ms, count),
         }
     }
+
+    /// Generates ticks filtered strictly within `[domain_min, domain_max]` (for fixed domains).
+    pub fn ticks_in_domain(&self, target_count: usize) -> Vec<f64> {
+        let raw = self.ticks(target_count);
+        match *self {
+            Self::Linear {
+                domain_min,
+                domain_max,
+                ..
+            }
+            | Self::Log {
+                domain_min,
+                domain_max,
+                ..
+            } => {
+                let eps = (domain_max - domain_min).abs() * 1e-6 + 1e-9;
+                let mut filtered: Vec<f64> = raw
+                    .into_iter()
+                    .filter(|&v| v >= domain_min - eps && v <= domain_max + eps)
+                    .collect();
+                if filtered.len() < 2 {
+                    filtered = vec![domain_min, domain_max];
+                }
+                filtered
+            }
+            Self::Time {
+                domain_min_ms,
+                domain_max_ms,
+                ..
+            } => {
+                let mut filtered: Vec<f64> = raw
+                    .into_iter()
+                    .filter(|&v| v >= domain_min_ms - 1.0 && v <= domain_max_ms + 1.0)
+                    .collect();
+                if filtered.len() < 2 {
+                    filtered = vec![domain_min_ms, domain_max_ms];
+                }
+                filtered
+            }
+            Self::Category { .. } => raw,
+        }
+    }
 }
 
 /// Computes clean logarithmic ticks (`base^k`) spanning `[min, max]`.
@@ -474,6 +530,52 @@ pub fn time_ticks(min_ms: f64, max_ms: f64, target_count: usize) -> Vec<f64> {
     out
 }
 
+/// Parses a UTC timestamp label into Unix milliseconds.
+/// Accepts numeric Unix ms (`"1768435200000"`) or ISO-8601 UTC strings (`"2026-01-15"`,
+/// `"2026-01-15T14:30:00Z"`, `"2026-01-15 14:30"`).
+pub fn parse_timestamp_ms(label: &str) -> Option<f64> {
+    let trimmed = label.trim();
+    if let Ok(num) = trimmed.parse::<f64>()
+        && num.is_finite()
+    {
+        return Some(num);
+    }
+    // Parse YYYY-MM-DD[T| ]HH:MM[:SS]
+    if trimmed.len() < 10 {
+        return None;
+    }
+    let bytes = trimmed.as_bytes();
+    if bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+    let year: i64 = trimmed[0..4].parse().ok()?;
+    let month: u32 = trimmed[5..7].parse().ok()?;
+    let day: u32 = trimmed[8..10].parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let mut hour: i64 = 0;
+    let mut min: i64 = 0;
+    let mut sec: i64 = 0;
+    if trimmed.len() >= 16 && (bytes[10] == b'T' || bytes[10] == b' ') && bytes[13] == b':' {
+        hour = trimmed[11..13].parse().ok()?;
+        min = trimmed[14..16].parse().ok()?;
+        if trimmed.len() >= 19 && bytes[16] == b':' {
+            sec = trimmed[17..19].parse().ok()?;
+        }
+    }
+    // Howard Hinnant days-from-civil algorithm
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let m = month as i64;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + day as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let total_secs = days * 86_400 + hour * 3_600 + min * 60 + sec;
+    Some((total_secs as f64) * 1000.0)
+}
+
 /// Formats a UTC Unix timestamp in milliseconds concisely based on the visible time span.
 /// Pure-Rust civil calendar conversion (zero external dependencies).
 pub fn format_timestamp_ms(ms: f64, span_ms: f64) -> String {
@@ -521,11 +623,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn compact_number_handles_b_and_t() {
+    fn compact_number_handles_boundaries_small_decimals_b_and_t() {
         assert_eq!(format_compact_number(0.0), "0");
         assert_eq!(format_compact_number(-0.0), "0");
-        assert_eq!(format_compact_number(1_500.0), "1.5k");
+        assert_eq!(format_compact_number(0.001), "0.001");
+        assert_eq!(format_compact_number(1_500.0), "1500");
+        assert_eq!(format_compact_number(15_000.0), "15.0k");
+        assert_eq!(format_compact_number(999_999.0), "1.0M");
         assert_eq!(format_compact_number(2_500_000.0), "2.5M");
+        assert_eq!(format_compact_number(999_950_000.0), "1.0B");
         assert_eq!(format_compact_number(1_000_000_000.0), "1.0B");
         assert_eq!(format_compact_number(3_400_000_000_000.0), "3.4T");
     }
@@ -555,9 +661,11 @@ mod tests {
     }
 
     #[test]
-    fn time_scale_and_utc_formatter() {
-        // 2026-01-15T00:00:00Z = 1768435200000 ms
-        let jan15 = 1_768_435_200_000.0;
+    fn time_scale_iso_parsing_and_utc_formatter() {
+        let jan15 = parse_timestamp_ms("2026-01-15").unwrap();
+        assert_eq!(jan15, 1_768_435_200_000.0);
+        let jan15_time = parse_timestamp_ms("2026-01-15T14:30:00Z").unwrap();
+        assert_eq!(jan15_time, jan15 + (14.0 * 3600.0 + 30.0 * 60.0) * 1000.0);
         assert_eq!(format_timestamp_ms(jan15, 86_400_000.0 * 30.0), "Jan 15");
         assert_eq!(format_timestamp_ms(jan15, 86_400_000.0 * 400.0), "Jan 2026");
         let ticks = time_ticks(jan15, jan15 + 86_400_000.0 * 7.0, 4);

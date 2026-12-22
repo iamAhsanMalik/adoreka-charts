@@ -1,14 +1,23 @@
-//! OHLC Candlestick scene builder.
+//! Candlestick (OHLC) scene builder with `y_domain` clipping, `y_formatter`,
+//! `ReferenceLine`/`ReferenceBand` support, and non-finite guards.
 
 use std::sync::Arc;
 
-use crate::data::{Candle, format_number};
-use crate::math::{nice_ticks, rounded_bar_path};
+use crate::data::Candle;
+use crate::math::{nice_ticks, push_f64_2, rounded_bar_path};
 
 use super::{
-    HitBucket, HitMode, Paint, PlotBox, SceneConfig, SceneIr, SceneOp, SceneStats, TextAlign,
-    TextKind, TooltipRow, empty_scene,
+    HitBucket, HitMode, Paint, PlotBox, Scale, SceneConfig, SceneIr, SceneOp, SceneStats,
+    TextAlign, TextKind, TooltipRow, empty_scene, format_compact_number,
 };
+
+#[inline]
+fn fmt_val(cfg: &SceneConfig, v: f64) -> String {
+    match &cfg.y_formatter {
+        Some(f) => f.format(v),
+        None => format_compact_number(v),
+    }
+}
 
 pub(crate) fn build_candlestick_scene(
     candles: &[Candle],
@@ -20,29 +29,110 @@ pub(crate) fn build_candlestick_scene(
         return empty_scene(w, h, HitMode::CartesianX);
     }
 
-    let pad_l = 52.0;
+    let pad_l = if cfg.show_axes { 48.0 } else { 14.0 };
     let pad_r = 16.0;
-    let pad_t = 16.0;
-    let pad_b = 28.0;
-    let plot_w = (w - pad_l - pad_r).max(80.0);
-    let plot_h = (h - pad_t - pad_b).max(40.0);
-    let lo = candles
-        .iter()
-        .filter_map(|c| c.low.is_finite().then_some(c.low))
-        .fold(f64::INFINITY, f64::min);
-    let hi = candles
-        .iter()
-        .filter_map(|c| c.high.is_finite().then_some(c.high))
-        .fold(f64::NEG_INFINITY, f64::max);
-    let ticks = nice_ticks(lo, hi, 4);
-    let y_min = ticks.first().copied().unwrap_or(lo);
-    let y_max = ticks.last().copied().unwrap_or(hi).max(y_min + 1e-6);
-    let y_at = |v: f64| pad_t + plot_h - ((v - y_min) / (y_max - y_min)) * plot_h;
-    let slot_w = plot_w / (candles.len() as f64);
-    let body_w = (slot_w * 0.56).clamp(4.0, 18.0);
+    let pad_t = 20.0;
+    let pad_b = if cfg.show_axes { 28.0 } else { 10.0 };
+    let plot_w = (w - pad_l - pad_r).max(40.0);
+    let plot_h = (h - pad_t - pad_b).max(30.0);
 
-    let mut ops = Vec::with_capacity(candles.len() * 3 + ticks.len() * 2);
-    let mut hit_buckets = Vec::with_capacity(candles.len());
+    let mut auto_min = f64::INFINITY;
+    let mut auto_max = f64::NEG_INFINITY;
+    for c in candles {
+        for v in [c.open, c.high, c.low, c.close] {
+            if v.is_finite() {
+                auto_min = auto_min.min(v);
+                auto_max = auto_max.max(v);
+            }
+        }
+    }
+    if !auto_min.is_finite() || !auto_max.is_finite() {
+        auto_min = 0.0;
+        auto_max = 10.0;
+    }
+
+    let raw_min = cfg.y_domain.min.unwrap_or(auto_min);
+    let raw_max = cfg.y_domain.max.unwrap_or(auto_max);
+    let nice = nice_ticks(raw_min, raw_max, 4);
+    let domain_min = cfg
+        .y_domain
+        .min
+        .unwrap_or_else(|| nice.first().copied().unwrap_or(raw_min));
+    let domain_max = cfg
+        .y_domain
+        .max
+        .unwrap_or_else(|| nice.last().copied().unwrap_or(raw_max))
+        .max(domain_min + 1e-6);
+
+    let y_scale = Scale::Linear {
+        domain_min,
+        domain_max,
+        range_start: pad_t + plot_h,
+        range_end: pad_t,
+    };
+    let ticks = if cfg.y_domain.is_constrained() {
+        y_scale.ticks_in_domain(4)
+    } else {
+        nice
+    };
+
+    let n = candles.len();
+    let x_scale = Scale::Category {
+        count: n,
+        range_start: pad_l,
+        range_end: pad_l + plot_w,
+        padded: true,
+    };
+    let x_at = |i: usize| -> f64 { x_scale.map(i as f64) };
+    let y_at = |v: f64| -> f64 { y_scale.map(v) };
+
+    let mut ops = Vec::with_capacity(
+        ticks.len() * 2 + n * 4 + cfg.reference_bands.len() * 2 + cfg.reference_lines.len() * 2,
+    );
+    let mut hit_buckets = Vec::with_capacity(n);
+
+    // Reference bands (drawn behind gridlines and candles)
+    for band in &cfg.reference_bands {
+        if !band.from.is_finite() || !band.to.is_finite() {
+            continue;
+        }
+        let y1 = y_at(band.from).clamp(pad_t, pad_t + plot_h);
+        let y2 = y_at(band.to).clamp(pad_t, pad_t + plot_h);
+        let top = y1.min(y2);
+        let bot = y1.max(y2);
+        if (bot - top).abs() < 0.5 {
+            continue;
+        }
+        let mut d = String::with_capacity(48);
+        d.push('M');
+        push_f64_2(&mut d, pad_l);
+        d.push(' ');
+        push_f64_2(&mut d, top);
+        d.push_str(" H");
+        push_f64_2(&mut d, pad_l + plot_w);
+        d.push_str(" V");
+        push_f64_2(&mut d, bot);
+        d.push_str(" H");
+        push_f64_2(&mut d, pad_l);
+        d.push_str(" Z");
+        let col = band.color.clone().unwrap_or_else(|| "#6366f1".to_string());
+        ops.push(SceneOp::Path {
+            d,
+            fill: Paint::Color(col),
+            fill_opacity: band.opacity,
+            stroke: Paint::None,
+            stroke_width: 0.0,
+        });
+        if let Some(ref lbl) = band.label {
+            ops.push(SceneOp::Text {
+                x: pad_l + plot_w - 6.0,
+                y: top + 12.0,
+                text: lbl.clone(),
+                align: TextAlign::End,
+                kind: TextKind::Axis,
+            });
+        }
+    }
 
     if cfg.show_grid || cfg.show_axes {
         for (ti, &t) in ticks.iter().enumerate() {
@@ -53,7 +143,7 @@ pub(crate) fn build_candlestick_scene(
                     y1: y,
                     x2: pad_l + plot_w,
                     y2: y,
-                    stroke: if ti == 0 {
+                    stroke: if ti == 0 && !cfg.y_domain.is_constrained() {
                         Paint::GridStrong
                     } else {
                         Paint::Grid
@@ -66,7 +156,7 @@ pub(crate) fn build_candlestick_scene(
                 ops.push(SceneOp::Text {
                     x: pad_l - 8.0,
                     y: y + 4.0,
-                    text: format_number(t),
+                    text: fmt_val(cfg, t),
                     align: TextAlign::End,
                     kind: TextKind::Axis,
                 });
@@ -74,25 +164,46 @@ pub(crate) fn build_candlestick_scene(
         }
     }
 
-    let max_x_labels = ((plot_w / 68.0).floor() as usize).max(2);
-    let x_step = if candles.len() > max_x_labels {
-        candles.len().div_ceil(max_x_labels)
-    } else {
-        1
-    };
+    if cfg.show_axes {
+        let max_labels = ((plot_w / 68.0).floor() as usize).max(2);
+        let step = if n > max_labels {
+            n.div_ceil(max_labels)
+        } else {
+            1
+        };
+        let mut i = 0;
+        while i < n {
+            ops.push(SceneOp::Text {
+                x: x_at(i),
+                y: h - 8.0,
+                text: candles[i].label.clone(),
+                align: TextAlign::Middle,
+                kind: TextKind::Axis,
+            });
+            i += step;
+        }
+    }
 
+    let slot_w = plot_w / n as f64;
+    let body_w = (slot_w * 0.54).clamp(4.0, 28.0);
     let lbl_open: Arc<str> = Arc::from("Open");
     let lbl_high: Arc<str> = Arc::from("High");
     let lbl_low: Arc<str> = Arc::from("Low");
     let lbl_close: Arc<str> = Arc::from("Close");
     let col_up: Arc<str> = Arc::from(Paint::CandleUp.as_svg().as_ref());
     let col_down: Arc<str> = Arc::from(Paint::CandleDown.as_svg().as_ref());
-    let col_green: Arc<str> = Arc::from("#22c55e");
-    let col_red: Arc<str> = Arc::from("#f43f5e");
 
     for (i, c) in candles.iter().enumerate() {
-        let open = if c.open.is_finite() { c.open } else { y_min };
-        let close = if c.close.is_finite() { c.close } else { y_min };
+        let open = if c.open.is_finite() {
+            c.open
+        } else {
+            domain_min
+        };
+        let close = if c.close.is_finite() {
+            c.close
+        } else {
+            domain_min
+        };
         let high = if c.high.is_finite() {
             c.high
         } else {
@@ -103,7 +214,7 @@ pub(crate) fn build_candlestick_scene(
         } else {
             open.min(close)
         };
-        let cx = pad_l + (i as f64 + 0.5) * slot_w;
+        let cx = x_at(i);
         let up = close >= open;
         let paint = if up {
             Paint::CandleUp
@@ -115,43 +226,40 @@ pub(crate) fn build_candlestick_scene(
         } else {
             Arc::clone(&col_down)
         };
+        let y_high = y_at(high);
+        let y_low = y_at(low);
+        let y_open = y_at(open);
+        let y_close = y_at(close);
+        let body_top = y_open.min(y_close);
+        let body_h = (y_open - y_close).abs().max(2.0);
 
         ops.push(SceneOp::Line {
             x1: cx,
-            y1: y_at(high),
+            y1: y_high,
             x2: cx,
-            y2: y_at(low),
+            y2: y_low,
             stroke: paint.clone(),
-            stroke_width: 1.5,
+            stroke_width: 1.6,
             dashed: false,
         });
-        let top = y_at(open.max(close));
-        let bot = y_at(open.min(close));
         ops.push(SceneOp::Path {
-            d: rounded_bar_path(cx - body_w * 0.5, top, body_w, (bot - top).max(2.0), 2.0),
+            d: rounded_bar_path(cx - body_w * 0.5, body_top, body_w, body_h, 2.5),
             fill: paint,
-            fill_opacity: 1.0,
+            fill_opacity: 0.92,
             stroke: Paint::None,
             stroke_width: 0.0,
         });
-        if cfg.show_axes && i % x_step == 0 {
+
+        if cfg.show_labels && n <= 16 {
             ops.push(SceneOp::Text {
                 x: cx,
-                y: h - 8.0,
-                text: c.label.clone(),
-                align: TextAlign::Middle,
-                kind: TextKind::Axis,
-            });
-        }
-        if cfg.show_labels && candles.len() <= 12 {
-            ops.push(SceneOp::Text {
-                x: cx,
-                y: (y_at(high) - 6.0).max(pad_t + 10.0),
-                text: format_number(close),
+                y: (y_high - 6.0).max(pad_t + 10.0),
+                text: fmt_val(cfg, close),
                 align: TextAlign::Middle,
                 kind: TextKind::Value,
             });
         }
+
         hit_buckets.push(HitBucket {
             index: i,
             label: c.label.clone(),
@@ -165,37 +273,67 @@ pub(crate) fn build_candlestick_scene(
                 TooltipRow {
                     name: Arc::clone(&lbl_open),
                     color: Arc::clone(&col_arc),
-                    raw: c.open,
-                    value: None,
+                    raw: open,
+                    value: cfg.y_formatter.as_ref().map(|f| f.format(open)),
                     px: Some(cx),
-                    py: Some(y_at(c.open)),
+                    py: Some(y_open),
                 },
                 TooltipRow {
                     name: Arc::clone(&lbl_high),
-                    color: Arc::clone(&col_green),
-                    raw: c.high,
-                    value: None,
+                    color: Arc::clone(&col_arc),
+                    raw: high,
+                    value: cfg.y_formatter.as_ref().map(|f| f.format(high)),
                     px: Some(cx),
-                    py: Some(y_at(c.high)),
+                    py: Some(y_high),
                 },
                 TooltipRow {
                     name: Arc::clone(&lbl_low),
-                    color: Arc::clone(&col_red),
-                    raw: c.low,
-                    value: None,
+                    color: Arc::clone(&col_arc),
+                    raw: low,
+                    value: cfg.y_formatter.as_ref().map(|f| f.format(low)),
                     px: Some(cx),
-                    py: Some(y_at(c.low)),
+                    py: Some(y_low),
                 },
                 TooltipRow {
                     name: Arc::clone(&lbl_close),
                     color: col_arc,
-                    raw: c.close,
-                    value: None,
+                    raw: close,
+                    value: cfg.y_formatter.as_ref().map(|f| f.format(close)),
                     px: Some(cx),
-                    py: Some(y_at(c.close)),
+                    py: Some(y_close),
                 },
             ],
         });
+    }
+
+    // Reference threshold lines (e.g., support / resistance price levels)
+    for rl in &cfg.reference_lines {
+        if !rl.value.is_finite() {
+            continue;
+        }
+        let y = y_at(rl.value);
+        if y < pad_t - 4.0 || y > pad_t + plot_h + 4.0 {
+            continue;
+        }
+        let col = rl.color.clone().unwrap_or_else(|| "#f59e0b".to_string());
+        ops.push(SceneOp::Line {
+            x1: pad_l,
+            y1: y,
+            x2: pad_l + plot_w,
+            y2: y,
+            stroke: Paint::Color(col),
+            stroke_width: 1.4,
+            dashed: rl.dashed,
+        });
+        if let Some(ref lbl) = rl.label {
+            ops.push(SceneOp::Text {
+                x: pad_l + plot_w - 4.0,
+                y: (y - 5.0).max(pad_t + 10.0),
+                text: lbl.clone(),
+                align: TextAlign::End,
+                kind: TextKind::Value,
+            });
+        }
     }
 
     SceneIr {
@@ -212,5 +350,7 @@ pub(crate) fn build_candlestick_scene(
         hit_buckets,
         hit_mode: HitMode::CartesianX,
         stats: SceneStats::default(),
+        formatter: cfg.y_formatter.clone(),
+        clip_marks: cfg.y_domain.is_constrained(),
     }
 }

@@ -20,13 +20,11 @@ pub use analytics::{
 };
 pub use export::{to_csv_string, to_svg_string};
 pub use scale::{
-    ReferenceBand, ReferenceLine, Scale, ScaleDomain, ValueFormatter, YScaleKind,
-    format_compact_number, format_timestamp_ms, log_ticks, time_ticks,
+    ReferenceBand, ReferenceLine, Scale, ScaleDomain, ValueFormatter, XScaleKind, YScaleKind,
+    format_compact_number, format_timestamp_ms, log_ticks, parse_timestamp_ms, time_ticks,
 };
 
-use crate::data::{
-    Candle, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE, DataPoint, format_number,
-};
+use crate::data::{Candle, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE, DataPoint};
 use crate::math::lttb_downsample;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -158,6 +156,19 @@ pub enum SceneOp {
     },
 }
 
+impl SceneOp {
+    /// Returns `true` for data marks (`Path`, `Circle`, non-grid `Line`) that should be clipped
+    /// to `SceneIr::plot_box` when `SceneIr::clip_marks` is active (e.g., fixed-domain zoom).
+    #[inline]
+    pub const fn is_clipped_mark(&self) -> bool {
+        match self {
+            Self::Path { .. } | Self::Circle { .. } => true,
+            Self::Line { stroke, .. } => !stroke.is_grid(),
+            Self::Text { .. } => false,
+        }
+    }
+}
+
 /// Compact tooltip row sharing series `name` and `color` via `Arc<str>` (zero per-point String
 /// clones) and formatting numeric values lazily on hover unless a custom `value` is provided.
 #[derive(Debug, Clone, PartialEq)]
@@ -176,7 +187,7 @@ impl TooltipRow {
     pub fn display_value(&self) -> Cow<'_, str> {
         match &self.value {
             Some(s) => Cow::Borrowed(s.as_str()),
-            None => Cow::Owned(format_number(self.raw)),
+            None => Cow::Owned(format_compact_number(self.raw)),
         }
     }
 }
@@ -224,9 +235,23 @@ pub struct SceneIr {
     pub hit_buckets: Vec<HitBucket>,
     pub hit_mode: HitMode,
     pub stats: SceneStats,
+    /// Optional custom value formatter inherited from `SceneConfig::y_formatter`.
+    pub formatter: Option<ValueFormatter>,
+    /// When `true`, data marks are clipped to `plot_box` (enabled automatically for fixed domains).
+    pub clip_marks: bool,
 }
 
 impl SceneIr {
+    /// Formats a numeric value using the scene's configured [`ValueFormatter`], or falls back
+    /// to [`format_compact_number`].
+    #[inline]
+    pub fn format_value(&self, val: f64) -> String {
+        match &self.formatter {
+            Some(f) => f.format(val),
+            None => format_compact_number(val),
+        }
+    }
+
     /// Populates [`SceneStats`] in one pass + unstable sort so hover analytics are `O(log N)`.
     pub(crate) fn finalize_stats(mut self) -> Self {
         let n = self.hit_buckets.len();
@@ -283,11 +308,15 @@ pub struct SceneConfig {
     pub radial_semi: bool,
     pub max_points: Option<usize>,
     pub palette: Vec<String>,
+    /// X-axis scaling mode (`Category`, `Linear`, or `Time`).
+    pub x_scale: XScaleKind,
+    /// Optional explicit X-axis domain bounds (`min` and/or `max`, used with `Linear` or `Time`).
+    pub x_domain: ScaleDomain,
     /// Y-axis scaling mode (`Linear` or `Log`).
     pub y_scale: YScaleKind,
     /// Optional explicit Y-axis domain bounds (`min` and/or `max`).
     pub y_domain: ScaleDomain,
-    /// Optional custom formatter callback for Y-axis ticks & value labels.
+    /// Optional custom formatter callback for axis ticks, value labels, tooltips, and callouts.
     pub y_formatter: Option<ValueFormatter>,
     /// Horizontal threshold reference lines drawn across the Cartesian plot area.
     pub reference_lines: Vec<ReferenceLine>,
@@ -314,6 +343,8 @@ impl Default for SceneConfig {
             radial_semi: true,
             max_points: None,
             palette: DEFAULT_PALETTE.iter().map(|s| (*s).to_string()).collect(),
+            x_scale: XScaleKind::Category,
+            x_domain: ScaleDomain::auto(),
             y_scale: YScaleKind::Linear,
             y_domain: ScaleDomain::auto(),
             y_formatter: None,
@@ -378,6 +409,8 @@ pub(crate) fn empty_scene(w: f64, h: f64, hit_mode: HitMode) -> SceneIr {
         hit_buckets: Vec::new(),
         hit_mode,
         stats: SceneStats::default(),
+        formatter: None,
+        clip_marks: false,
     }
 }
 
@@ -419,7 +452,7 @@ pub fn build_chart_scene(
     let scene = match cfg.kind {
         ChartKind::Pie | ChartKind::Donut => polar::build_pie_donut_scene(&visible, w, h, cfg),
         ChartKind::HorizontalBar => cartesian::build_horizontal_bar_scene(&visible, w, h, cfg),
-        ChartKind::Radar => polar::build_radar_scene(&visible, w, h),
+        ChartKind::Radar => polar::build_radar_scene(&visible, w, h, cfg),
         ChartKind::RadialBar => polar::build_radial_bar_scene(&visible, w, h, cfg),
         ChartKind::Candlestick => unreachable!(),
         _ => cartesian::build_cartesian_scene(&visible, w, h, cfg),
@@ -448,6 +481,170 @@ mod tests {
         let meta = compute_tooltip_analytics(&scene, &hit);
         assert_eq!(meta.rank, 1);
         assert!((meta.prev_pct.unwrap() - 100.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn log_scale_bar_uses_positive_min_and_fixed_domain_stays_exact() {
+        let series = vec![ChartSeries::new(
+            "Latency",
+            vec![
+                DataPoint::new("A", 100.0),
+                DataPoint::new("B", 500.0),
+                DataPoint::new("C", 1000.0),
+            ],
+        )];
+        let bar_log = build_chart_scene(
+            &series,
+            &[],
+            &BTreeSet::new(),
+            &SceneConfig {
+                kind: ChartKind::Bar,
+                y_scale: YScaleKind::log10(),
+                ..SceneConfig::default()
+            },
+        );
+        let axis_texts: Vec<&str> = bar_log
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                SceneOp::Text {
+                    text,
+                    kind: TextKind::Axis,
+                    ..
+                } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(axis_texts.contains(&"100"));
+        assert!(!axis_texts.contains(&"0.001"));
+
+        // Fixed domain [3, 97] must stay exact (not expanded to [0, 100]) and enable clipping
+        let fixed_scene = build_chart_scene(
+            &[ChartSeries::new(
+                "S",
+                vec![DataPoint::new("P1", 3.0), DataPoint::new("P2", 97.0)],
+            )],
+            &[],
+            &BTreeSet::new(),
+            &SceneConfig {
+                kind: ChartKind::Line,
+                y_domain: ScaleDomain::fixed(3.0, 97.0),
+                ..SceneConfig::default()
+            },
+        );
+        assert!(fixed_scene.clip_marks);
+        let y0 = fixed_scene.hit_buckets[0].rows[0].py.unwrap();
+        let y1 = fixed_scene.hit_buckets[1].rows[0].py.unwrap();
+        assert!((y0 - (fixed_scene.plot_box.y + fixed_scene.plot_box.h)).abs() < 1e-6);
+        assert!((y1 - fixed_scene.plot_box.y).abs() < 1e-6);
+    }
+
+    #[test]
+    fn time_and_linear_x_scales_position_points_proportionally() {
+        let series = vec![ChartSeries::new(
+            "Events",
+            vec![
+                DataPoint::new("2026-01-01", 10.0),
+                DataPoint::new("2026-01-02", 20.0),
+                DataPoint::new("2026-01-11", 50.0),
+            ],
+        )];
+        let time_scene = build_chart_scene(
+            &series,
+            &[],
+            &BTreeSet::new(),
+            &SceneConfig {
+                kind: ChartKind::Line,
+                x_scale: XScaleKind::Time,
+                ..SceneConfig::default()
+            },
+        );
+        let x0 = time_scene.hit_buckets[0].x.unwrap();
+        let x1 = time_scene.hit_buckets[1].x.unwrap();
+        let x2 = time_scene.hit_buckets[2].x.unwrap();
+        // Day 1 -> Day 2 is 1/10th of the 10-day span
+        let ratio = (x1 - x0) / (x2 - x0);
+        assert!((ratio - 0.1).abs() < 1e-3, "unexpected time ratio: {ratio}");
+
+        let lin_series = vec![ChartSeries::new(
+            "XY",
+            vec![
+                DataPoint::new("0", 10.0),
+                DataPoint::new("25", 20.0),
+                DataPoint::new("100", 50.0),
+            ],
+        )];
+        let lin_scene = build_chart_scene(
+            &lin_series,
+            &[],
+            &BTreeSet::new(),
+            &SceneConfig {
+                kind: ChartKind::Line,
+                x_scale: XScaleKind::Linear,
+                ..SceneConfig::default()
+            },
+        );
+        let lx0 = lin_scene.hit_buckets[0].x.unwrap();
+        let lx1 = lin_scene.hit_buckets[1].x.unwrap();
+        let lx2 = lin_scene.hit_buckets[2].x.unwrap();
+        let lratio = (lx1 - lx0) / (lx2 - lx0);
+        assert!((lratio - 0.25).abs() < 1e-3);
+    }
+
+    #[test]
+    fn custom_formatter_applies_to_peak_callout_polar_and_candlestick() {
+        let fmt = ValueFormatter::new(|v| format!("RM{v:.0}"));
+        let series = vec![ChartSeries::new(
+            "Rev",
+            vec![DataPoint::new("Jan", 100.0), DataPoint::new("Feb", 250.0)],
+        )];
+        let line = build_chart_scene(
+            &series,
+            &[],
+            &BTreeSet::new(),
+            &SceneConfig {
+                kind: ChartKind::Line,
+                y_formatter: Some(fmt.clone()),
+                ..SceneConfig::default()
+            },
+        );
+        let peak = compute_peak_callout(&line).unwrap();
+        assert!(peak.text.contains("RM250"), "peak text: {}", peak.text);
+
+        let pie = build_chart_scene(
+            &series,
+            &[],
+            &BTreeSet::new(),
+            &SceneConfig {
+                kind: ChartKind::Pie,
+                y_formatter: Some(fmt.clone()),
+                ..SceneConfig::default()
+            },
+        );
+        assert!(
+            pie.hit_buckets[1].rows[0]
+                .display_value()
+                .starts_with("RM250")
+        );
+
+        let candles = vec![Candle {
+            label: "Mon".into(),
+            open: 100.0,
+            high: 130.0,
+            low: 95.0,
+            close: 120.0,
+        }];
+        let cs = build_chart_scene(
+            &[],
+            &candles,
+            &BTreeSet::new(),
+            &SceneConfig {
+                kind: ChartKind::Candlestick,
+                y_formatter: Some(fmt),
+                ..SceneConfig::default()
+            },
+        );
+        assert_eq!(cs.hit_buckets[0].rows[3].display_value(), "RM120");
     }
 
     #[test]
@@ -481,10 +678,8 @@ mod tests {
         let scene = build_chart_scene(&[s1, s2], &[], &BTreeSet::new(), &cfg);
         let labels: Vec<&str> = scene.hit_buckets.iter().map(|b| b.label.as_str()).collect();
         assert_eq!(labels, vec!["Jan", "Mar", "Feb"]);
-        // Service A has no Feb point -> NaN gap
         assert!(scene.hit_buckets[2].rows[0].raw.is_nan());
         assert_eq!(scene.hit_buckets[2].rows[1].raw, 250.0);
-        // Custom formatter & reference labels appear in SceneOp::Text
         let texts: Vec<&str> = scene
             .ops
             .iter()

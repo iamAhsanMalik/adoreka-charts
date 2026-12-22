@@ -1,14 +1,13 @@
 //! `chart::Canvas` — renders `Rc<SceneIr>` to pure SVG (universal: Web/Desktop/Mobile/SSR/Blitz)
 //! or HiDPI HTML5 Canvas2D (`wasm32`, 1 DOM node for 50K+ raw marks, zero `document::eval`)
-//! with a single shared dark/light theme & DPR observer (`MutationObserver` + `matchMedia` +
-//! `resize`), inherited typography, full CSS `var(--*)` / `#RGB` / `#RRGGBB` / `oklch()` /
-//! `color-mix()` resolution, viewBox-scaled `O(log N)` binary-search hit-testing, zero-clone
-//! `HoverState`, an isolated `ChartHoverOverlay` component so pointer moves never re-render static
-//! chart geometry, `data-part` theming hooks, a visually-hidden accessible data table fallback,
-//! and Dioxus 0.8 `NamedKey` navigation.
+//! with plot-box clipping for fixed domains/zoom, a single shared dark/light theme & DPR observer
+//! (`MutationObserver` + `matchMedia` + `resize`), inherited typography, full CSS `var(--*)` /
+//! `#RGB` / `#RRGGBB` / `oklch()` / `color-mix()` resolution, viewBox-scaled `O(log N)`
+//! binary-search hit-testing, zero-clone `HoverState`, an isolated `ChartHoverOverlay` component
+//! so pointer moves never re-render static chart geometry, `data-part` theming hooks, a
+//! visually-hidden accessible data table fallback, and Dioxus 0.8 `NamedKey` navigation.
 
 use std::rc::Rc;
-#[cfg(target_arch = "wasm32")]
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use adoreka_charts::{
@@ -18,18 +17,10 @@ use dioxus::prelude::*;
 
 use crate::chart::context::{HoverState, use_chart};
 
-#[cfg(target_arch = "wasm32")]
-static NEXT_CANVAS_ID: AtomicU64 = AtomicU64::new(1);
+static NEXT_SURFACE_ID: AtomicU64 = AtomicU64::new(1);
 
-#[cfg(target_arch = "wasm32")]
-fn next_canvas_id() -> String {
-    let id = NEXT_CANVAS_ID.fetch_add(1, Ordering::Relaxed);
-    format!("dx-chart-canvas-{id}")
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn next_canvas_id() -> String {
-    String::new()
+fn next_surface_id() -> u64 {
+    NEXT_SURFACE_ID.fetch_add(1, Ordering::Relaxed)
 }
 
 /// Applies an opacity factor `[0.0, 1.0]` to any resolved CSS color string for Canvas2D gradients.
@@ -158,9 +149,10 @@ fn resolve_canvas_paint(
 }
 
 /// Pure-Rust `web-sys` HTML5 Canvas2D renderer for `SceneIr` (zero `document::eval`).
-/// Supports HiDPI `devicePixelRatio` scaling, inherited CSS typography, full CSS variable &
-/// `oklch()`/`color-mix()` resolution, `CanvasGradient` area fills, `Path2d` vector curves,
-/// circles, dashed gridlines, and crisp axis/value labels.
+/// Supports HiDPI `devicePixelRatio` scaling, plot-box clipping for fixed domains/zoom,
+/// inherited CSS typography, full CSS variable & `oklch()`/`color-mix()` resolution,
+/// `CanvasGradient` area fills, `Path2d` vector curves, circles, dashed gridlines, and
+/// crisp axis/value labels.
 #[cfg(target_arch = "wasm32")]
 fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
     use adoreka_charts::{Paint, TextAlign};
@@ -239,6 +231,19 @@ fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
     let dash_off = js_sys::Array::new();
 
     for op in &scene.ops {
+        let clipped = scene.clip_marks && op.is_clipped_mark();
+        if clipped {
+            ctx.save();
+            ctx.begin_path();
+            ctx.rect(
+                scene.plot_box.x,
+                scene.plot_box.y,
+                scene.plot_box.w,
+                scene.plot_box.h,
+            );
+            ctx.clip();
+        }
+
         match op {
             SceneOp::Line {
                 x1,
@@ -274,51 +279,49 @@ fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
                 stroke,
                 stroke_width,
             } => {
-                if d.is_empty() {
-                    continue;
-                }
-                let Ok(path) = web_sys::Path2d::new_with_path_string(d) else {
-                    continue;
-                };
-                match fill {
-                    Paint::None => {}
-                    Paint::Gradient(id) => {
-                        if let Some(grad) = gradients.get(id.as_str()) {
-                            ctx.set_global_alpha(*fill_opacity);
-                            ctx.set_fill_style_canvas_gradient(grad);
-                            ctx.fill_with_path_2d(&path);
+                if !d.is_empty()
+                    && let Ok(path) = web_sys::Path2d::new_with_path_string(d)
+                {
+                    match fill {
+                        Paint::None => {}
+                        Paint::Gradient(id) => {
+                            if let Some(grad) = gradients.get(id.as_str()) {
+                                ctx.set_global_alpha(*fill_opacity);
+                                ctx.set_fill_style_canvas_gradient(grad);
+                                ctx.fill_with_path_2d(&path);
+                            }
+                        }
+                        other => {
+                            if let Some((col, alpha)) = resolve_canvas_paint(
+                                other,
+                                &fg_color,
+                                &surface_color,
+                                &candle_up,
+                                &candle_down,
+                                st_ref,
+                            ) {
+                                ctx.set_global_alpha(alpha * *fill_opacity);
+                                ctx.set_fill_style_str(&col);
+                                ctx.fill_with_path_2d(&path);
+                            }
                         }
                     }
-                    other => {
-                        if let Some((col, alpha)) = resolve_canvas_paint(
-                            other,
+                    if *stroke_width > 0.0
+                        && let Some((col, alpha)) = resolve_canvas_paint(
+                            stroke,
                             &fg_color,
                             &surface_color,
                             &candle_up,
                             &candle_down,
                             st_ref,
-                        ) {
-                            ctx.set_global_alpha(alpha * *fill_opacity);
-                            ctx.set_fill_style_str(&col);
-                            ctx.fill_with_path_2d(&path);
-                        }
+                        )
+                    {
+                        ctx.set_global_alpha(alpha);
+                        ctx.set_stroke_style_str(&col);
+                        ctx.set_line_width(*stroke_width);
+                        let _ = ctx.set_line_dash(&dash_off);
+                        ctx.stroke_with_path(&path);
                     }
-                }
-                if *stroke_width > 0.0
-                    && let Some((col, alpha)) = resolve_canvas_paint(
-                        stroke,
-                        &fg_color,
-                        &surface_color,
-                        &candle_up,
-                        &candle_down,
-                        st_ref,
-                    )
-                {
-                    ctx.set_global_alpha(alpha);
-                    ctx.set_stroke_style_str(&col);
-                    ctx.set_line_width(*stroke_width);
-                    let _ = ctx.set_line_dash(&dash_off);
-                    ctx.stroke_with_path(&path);
                 }
             }
             SceneOp::Circle {
@@ -383,6 +386,10 @@ fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
                 });
                 let _ = ctx.fill_text(text, *x, *y);
             }
+        }
+
+        if clipped {
+            ctx.restore();
         }
     }
     ctx.set_global_alpha(1.0);
@@ -497,8 +504,9 @@ mod shared_theme_bus {
 }
 
 /// Headless chart surface supporting both pure SVG and HiDPI HTML5 Canvas2D (`wasm32`)
-/// with a shared dark/light theme & DPR redraw observer, an isolated hover overlay, `data-part`
-/// styling hooks, keyboard navigation, and screen-reader data table fallback.
+/// with plot-box clipping for fixed domains/zoom, a shared dark/light theme & DPR redraw observer,
+/// an isolated hover overlay, `data-part` styling hooks, keyboard navigation, and screen-reader
+/// data table fallback.
 #[component]
 pub fn Canvas(
     #[props(default)] class: String,
@@ -507,7 +515,7 @@ pub fn Canvas(
     let mut ctx = use_chart();
     let scene = Rc::clone(&ctx.scene.read());
     let is_canvas = ctx.active_renderer() == "canvas";
-    let canvas_id = use_signal(next_canvas_id);
+    let surface_id = use_signal(next_surface_id);
     let mut surface_rect = use_signal(|| None::<(f64, f64, f64, f64)>);
     let mut mounted_surface = use_signal(|| None::<Rc<MountedData>>);
 
@@ -516,12 +524,12 @@ pub fn Canvas(
         let theme_tick = use_signal(|| 0u32);
         let _theme_guard = use_hook(move || Rc::new(shared_theme_bus::subscribe(theme_tick)));
 
-        let cid = canvas_id;
+        let sid = surface_id;
         use_effect(move || {
             let _tick = *theme_tick.read();
             if ctx.active_renderer() == "canvas" {
                 let sc = Rc::clone(&ctx.scene.read());
-                let id = cid.read().clone();
+                let id = format!("dx-chart-canvas-{}", *sid.read());
                 draw_scene_to_canvas2d(&id, &sc);
             }
         });
@@ -636,7 +644,10 @@ pub fn Canvas(
             ctx.kind.read().as_str()
         )
     });
-    let cid_str = canvas_id.read().clone();
+    let sid_num = *surface_id.read();
+    let cid_str = format!("dx-chart-canvas-{sid_num}");
+    let clip_id = format!("dx-chart-clip-{sid_num}");
+    let clip_url = format!("url(#{clip_id})");
     let canvas_style = format!(
         "display:block;width:100%;height:auto;aspect-ratio:{} / {};",
         scene.width, scene.height
@@ -671,7 +682,7 @@ pub fn Canvas(
                         #[cfg(target_arch = "wasm32")]
                         {
                             let sc = Rc::clone(&ctx.scene.peek());
-                            let id = canvas_id.peek().clone();
+                            let id = format!("dx-chart-canvas-{}", *surface_id.peek());
                             draw_scene_to_canvas2d(&id, &sc);
                         }
                     },
@@ -758,8 +769,19 @@ pub fn Canvas(
                     },
                     onkeydown: on_key_down,
 
-                    if !scene.gradients.is_empty() {
+                    if !scene.gradients.is_empty() || scene.clip_marks {
                         defs {
+                            if scene.clip_marks {
+                                clipPath {
+                                    id: "{clip_id}",
+                                    rect {
+                                        x: "{scene.plot_box.x}",
+                                        y: "{scene.plot_box.y}",
+                                        width: "{scene.plot_box.w}",
+                                        height: "{scene.plot_box.h}",
+                                    }
+                                }
+                            }
                             for g in scene.gradients.iter() {
                                 linearGradient {
                                     key: "{g.id}",
@@ -783,6 +805,7 @@ pub fn Canvas(
                                     line {
                                         key: "l-{idx}",
                                         "data-part": if stroke.is_grid() { "grid" } else { "mark" },
+                                        clip_path: if scene.clip_marks && !stroke.is_grid() { Some(clip_url.as_str()) } else { None },
                                         x1: "{x1}",
                                         y1: "{y1}",
                                         x2: "{x2}",
@@ -797,6 +820,7 @@ pub fn Canvas(
                                     path {
                                         key: "p-{idx}",
                                         "data-part": "mark",
+                                        clip_path: if scene.clip_marks { Some(clip_url.as_str()) } else { None },
                                         d: "{d}",
                                         fill: "{fill.as_svg()}",
                                         fill_opacity: "{fill_opacity}",
@@ -808,6 +832,7 @@ pub fn Canvas(
                                     circle {
                                         key: "c-{idx}",
                                         "data-part": "point",
+                                        clip_path: if scene.clip_marks { Some(clip_url.as_str()) } else { None },
                                         cx: "{cx}",
                                         cy: "{cy}",
                                         r: "{r}",
