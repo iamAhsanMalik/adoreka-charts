@@ -3,6 +3,7 @@ name = "adoreka-charts"
 description = "Framework-agnostic pure-Rust Scene IR, LTTB downsampling, monotone spline math, and 3D orthographic WorldMap engine."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true

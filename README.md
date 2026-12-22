@@ -8,10 +8,24 @@
 Headless, accessible **SVG + HTML5 Canvas2D** charting primitives and a **177-country Natural Earth 1:110m** 3D Orthographic Globe & Flat `WorldMap` for **Dioxus `0.8.0-alpha.4`** (Web, Desktop, Mobile, SSR & Blitz).
 
 - **Live Documentation & 5M-Point Performance Lab:** [iamahsanmalik.github.io/dioxus-charts](https://iamahsanmalik.github.io/dioxus-charts/)
-- **Zero `document::eval`:** Pure-Rust `SceneIr` (`adoreka-charts`) rendered via SVG universally or HiDPI `web-sys` HTML5 Canvas2D on `wasm32` (`RendererMode::Auto` switches automatically at `canvas_threshold`, default `1,500` buckets) with reactive dark/light theme redraws.
-- **All 15 `ChartKind`s:** `Area`, `StackedArea`, `StackedAreaExpanded`, `Line`, `Bar`, `StackedBar`, `HorizontalBar`, `DivergingBar`, `Scatter`, `Pie`, `Donut`, `Radar`, `RadialBar`, `Sparkline`, and `Candlestick`.
-- **WorldMap v3:** All **177/177** Natural Earth countries with static ISO-2/3, Unicode flag emojis, capital, currency, dial code, UTC offset, area, and extensible `custom_metadata`; exact `rz = 0` 3D orthographic horizon clipping; `Memo<Rc<ProjectedWorldScene>>`; isolated 1-path selection overlay; great-circle SLERP routes; ocean click `unproject_point`; and Apple Maps–inspired themes (`AppleDark`, `AppleLight`, `Political`, `Atlas`, `Monochrome`).
+- **Zero `document::eval`:** Pure-Rust `SceneIr` (`adoreka-charts`) rendered via SVG universally or HiDPI `web-sys` HTML5 Canvas2D on `wasm32` (`RendererMode::Auto` switches automatically at `canvas_threshold`, default `1,500` buckets) with a shared dark/light theme & DPR observer and full CSS `var(--*)` / `oklch()` / `color-mix()` support.
+- **All 15 `ChartKind`s + Enterprise Axes:** `Area`, `StackedArea`, `StackedAreaExpanded`, `Line`, `Bar`, `StackedBar`, `HorizontalBar`, `DivergingBar`, `Scatter`, `Pie`, `Donut`, `Radar`, `RadialBar`, `Sparkline`, and `Candlestick`, with `Scale` (`Category`, `Linear`, `Log`, `Time`), `ScaleDomain`, custom `ValueFormatter` callbacks, `ReferenceLine`/`ReferenceBand` overlays, label-based series joining (`join_by_label`), and pure-Rust `SceneIr::to_svg_string()` / `to_csv_string()` export.
+- **WorldMap v3:** All **177/177** Natural Earth countries with static ISO-2/3, Unicode flag emojis, capital, currency, dial code, UTC offset, area, and extensible `custom_metadata`; exact `rz = 0` 3D orthographic horizon clipping; `Memo<Rc<ProjectedWorldScene>>`; isolated 1-path selection overlay; great-circle SLERP routes; ocean click `unproject_point`; `prefers-reduced-motion` guard; and Apple Maps–inspired themes (`AppleDark`, `AppleLight`, `Political`, `Atlas`, `Monochrome`).
 - **Verified Benchmarks:** See [`docs/performance/BENCHMARK_RESULTS.md`](docs/performance/BENCHMARK_RESULTS.md) for Criterion (`1K`–`5M` points) and `dx bundle --web --release` measurements.
+
+## Installation
+
+Until Dioxus 0.8 publishes a stable release on crates.io, add the git dependency along with the workspace `[patch.crates-io]` Dioxus pin (see this repository's root `Cargo.toml` for the exact rev):
+
+```toml
+[dependencies]
+dioxus = { version = "=0.8.0-alpha.4", features = ["web"] }
+dioxus-ui-charts = { git = "https://github.com/iamAhsanMalik/dioxus-charts", features = ["full"] }
+# Or use the zero-UI pure-Rust engine directly:
+# adoreka-charts = { git = "https://github.com/iamAhsanMalik/dioxus-charts", features = ["full"] }
+```
+
+Copy the `[patch.crates-io]` block from this repository's root [`Cargo.toml`](Cargo.toml) into your workspace `Cargo.toml` so Cargo resolves Dioxus `0.8.0-alpha.4` cleanly.
 
 ## Quick Start
 
@@ -35,6 +49,8 @@ fn RevenueChart() -> Element {
             kind: ChartKind::Area,
             renderer: RendererMode::Auto, // SVG below 1,500 pts, HiDPI Canvas2D above on wasm32
             series,
+            y_formatter: Some(ValueFormatter::new(|v| format!("${v:.0}"))),
+            reference_lines: vec![ReferenceLine::new(200.0).with_label("Target")],
             chart::Header {
                 chart::Title { "Monthly Recurring Revenue" }
                 chart::Legend {}
@@ -72,12 +88,12 @@ fn GlobalMap() -> Element {
 
 | Crate | Responsibility |
 |---|---|
-| `crates/adoreka-charts` | Pure-Rust data models, LTTB downsampling, Fritsch–Butland splines, `SceneIr` + `SceneStats`, and 177-country `world_map` engine. |
+| `crates/adoreka-charts` | Pure-Rust data models, `Scale` (`Category`/`Linear`/`Log`/`Time`), `ReferenceLine`/`ReferenceBand`, `ValueFormatter`, SVG/CSV export, LTTB downsampling, Fritsch–Butland splines, `SceneIr` + `SceneStats`, and 177-country `world_map` engine. |
 | `crates/dioxus-ui-charts` | Headless Dioxus 0.8 compound components (`chart::*`, `world_map::*`), SVG + `web-sys` Canvas2D renderer, `SyncGroup`, ARIA live regions, and `data-*` styling hooks. |
 | `preview` | Interactive documentation site and live browser **Performance Laboratory** (up to 5M points, SVG vs Canvas2D toggle, JSON/CSV export). |
 
 ## Release Note (Alpha) & MSRV
 
-- **MSRV:** Rust `1.85` (Edition 2024).
+- **MSRV:** Rust `1.88` (Edition 2024, let chains).
 - This workspace currently targets `dioxus = "=0.8.0-alpha.4"` with workspace `[patch.crates-io]` pins in `Cargo.toml` until Dioxus 0.8 publishes a stable crates.io release.
 - See [`CHANGELOG.md`](CHANGELOG.md) for release history and [`SECURITY.md`](SECURITY.md) for vulnerability reporting.
