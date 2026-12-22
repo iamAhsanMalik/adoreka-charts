@@ -51,7 +51,11 @@ pub mod prelude {
     pub use crate::world_map::{
         self, CountryClickEvent, InspectorPlacement, MapClickEvent, WorldMapContext, use_world_map,
     };
-    pub use adoreka_charts::data::*;
+    pub use adoreka_charts::data::{
+        Candle, CategoricalSeries, ChartKind, ChartSeries, ColumnarError, CurveKind,
+        DEFAULT_PALETTE, DataPoint, NumericSeries, NumericSeriesRef, RendererMode,
+        TooltipIndicator, TooltipMode, YAxisSide, format_number,
+    };
     pub use adoreka_charts::scene::{
         HitBucket, HitMode, LinearGradientDef, Paint, PeakCallout, PlotBox, ReferenceBand,
         ReferenceLine, Scale, ScaleDomain, SceneConfig, SceneIr, SceneOp, SceneStats, TextAlign,

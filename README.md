@@ -97,3 +97,10 @@ fn GlobalMap() -> Element {
 - **MSRV:** Rust `1.96.1` (required by `dioxus = "=0.8.0-alpha.4"`; Edition 2024, verified in CI).
 - This workspace currently targets `dioxus = "=0.8.0-alpha.4"` with workspace `[patch.crates-io]` pins in `Cargo.toml` until Dioxus 0.8 publishes a stable crates.io release.
 - See [`CHANGELOG.md`](CHANGELOG.md) for release history and [`SECURITY.md`](SECURITY.md) for vulnerability reporting.
+
+## Limitations
+
+- **Native vs. WASM benchmarks:** Published Criterion figures in [`docs/performance/BENCHMARK_RESULTS.md`](docs/performance/BENCHMARK_RESULTS.md) are measured on native x86_64 and exclude input `Vec<DataPoint>` construction. Browser WASM timings are typically slower; treat native numbers as engine upper bounds until browser tables are published.
+- **Invalid numeric inputs:** Non-finite (`NaN`, `±Inf`) values are sanitized at scene construction time (omitted or clamped depending on chart kind) rather than panicking. See the `# Invalid-input contract` section in `adoreka-charts` crate docs for details.
+- **Pre-1.0 API & feature flags:** Extensible public enums are marked `#[non_exhaustive]` ahead of `0.1.0`. Per-chart Cargo feature flags (`area`, `bar`, `line`, etc.) do not yet cfg-gate individual modules; coarse feature gating and chart-aware downsampling are tracked for the next PR.
+- **Dioxus alpha pin:** Requires `dioxus = "=0.8.0-alpha.4"` with the workspace `[patch.crates-io]` block and MSRV Rust `1.96.1`.
