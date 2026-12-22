@@ -1,9 +1,10 @@
 //! Candlestick (OHLC) scene builder with `y_domain` clipping, `y_formatter`,
 //! `ReferenceLine`/`ReferenceBand` support, and non-finite guards.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
-use crate::data::Candle;
+use crate::data::{Candle, DownsampleMode};
 use crate::math::{nice_ticks, push_f64_2, rounded_bar_path};
 
 use super::{
@@ -19,6 +20,56 @@ fn fmt_val(cfg: &SceneConfig, v: f64) -> String {
     }
 }
 
+/// OHLC-preserving bucket aggregation: merges contiguous candle windows while preserving
+/// first open, maximum high, minimum low, and last close in each bucket.
+fn aggregate_candles_ohlc(candles: &[Candle], target: usize) -> Vec<Candle> {
+    let n = candles.len();
+    let buckets = target.max(1).min(n);
+    let mut out = Vec::with_capacity(buckets);
+    for bi in 0..buckets {
+        let start = (bi * n) / buckets;
+        let end = (((bi + 1) * n) / buckets).max(start + 1).min(n);
+        let slice = &candles[start..end];
+        let open = slice
+            .iter()
+            .find_map(|c| c.open.is_finite().then_some(c.open))
+            .unwrap_or(slice[0].open);
+        let close = slice
+            .iter()
+            .rev()
+            .find_map(|c| c.close.is_finite().then_some(c.close))
+            .unwrap_or(slice[slice.len() - 1].close);
+        let mut high = f64::NEG_INFINITY;
+        let mut low = f64::INFINITY;
+        for c in slice {
+            for v in [c.open, c.high, c.low, c.close] {
+                if v.is_finite() {
+                    if v > high {
+                        high = v;
+                    }
+                    if v < low {
+                        low = v;
+                    }
+                }
+            }
+        }
+        if !high.is_finite() {
+            high = open.max(close);
+        }
+        if !low.is_finite() {
+            low = open.min(close);
+        }
+        out.push(Candle {
+            label: slice[0].label.clone(),
+            open,
+            high,
+            low,
+            close,
+        });
+    }
+    out
+}
+
 pub(crate) fn build_candlestick_scene(
     candles: &[Candle],
     w: f64,
@@ -28,6 +79,15 @@ pub(crate) fn build_candlestick_scene(
     if candles.is_empty() {
         return empty_scene(w, h, HitMode::CartesianX);
     }
+
+    let candles_cow: Cow<'_, [Candle]> = match (cfg.downsample_mode, cfg.max_points) {
+        (DownsampleMode::None, _) => Cow::Borrowed(candles),
+        (_, Some(cap)) if cap >= 1 && candles.len() > cap => {
+            Cow::Owned(aggregate_candles_ohlc(candles, cap))
+        }
+        _ => Cow::Borrowed(candles),
+    };
+    let candles: &[Candle] = candles_cow.as_ref();
 
     let pad_l = if cfg.show_axes { 48.0 } else { 14.0 };
     let pad_r = 16.0;

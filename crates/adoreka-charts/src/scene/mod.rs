@@ -6,9 +6,12 @@
 //! and idle peak callout geometry.
 
 mod analytics;
+#[cfg(feature = "candlestick")]
 mod candlestick;
+#[cfg(feature = "cartesian")]
 mod cartesian;
 pub mod export;
+#[cfg(feature = "polar")]
 mod polar;
 pub mod scale;
 
@@ -25,9 +28,9 @@ pub use scale::{
     format_compact_number, format_timestamp_ms, log_ticks, parse_timestamp_ms, time_ticks,
 };
 
-use crate::data::{
-    Candle, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE, DataPoint, YAxisSide,
-};
+use crate::data::{Candle, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE, DownsampleMode};
+#[cfg(any(feature = "cartesian", feature = "polar"))]
+use crate::data::{DataPoint, YAxisSide};
 use crate::math::lttb_downsample;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -331,6 +334,8 @@ pub struct SceneConfig {
     pub center_sublabel: String,
     pub radial_semi: bool,
     pub max_points: Option<usize>,
+    /// Data-reduction strategy used when `max_points` is set (`Auto`, `Lttb`, or `None`).
+    pub downsample_mode: DownsampleMode,
     pub palette: Vec<String>,
     /// X-axis scaling mode (`Category`, `Linear`, or `Time`).
     pub x_scale: XScaleKind,
@@ -375,6 +380,7 @@ impl Default for SceneConfig {
             center_sublabel: String::new(),
             radial_semi: true,
             max_points: None,
+            downsample_mode: DownsampleMode::Auto,
             palette: DEFAULT_PALETTE.iter().map(|s| (*s).to_string()).collect(),
             x_scale: XScaleKind::Category,
             x_domain: ScaleDomain::auto(),
@@ -421,8 +427,10 @@ pub struct PeakCallout {
     pub color: String,
 }
 
+#[cfg(any(feature = "cartesian", feature = "polar"))]
 pub(crate) type VisibleSeries<'a> = (Arc<str>, Arc<str>, Cow<'a, [DataPoint]>, YAxisSide);
 
+#[allow(dead_code)]
 pub(crate) fn palette_color(palette: &[String], idx: usize) -> String {
     if palette.is_empty() {
         DEFAULT_PALETTE[idx % DEFAULT_PALETTE.len()].to_string()
@@ -465,55 +473,130 @@ pub fn build_chart_scene(
     let h = cfg.height.max(60.0);
 
     if cfg.kind == ChartKind::Candlestick {
-        return candlestick::build_candlestick_scene(candles, w, h, cfg).finalize_stats();
+        #[cfg(feature = "candlestick")]
+        {
+            return candlestick::build_candlestick_scene(candles, w, h, cfg).finalize_stats();
+        }
+        #[cfg(not(feature = "candlestick"))]
+        {
+            let _ = candles;
+            return empty_scene(w, h, HitMode::CartesianX).finalize_stats();
+        }
+    }
+    let _ = candles;
+
+    #[cfg(not(any(feature = "cartesian", feature = "polar")))]
+    {
+        let _ = (series, hidden_series, lttb_downsample);
+        return empty_scene(w, h, HitMode::CartesianX).finalize_stats();
     }
 
-    let is_cartesian_x = !matches!(
-        cfg.kind,
-        ChartKind::Pie
-            | ChartKind::Donut
-            | ChartKind::HorizontalBar
-            | ChartKind::Radar
-            | ChartKind::RadialBar
-    );
+    #[cfg(any(feature = "cartesian", feature = "polar"))]
+    {
+        let is_cartesian_x = !matches!(
+            cfg.kind,
+            ChartKind::Pie
+                | ChartKind::Donut
+                | ChartKind::HorizontalBar
+                | ChartKind::Radar
+                | ChartKind::RadialBar
+        );
 
-    let visible: Vec<VisibleSeries<'_>> = series
-        .iter()
-        .enumerate()
-        .filter(|(_, s)| !hidden_series.contains(&s.name))
-        .map(|(idx, s)| {
-            let color: Arc<str> = match &s.color {
-                Some(c) => Arc::from(c.as_str()),
-                None => Arc::from(palette_color(&cfg.palette, idx)),
-            };
-            // Cartesian charts apply `brush_range` slicing BEFORE `max_points` LTTB downsampling
-            // inside `cartesian::build_cartesian_scene` so zoom reveals full raw resolution.
-            let pts = if is_cartesian_x {
-                Cow::Borrowed(s.points.as_slice())
-            } else {
-                match cfg.max_points {
-                    Some(cap) if cap >= 3 && s.points.len() > cap => {
-                        Cow::Owned(lttb_downsample(&s.points, cap))
+        let visible: Vec<VisibleSeries<'_>> = series
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !hidden_series.contains(&s.name))
+            .map(|(idx, s)| {
+                let color: Arc<str> = match &s.color {
+                    Some(c) => Arc::from(c.as_str()),
+                    None => Arc::from(palette_color(&cfg.palette, idx)),
+                };
+                // Cartesian charts apply `brush_range` slicing BEFORE `max_points` LTTB downsampling
+                // inside `cartesian::build_cartesian_scene` so zoom reveals full raw resolution.
+                // Polar and horizontal bar charts only downsample when `DownsampleMode::Lttb` is
+                // explicitly requested.
+                let pts = if is_cartesian_x || cfg.downsample_mode != DownsampleMode::Lttb {
+                    Cow::Borrowed(s.points.as_slice())
+                } else {
+                    match cfg.max_points {
+                        Some(cap) if cap >= 3 && s.points.len() > cap => {
+                            Cow::Owned(lttb_downsample(&s.points, cap))
+                        }
+                        _ => Cow::Borrowed(s.points.as_slice()),
                     }
-                    _ => Cow::Borrowed(s.points.as_slice()),
-                }
-            };
-            (Arc::from(s.name.as_str()), color, pts, s.y_axis)
-        })
-        .collect();
+                };
+                (Arc::from(s.name.as_str()), color, pts, s.y_axis)
+            })
+            .collect();
 
-    let scene = match cfg.kind {
-        ChartKind::Pie | ChartKind::Donut => polar::build_pie_donut_scene(&visible, w, h, cfg),
-        ChartKind::HorizontalBar => cartesian::build_horizontal_bar_scene(&visible, w, h, cfg),
-        ChartKind::Radar => polar::build_radar_scene(&visible, w, h, cfg),
-        ChartKind::RadialBar => polar::build_radial_bar_scene(&visible, w, h, cfg),
-        ChartKind::Candlestick => unreachable!(),
-        _ => cartesian::build_cartesian_scene(&visible, w, h, cfg),
-    };
-    scene.finalize_stats()
+        let scene = match cfg.kind {
+            ChartKind::Pie | ChartKind::Donut => {
+                #[cfg(feature = "polar")]
+                {
+                    polar::build_pie_donut_scene(&visible, w, h, cfg)
+                }
+                #[cfg(not(feature = "polar"))]
+                {
+                    let _ = &visible;
+                    empty_scene(w, h, HitMode::PolarSlice)
+                }
+            }
+            ChartKind::HorizontalBar => {
+                #[cfg(feature = "cartesian")]
+                {
+                    cartesian::build_horizontal_bar_scene(&visible, w, h, cfg)
+                }
+                #[cfg(not(feature = "cartesian"))]
+                {
+                    let _ = &visible;
+                    empty_scene(w, h, HitMode::CartesianY)
+                }
+            }
+            ChartKind::Radar => {
+                #[cfg(feature = "polar")]
+                {
+                    polar::build_radar_scene(&visible, w, h, cfg)
+                }
+                #[cfg(not(feature = "polar"))]
+                {
+                    let _ = &visible;
+                    empty_scene(w, h, HitMode::PolarRadar)
+                }
+            }
+            ChartKind::RadialBar => {
+                #[cfg(feature = "polar")]
+                {
+                    polar::build_radial_bar_scene(&visible, w, h, cfg)
+                }
+                #[cfg(not(feature = "polar"))]
+                {
+                    let _ = &visible;
+                    empty_scene(w, h, HitMode::PolarRing)
+                }
+            }
+            ChartKind::Candlestick => unreachable!(),
+            _ => {
+                #[cfg(feature = "cartesian")]
+                {
+                    cartesian::build_cartesian_scene(&visible, w, h, cfg)
+                }
+                #[cfg(not(feature = "cartesian"))]
+                {
+                    let _ = &visible;
+                    empty_scene(w, h, HitMode::CartesianX)
+                }
+            }
+        };
+        scene.finalize_stats()
+    }
 }
 
-#[cfg(test)]
+#[cfg(all(
+    test,
+    feature = "cartesian",
+    feature = "polar",
+    feature = "candlestick"
+))]
 mod tests {
     use super::*;
 
@@ -1244,5 +1327,161 @@ mod tests {
         assert_eq!(micro.hit_buckets.len(), 20);
         assert_eq!(micro.hit_buckets[0].label, "T200");
         assert_eq!(micro.hit_buckets[19].label, "T219");
+    }
+
+    #[test]
+    fn auto_downsample_preserves_bar_scatter_and_polar_while_lttb_runs_on_lines() {
+        let pts: Vec<DataPoint> = (0..100)
+            .map(|i| DataPoint::new(format!("P{i}"), (i as f64 * 0.2).sin() * 50.0 + 100.0))
+            .collect();
+        let series = vec![ChartSeries::new("S", pts)];
+        let hidden = BTreeSet::new();
+
+        // Line chart downsamples under DownsampleMode::Auto
+        let line = build_chart_scene(
+            &series,
+            &[],
+            &hidden,
+            &SceneConfig {
+                kind: ChartKind::Line,
+                max_points: Some(20),
+                ..SceneConfig::default()
+            },
+        );
+        assert_eq!(line.hit_buckets.len(), 20);
+
+        // Bar, StackedBar, Scatter, and Pie preserve full points under DownsampleMode::Auto
+        for kind in [
+            ChartKind::Bar,
+            ChartKind::StackedBar,
+            ChartKind::Scatter,
+            ChartKind::Pie,
+        ] {
+            let sc = build_chart_scene(
+                &series,
+                &[],
+                &hidden,
+                &SceneConfig {
+                    kind,
+                    max_points: Some(20),
+                    ..SceneConfig::default()
+                },
+            );
+            assert_eq!(
+                sc.hit_buckets.len(),
+                100,
+                "{kind:?} should not auto-LTTB under DownsampleMode::Auto"
+            );
+        }
+
+        // Explicit DownsampleMode::Lttb forces reduction on Bar
+        let forced = build_chart_scene(
+            &series,
+            &[],
+            &hidden,
+            &SceneConfig {
+                kind: ChartKind::Bar,
+                max_points: Some(20),
+                downsample_mode: DownsampleMode::Lttb,
+                ..SceneConfig::default()
+            },
+        );
+        assert_eq!(forced.hit_buckets.len(), 20);
+
+        // Explicit DownsampleMode::None disables reduction on Line
+        let disabled = build_chart_scene(
+            &series,
+            &[],
+            &hidden,
+            &SceneConfig {
+                kind: ChartKind::Line,
+                max_points: Some(20),
+                downsample_mode: DownsampleMode::None,
+                ..SceneConfig::default()
+            },
+        );
+        assert_eq!(disabled.hit_buckets.len(), 100);
+    }
+
+    #[test]
+    fn multi_series_lttb_preserves_spike_in_secondary_series() {
+        let n = 200;
+        let flat: Vec<DataPoint> = (0..n)
+            .map(|i| DataPoint::new(format!("T{i}"), 10.0))
+            .collect();
+        let mut spike_pts: Vec<DataPoint> = (0..n)
+            .map(|i| DataPoint::new(format!("T{i}"), 10.0))
+            .collect();
+        spike_pts[100].value = 5_000.0;
+
+        let series = vec![
+            ChartSeries::new("Flat", flat),
+            ChartSeries::new("Spike", spike_pts),
+        ];
+        for kind in [ChartKind::Line, ChartKind::StackedArea] {
+            let sc = build_chart_scene(
+                &series,
+                &[],
+                &BTreeSet::new(),
+                &SceneConfig {
+                    kind,
+                    max_points: Some(25),
+                    ..SceneConfig::default()
+                },
+            );
+            assert_eq!(sc.hit_buckets.len(), 25);
+            let max_s2 = sc
+                .hit_buckets
+                .iter()
+                .map(|b| b.rows[1].raw)
+                .fold(f64::NEG_INFINITY, f64::max);
+            assert_eq!(
+                max_s2, 5_000.0,
+                "{kind:?} dropped spike in secondary series"
+            );
+        }
+    }
+
+    #[test]
+    fn candlestick_max_points_aggregates_ohlc_preserving_extrema() {
+        let candles: Vec<Candle> = (0..100)
+            .map(|i| {
+                let base = 100.0 + i as f64;
+                Candle {
+                    label: format!("C{i}"),
+                    open: base,
+                    high: if i == 42 { 999.0 } else { base + 5.0 },
+                    low: if i == 77 { 1.0 } else { base - 5.0 },
+                    close: base + 2.0,
+                }
+            })
+            .collect();
+
+        let sc = build_chart_scene(
+            &[],
+            &candles,
+            &BTreeSet::new(),
+            &SceneConfig {
+                kind: ChartKind::Candlestick,
+                max_points: Some(20),
+                ..SceneConfig::default()
+            },
+        );
+        assert_eq!(sc.hit_buckets.len(), 20);
+        // First bucket open == candles[0].open; last bucket close == candles[99].close
+        assert_eq!(sc.hit_buckets[0].rows[0].raw, 100.0);
+        assert_eq!(sc.hit_buckets[19].rows[3].raw, 201.0);
+        let max_high = sc
+            .hit_buckets
+            .iter()
+            .map(|b| b.rows[1].raw)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let min_low = sc
+            .hit_buckets
+            .iter()
+            .map(|b| b.rows[2].raw)
+            .fold(f64::INFINITY, f64::min);
+        assert_eq!(max_high, 999.0);
+        assert_eq!(min_low, 1.0);
     }
 }
