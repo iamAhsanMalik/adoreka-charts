@@ -539,7 +539,7 @@ mod tests {
                 .skip(1)
                 .map(|c| {
                     let mut pairs = c.split(',').map(|pair| {
-                        let mut nums = pair.trim().split_whitespace();
+                        let mut nums = pair.split_whitespace();
                         let x: f64 = nums.next().unwrap().parse().unwrap();
                         let y: f64 = nums.next().unwrap().parse().unwrap();
                         (x, y)
