@@ -298,7 +298,9 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                 ctx.reset_view();
             }
             Key::Named(NamedKey::Escape) => {
-                if ctx.hovered_region.peek().is_some() || ctx.selected_country.peek().is_some() {
+                let has_state =
+                    ctx.hovered_region.peek().is_some() || ctx.selected_country.peek().is_some();
+                if has_state {
                     evt.prevent_default();
                     ctx.hovered_region.set(None);
                     ctx.selected_country.set(None);
@@ -406,9 +408,7 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                             let country_name = country.name;
                             let is_selected = selected.as_deref() == Some(country_name);
                             let has_val = country.value.is_some();
-                            let fill = if is_selected {
-                                "var(--dx-accent, #6366f1)"
-                            } else if has_val {
+                            let fill = if is_selected || has_val {
                                 "var(--dx-accent, #6366f1)"
                             } else {
                                 "var(--dx-map-land, #1e293b)"
