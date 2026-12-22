@@ -1,6 +1,6 @@
 //! `chart::Tooltip` — headless rich analytics tooltip (`Cursor | Pinned | Inline | Off`)
 //! with automatic Rank/Peak badge, % vs previous, % share, persistent ARIA live region,
-//! and SyncGroup support.
+//! zero-clone bucket lookup, and SyncGroup support.
 
 use adoreka_charts::{HitMode, TooltipMode, compute_tooltip_analytics, format_number};
 use dioxus::prelude::*;
@@ -24,7 +24,8 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
     let indicator = *ctx.tooltip_indicator.read();
 
     if mode == TooltipMode::Inline {
-        let is_active = hover.is_some();
+        let bucket = hover.and_then(|h| scene.hit_buckets.get(h.bucket_idx));
+        let is_active = bucket.is_some();
         return rsx! {
             div {
                 role: "status",
@@ -34,11 +35,11 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
                 "data-chart-tooltip": "",
                 "data-mode": "inline",
                 "data-active": if is_active { "true" } else { "false" },
-                if let Some(ref h) = hover {
+                if let Some(b) = bucket {
                     if !hide_label {
-                        span { "data-tooltip-label": "", "{h.bucket.label}" }
+                        span { "data-tooltip-label": "", "{b.label}" }
                     }
-                    for (i, r) in h.bucket.rows.iter().enumerate() {
+                    for (i, r) in b.rows.iter().enumerate() {
                         span { key: "ir-{i}", "data-tooltip-row": "",
                             span { "data-tooltip-swatch": "", "aria-hidden": "true", style: "background:{r.color}" }
                             span { "{r.name}: " }
@@ -55,13 +56,15 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
     // For Cursor mode, ignore synced hover from sibling charts (client_x/y belong to the sibling)
     let active_pair = match hover {
         Some(h) if !(mode == TooltipMode::Cursor && h.is_synced) => {
-            let meta = compute_tooltip_analytics(scene.as_ref(), &h.bucket);
-            Some((h, meta))
+            scene.hit_buckets.get(h.bucket_idx).map(|bucket| {
+                let meta = compute_tooltip_analytics(scene.as_ref(), bucket);
+                (h, bucket, meta)
+            })
         }
         _ => None,
     };
 
-    let Some((h, meta)) = active_pair else {
+    let Some((h, bucket, meta)) = active_pair else {
         // Keep persistent empty live region mounted so screen readers reliably announce first focus
         return rsx! {
             div {
@@ -100,7 +103,7 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
 
             if !hide_label {
                 div { "data-tooltip-header": "",
-                    span { "data-tooltip-label": "", "{h.bucket.label}" }
+                    span { "data-tooltip-label": "", "{bucket.label}" }
                     if meta.count > 2 {
                         span {
                             "data-tooltip-rank": if meta.rank == 1 { "peak" } else { "normal" },
@@ -123,7 +126,7 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
             }
 
             div { "data-tooltip-rows": "",
-                for (i, r) in h.bucket.rows.iter().enumerate() {
+                for (i, r) in bucket.rows.iter().enumerate() {
                     div { key: "tr-{i}", "data-tooltip-row": "",
                         span { "data-tooltip-name": "",
                             span { "data-tooltip-swatch": "", "aria-hidden": "true", style: "background:{r.color}" }
@@ -134,7 +137,7 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
                 }
             }
 
-            if show_total && h.bucket.rows.len() > 1 {
+            if show_total && bucket.rows.len() > 1 {
                 div { "data-tooltip-footer": "",
                     span { "Total" }
                     strong { "{format_number(meta.cur_total)}" }
