@@ -4,16 +4,16 @@
 
 use std::sync::Arc;
 
-use crate::data::{Candle, DownsampleMode};
+use crate::data::Candle;
 use crate::math::rounded_bar_path;
 
 use super::overlays::{
     build_y_scale, estimate_axis_pad, render_reference_bands, render_reference_lines,
 };
 use super::{
-    ADAPTIVE_AUTO_THRESHOLD, HitBucket, HitMode, Paint, PlotBox, Scale, SceneConfig, SceneIr,
-    SceneOp, SceneStats, TextAlign, TextKind, TooltipRow, XScaleKind, YScaleKind, empty_scene,
-    format_compact_number, format_opt, format_timestamp_ms, parse_timestamp_ms,
+    HitBucket, HitMode, Paint, PlotBox, Scale, SceneConfig, SceneIr, SceneOp, SceneStats,
+    TextAlign, TextKind, TooltipRow, XScaleKind, YScaleKind, empty_scene, format_compact_number,
+    format_opt, format_timestamp_ms, parse_timestamp_ms, resolve_downsample_cap,
 };
 
 /// OHLC-preserving bucket aggregation using `u128` index math to avoid overflow on 32-bit/wasm32.
@@ -185,16 +185,16 @@ pub(crate) fn build_candlestick_scene(
         candles
     };
 
-    // Step 2: Determine OHLC aggregation target.
+    // Step 2: Determine OHLC aggregation target via unified policy.
     let plot_w_est = (w - if cfg.show_axes { 64.0 } else { 30.0 }).max(40.0);
-    let agg_target = match (cfg.downsample_mode, cfg.max_points) {
-        (DownsampleMode::None, _) => None,
-        (DownsampleMode::Adaptive, None) if sliced.len() > ADAPTIVE_AUTO_THRESHOLD => {
-            Some((plot_w_est * 0.5).round().clamp(80.0, 500.0) as usize)
-        }
-        (_, Some(cap)) if cap >= 1 && sliced.len() > cap => Some(cap),
-        _ => None,
-    };
+    let agg_target = resolve_downsample_cap(
+        cfg.downsample_mode,
+        cfg.max_points,
+        plot_w_est,
+        sliced.len(),
+        true,
+        1,
+    );
 
     let (agg_owned, source_spans): (Option<Vec<Candle>>, Vec<(usize, usize)>) =
         if let Some(cap) = agg_target {

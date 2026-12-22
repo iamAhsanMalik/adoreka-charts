@@ -4,13 +4,13 @@
 
 use std::collections::HashMap;
 
-use crate::data::{ChartKind, DownsampleMode, YAxisSide};
+use crate::data::{ChartKind, YAxisSide};
 use crate::math::{lttb_downsample_by, lttb_downsample_multi};
 
 use super::super::overlays::{build_y_scale, estimate_axis_pad};
 use super::super::{
-    ADAPTIVE_AUTO_THRESHOLD, Scale, SceneConfig, SeriesSource, VisibleSeries, XScaleKind,
-    YScaleKind, format_opt, parse_timestamp_ms,
+    Scale, SceneConfig, SeriesSource, VisibleSeries, XScaleKind, YScaleKind, format_opt,
+    parse_timestamp_ms, resolve_downsample_cap,
 };
 
 /// Shared computed geometry and scales passed into `bars::render_bars` and
@@ -120,44 +120,6 @@ pub(super) struct PreparedCartesian<'a> {
     pub ticks: Vec<f64>,
     pub y2_pair: Option<(Scale, Vec<f64>)>,
     pub source_spans: Vec<(usize, usize)>,
-}
-
-fn resolve_cap(
-    mode: DownsampleMode,
-    max_points: Option<usize>,
-    est_plot_w: f64,
-    len: usize,
-    chart_supports_auto: bool,
-) -> Option<usize> {
-    match mode {
-        DownsampleMode::None => None,
-        DownsampleMode::Auto => {
-            if !chart_supports_auto {
-                return None;
-            }
-            if let Some(cap) = max_points {
-                (cap >= 3 && len > cap).then_some(cap)
-            } else if len > ADAPTIVE_AUTO_THRESHOLD {
-                let adaptive = (est_plot_w * 2.0).round().clamp(512.0, 2048.0) as usize;
-                (len > adaptive).then_some(adaptive)
-            } else {
-                None
-            }
-        }
-        DownsampleMode::Adaptive => {
-            if !chart_supports_auto {
-                return None;
-            }
-            let adaptive = (est_plot_w * 2.0).round().clamp(256.0, 2048.0) as usize;
-            let cap = max_points.map_or(adaptive, |m| m.min(adaptive));
-            (cap >= 3 && len > cap).then_some(cap)
-        }
-        DownsampleMode::Lttb => {
-            let cap = max_points
-                .unwrap_or_else(|| (est_plot_w * 2.0).round().clamp(256.0, 2048.0) as usize);
-            (cap >= 3 && len > cap).then_some(cap)
-        }
-    }
 }
 
 pub(super) fn prepare_cartesian<'a>(
@@ -343,12 +305,13 @@ pub(super) fn prepare_cartesian<'a>(
     );
     let est_plot_w = (w - 64.0).max(40.0);
     let mut source_spans: Vec<(usize, usize)> = Vec::new();
-    if let Some(cap) = resolve_cap(
+    if let Some(cap) = resolve_downsample_cap(
         cfg.downsample_mode,
         cfg.max_points,
         est_plot_w,
         order.len(),
         chart_supports_auto,
+        3,
     ) {
         let series_count = visible.len();
         let kept_local = if series_count <= 1 {

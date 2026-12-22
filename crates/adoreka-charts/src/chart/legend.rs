@@ -81,6 +81,9 @@ fn collect_series_meta(ctx: &crate::chart::context::ChartContext) -> Vec<(String
 pub fn Legend(#[props(default)] class: String) -> Element {
     let mut ctx = use_chart();
     let kind = *ctx.kind.read();
+    if kind == ChartKind::Candlestick {
+        return rsx! {};
+    }
     let meta = collect_series_meta(&ctx);
 
     // Point-level legend for single-series Pie, Donut, and RadialBar charts

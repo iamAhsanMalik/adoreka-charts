@@ -3,7 +3,7 @@
 //! offscreen PNG export (`export_scene_to_png_data_url`).
 
 /// Applies an opacity factor `[0.0, 1.0]` to any resolved CSS color string for Canvas2D gradients.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(all(target_arch = "wasm32", feature = "canvas"), test))]
 pub(crate) fn mix_color_with_alpha(color: &str, alpha: f64) -> String {
     let trimmed = color.trim();
     if trimmed.is_empty() {
@@ -67,7 +67,7 @@ pub(crate) fn mix_color_with_alpha(color: &str, alpha: f64) -> String {
     )
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(all(target_arch = "wasm32", feature = "canvas"), test))]
 fn parse_rgb_channels(color: &str) -> Option<(f64, f64, f64)> {
     let trimmed = color.trim();
     if let Some(hex) = trimmed.strip_prefix('#') {
@@ -101,7 +101,7 @@ fn parse_rgb_channels(color: &str) -> Option<(f64, f64, f64)> {
     None
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(all(target_arch = "wasm32", feature = "canvas"), test))]
 fn is_opaque_css_bg(bg: &str) -> bool {
     let trimmed = bg.trim();
     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("transparent") {
@@ -131,7 +131,7 @@ fn is_opaque_css_bg(bg: &str) -> bool {
 /// 2. Otherwise uses computed opaque `background-color` if non-transparent.
 /// 3. Otherwise inspects `fg_color` luminance so dark text (light theme) gets `#ffffff`
 ///    and light text (dark theme) gets `#09090b`.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(all(target_arch = "wasm32", feature = "canvas"), test))]
 pub(crate) fn pick_contrasting_surface_color(
     explicit_surface: Option<&str>,
     bg_color: Option<&str>,
@@ -209,23 +209,29 @@ fn resolve_canvas_paint(
     }
 }
 
-/// Per-`chart::Canvas` cache of parsed `web_sys::Path2d` objects keyed by the `SceneIr`
-/// allocation address so theme toggles and click-selection dimming never re-parse SVG path strings.
+/// Per-`chart::Canvas` cache of parsed `web_sys::Path2d` objects keyed by a `Weak<SceneIr>`
+/// pointer (preventing ABA heap-address reuse) so theme toggles and click-selection dimming never
+/// re-parse SVG path strings.
 #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
 #[derive(Default)]
 pub(crate) struct Path2dCache {
-    scene_ptr: usize,
+    scene_ref: Option<std::rc::Weak<adoreka_charts_core::SceneIr>>,
     paths: Vec<Option<web_sys::Path2d>>,
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
 impl Path2dCache {
-    fn sync_for_scene(&mut self, scene: &adoreka_charts_core::SceneIr) {
-        let ptr = scene as *const adoreka_charts_core::SceneIr as usize;
-        if self.scene_ptr == ptr && self.paths.len() == scene.ops.len() {
+    fn sync_for_scene(&mut self, scene: &std::rc::Rc<adoreka_charts_core::SceneIr>) {
+        let weak = std::rc::Rc::downgrade(scene);
+        let matches = self
+            .scene_ref
+            .as_ref()
+            .is_some_and(|prev| std::rc::Weak::ptr_eq(prev, &weak))
+            && self.paths.len() == scene.ops.len();
+        if matches {
             return;
         }
-        self.scene_ptr = ptr;
+        self.scene_ref = Some(weak);
         self.paths.clear();
         self.paths.reserve(scene.ops.len());
         for op in &scene.ops {
@@ -249,7 +255,7 @@ fn draw_scene_to_canvas_el(
     window: &web_sys::Window,
     canvas: &web_sys::HtmlCanvasElement,
     style_el: &web_sys::Element,
-    scene: &adoreka_charts_core::SceneIr,
+    scene: &std::rc::Rc<adoreka_charts_core::SceneIr>,
     dpr: f64,
     fill_background: bool,
     dim_marks: bool,
@@ -523,22 +529,22 @@ fn draw_scene_to_canvas_el(
 #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
 pub(crate) fn draw_scene_to_canvas2d(
     canvas_id: &str,
-    scene: &adoreka_charts_core::SceneIr,
+    scene: &std::rc::Rc<adoreka_charts_core::SceneIr>,
     dim_marks: bool,
     path_cache: &mut Path2dCache,
-) {
+) -> bool {
     use wasm_bindgen::JsCast;
     let Some(window) = web_sys::window() else {
-        return;
+        return false;
     };
     let Some(document) = window.document() else {
-        return;
+        return false;
     };
     let Some(el) = document.get_element_by_id(canvas_id) else {
-        return;
+        return false;
     };
     let Ok(canvas) = el.clone().dyn_into::<web_sys::HtmlCanvasElement>() else {
-        return;
+        return false;
     };
     let dpr = window.device_pixel_ratio().clamp(1.0, 3.0);
     draw_scene_to_canvas_el(
@@ -551,6 +557,7 @@ pub(crate) fn draw_scene_to_canvas2d(
         dim_marks,
         Some(path_cache),
     );
+    true
 }
 
 /// Renders any compiled [`adoreka_charts_core::SceneIr`] onto an offscreen HiDPI HTML5 `<canvas>`
@@ -576,7 +583,10 @@ pub fn export_scene_to_png_data_url(
             .or_else(|| document.query_selector("[data-theme]").ok().flatten())
             .or_else(|| document.query_selector("body").ok().flatten())
             .or_else(|| document.document_element())?;
-        draw_scene_to_canvas_el(&window, &canvas, &style_el, scene, scale, true, false, None);
+        let scene_rc = std::rc::Rc::new(scene.clone());
+        draw_scene_to_canvas_el(
+            &window, &canvas, &style_el, &scene_rc, scale, true, false, None,
+        );
         canvas.to_data_url_with_type("image/png").ok()
     }
     #[cfg(not(all(target_arch = "wasm32", feature = "canvas")))]

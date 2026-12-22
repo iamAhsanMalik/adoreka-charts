@@ -346,8 +346,7 @@ impl SceneIr {
             }
         }
         sorted_desc_totals.sort_unstable_by(|a, b| b.total_cmp(a));
-        let plotted_samples: usize = self.hit_buckets.iter().map(|b| b.rows.len().max(1)).sum();
-        let render_complexity = self.ops.len().max(plotted_samples);
+        let render_complexity = self.ops.len().max(self.hit_buckets.len());
         self.stats = SceneStats {
             sum_abs,
             sum_signed,

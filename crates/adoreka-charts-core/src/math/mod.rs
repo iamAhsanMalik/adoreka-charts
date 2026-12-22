@@ -221,4 +221,24 @@ mod tests {
         assert!(donut_arc_path(0.0, 0.0, 10.0, f64::NAN, 0.0, 90.0).is_empty());
         assert!(donut_arc_path(0.0, 0.0, 0.0, 0.0, 0.0, 90.0).is_empty());
     }
+
+    #[test]
+    fn lttb_multi_handles_zero_series_and_sub_picoscale_values() {
+        assert!(lttb_downsample_multi(100, 0, |_, _| panic!("must not call y_at"), 10).is_empty());
+        let n = 100usize;
+        let tiny_idx = lttb_downsample_multi(
+            n,
+            2,
+            |s, i| {
+                if s == 0 {
+                    if i == 50 { 5e-15 } else { 0.0 }
+                } else {
+                    0.0
+                }
+            },
+            10,
+        );
+        assert_eq!(tiny_idx.len(), 10);
+        assert!(tiny_idx.contains(&50));
+    }
 }

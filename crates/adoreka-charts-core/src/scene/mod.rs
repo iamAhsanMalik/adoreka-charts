@@ -46,9 +46,10 @@ pub use scale::{
 };
 pub use time::{format_timestamp_ms, parse_timestamp_ms, time_ticks};
 
+use crate::data::DownsampleMode;
 use crate::data::{Candle, ChartData, ChartKind, ChartSeries, NumericSeriesRef};
 #[cfg(any(feature = "cartesian", feature = "polar"))]
-use crate::data::{DEFAULT_PALETTE, DataPoint, DownsampleMode, YAxisSide};
+use crate::data::{DEFAULT_PALETTE, DataPoint, YAxisSide};
 #[cfg(any(feature = "cartesian", feature = "polar"))]
 use crate::math::lttb_downsample_by;
 
@@ -182,6 +183,49 @@ fn sanitize_dimensions(cfg: &SceneConfig) -> (f64, f64) {
     (w, h)
 }
 
+#[allow(dead_code)]
+pub(crate) fn resolve_downsample_cap(
+    mode: DownsampleMode,
+    max_points: Option<usize>,
+    plot_w: f64,
+    len: usize,
+    chart_supports_auto: bool,
+    min_cap: usize,
+) -> Option<usize> {
+    match mode {
+        DownsampleMode::None => None,
+        DownsampleMode::Auto => {
+            if !chart_supports_auto {
+                return None;
+            }
+            if let Some(cap) = max_points {
+                (cap >= min_cap && len > cap).then_some(cap)
+            } else if len > ADAPTIVE_AUTO_THRESHOLD {
+                let adaptive = (plot_w * 2.0).round().clamp(512.0, 2048.0) as usize;
+                (len > adaptive).then_some(adaptive)
+            } else {
+                None
+            }
+        }
+        DownsampleMode::Adaptive => {
+            if !chart_supports_auto {
+                return None;
+            }
+            if let Some(cap) = max_points {
+                (cap >= min_cap && len > cap).then_some(cap)
+            } else {
+                let adaptive = (plot_w * 2.0).round().clamp(256.0, 2048.0) as usize;
+                (len > adaptive).then_some(adaptive)
+            }
+        }
+        DownsampleMode::Lttb => {
+            let cap =
+                max_points.unwrap_or_else(|| (plot_w * 2.0).round().clamp(256.0, 2048.0) as usize);
+            (cap >= min_cap && len > cap).then_some(cap)
+        }
+    }
+}
+
 /// Compiles unified [`ChartData`] (`Series`, zero-copy `Numeric`, `Categorical`, or `Candles`)
 /// and [`SceneConfig`] into a renderer-agnostic [`SceneIr`].
 ///
@@ -229,7 +273,10 @@ pub fn build_chart_scene_data(
                 | ChartKind::RadialBar
         );
         let lttb_cap = if !is_cartesian_x && cfg.downsample_mode == DownsampleMode::Lttb {
-            cfg.max_points
+            Some(cfg.max_points.unwrap_or_else(|| {
+                ((w - 64.0).max(40.0) * 2.0).round().clamp(256.0, 2048.0) as usize
+            }))
+            .filter(|&c| c >= 3)
         } else {
             None
         };

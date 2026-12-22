@@ -161,11 +161,11 @@ pub fn lttb_downsample_multi(
     y_at: impl Fn(usize, usize) -> f64,
     threshold: usize,
 ) -> Vec<usize> {
-    if series_count <= 1 {
-        return lttb_downsample_by(n, |i| y_at(0, i), threshold);
-    }
-    if threshold == 0 || n == 0 {
+    if series_count == 0 || threshold == 0 || n == 0 {
         return Vec::new();
+    }
+    if series_count == 1 {
+        return lttb_downsample_by(n, |i| y_at(0, i), threshold);
     }
     if threshold >= n || n <= 2 {
         return (0..n).collect();
@@ -197,7 +197,7 @@ pub fn lttb_downsample_multi(
             norms.push((0.0, 0.0));
         } else {
             let span = hi - lo;
-            let inv_span = if span.is_finite() && span > 1e-12 {
+            let inv_span = if span > 0.0 && (1.0 / span).is_finite() {
                 1.0 / span
             } else {
                 0.0
