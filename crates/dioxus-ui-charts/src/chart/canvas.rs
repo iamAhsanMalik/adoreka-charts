@@ -1014,23 +1014,23 @@ fn ChartHoverOverlay() -> Element {
                         }
                         for (ri, row) in sel.rows.iter().enumerate() {
                             if let (Some(px), Some(py)) = (row.px, row.py) {
-                                circle {
-                                    key: "sh-{ri}",
-                                    cx: "{px}",
-                                    cy: "{py}",
-                                    r: "9.0",
-                                    fill: "{row.color}",
-                                    fill_opacity: "0.24",
-                                }
-                                circle {
-                                    key: "sd-{ri}",
-                                    "data-part": "selection-dot",
-                                    cx: "{px}",
-                                    cy: "{py}",
-                                    r: "5.6",
-                                    fill: "{row.color}",
-                                    stroke: "#ffffff",
-                                    stroke_width: "2.2",
+                                g { key: "sel-{ri}",
+                                    circle {
+                                        cx: "{px}",
+                                        cy: "{py}",
+                                        r: "9.0",
+                                        fill: "{row.color}",
+                                        fill_opacity: "0.24",
+                                    }
+                                    circle {
+                                        "data-part": "selection-dot",
+                                        cx: "{px}",
+                                        cy: "{py}",
+                                        r: "5.6",
+                                        fill: "{row.color}",
+                                        stroke: "#ffffff",
+                                        stroke_width: "2.2",
+                                    }
                                 }
                             }
                         }
