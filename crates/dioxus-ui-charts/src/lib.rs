@@ -58,8 +58,11 @@ pub mod prelude {
     #[cfg(feature = "world-map")]
     pub use adoreka_charts::world_map::{
         COUNTRIES, Continent, CountryGeometry, CountryInfo, CountryMeta, GeoLocation, MapCamera,
-        MapProjection, MapRoute, MapTheme, PinnedCountryCallout, ProjectedCountry, ProjectedPoint,
-        ProjectedRoute, ProjectedWorldScene, RouteMode, distance_km, iso2_to_flag, nearest_country,
-        resolve_country_info, unproject_point,
+        MapProjection, MapRoute, MapTheme, PinnedCountryCallout, PlacedCallout, ProjectedCountry,
+        ProjectedPoint, ProjectedRoute, ProjectedWorldScene, RouteMode, compass_direction,
+        country_center, country_meta, country_names, distance_km, distance_miles,
+        distance_nautical_miles, estimated_transit_hours, great_circle_arc, infer_continent,
+        initial_bearing_deg, iso2_to_flag, nearest_country, port_presets, resolve_country_info,
+        unproject_point,
     };
 }

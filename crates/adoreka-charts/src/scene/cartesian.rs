@@ -50,18 +50,23 @@ pub(crate) fn build_horizontal_bar_scene(
     let pad_b = if cfg.show_axes { 28.0 } else { 12.0 };
     let plot_w = (w - pad_l - pad_r).max(40.0);
     let plot_h = (h - pad_t - pad_b).max(40.0);
+    let raw_min = cfg.y_domain.min.unwrap_or(0.0);
     let raw_max = cfg
         .y_domain
         .max
         .unwrap_or_else(|| pts.iter().map(|p| p.value).fold(10.0_f64, f64::max));
-    let nice = nice_ticks(0.0, raw_max, 4);
+    let nice = nice_ticks(raw_min, raw_max, 4);
+    let domain_min = cfg
+        .y_domain
+        .min
+        .unwrap_or_else(|| nice.first().copied().unwrap_or(0.0));
     let max_v = cfg
         .y_domain
         .max
         .unwrap_or_else(|| nice.last().copied().unwrap_or(10.0))
-        .max(1e-9);
+        .max(domain_min + 1e-9);
     let x_scale = Scale::Linear {
-        domain_min: 0.0,
+        domain_min,
         domain_max: max_v,
         range_start: pad_l,
         range_end: pad_l + plot_w,
@@ -103,7 +108,8 @@ pub(crate) fn build_horizontal_bar_scene(
     let bar_h = (row_h * 0.62).min(24.0);
     for (i, p) in pts.iter().enumerate() {
         let y = pad_t + (i as f64) * row_h + (row_h - bar_h) * 0.5;
-        let bw = (p.value.max(0.0) / max_v) * plot_w;
+        let val = if p.value.is_finite() { p.value } else { 0.0 };
+        let bw = (x_scale.map(val) - pad_l).max(0.0);
         let col_arc: Arc<str> = match &p.color {
             Some(c) => Arc::from(c.as_str()),
             None => Arc::clone(s_color),
@@ -130,10 +136,11 @@ pub(crate) fn build_horizontal_bar_scene(
             stroke_width: 0.0,
         });
         if cfg.show_labels {
+            let lx = (pad_l + bw + 7.0).min(pad_l + plot_w + 42.0);
             ops.push(SceneOp::Text {
-                x: pad_l + bw + 7.0,
+                x: lx,
                 y: y + bar_h * 0.5 + 4.0,
-                text: fmt_val(cfg, p.value),
+                text: fmt_val(cfg, val),
                 align: TextAlign::Start,
                 kind: TextKind::Value,
             });
@@ -150,8 +157,8 @@ pub(crate) fn build_horizontal_bar_scene(
             rows: vec![TooltipRow {
                 name: Arc::from(p.label.as_str()),
                 color: col_arc,
-                raw: p.value,
-                value: cfg.y_formatter.as_ref().map(|f| f.format(p.value)),
+                raw: val,
+                value: cfg.y_formatter.as_ref().map(|f| f.format(val)),
                 px: Some(pad_l + bw),
                 py: Some(y + bar_h * 0.5),
             }],
