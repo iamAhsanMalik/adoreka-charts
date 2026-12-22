@@ -623,11 +623,7 @@ pub(crate) fn build_cartesian_scene(
 
     if is_bar {
         let slot_w = plot_w / (n as f64);
-        let zero_y = if is_log_y {
-            pad_t + plot_h
-        } else {
-            y_at(0.0)
-        };
+        let zero_y = if is_log_y { pad_t + plot_h } else { y_at(0.0) };
         if is_diverging {
             if let Some((s_name, _, _)) = visible.first() {
                 let bar_w = (slot_w * 0.56).min(38.0);
