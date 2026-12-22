@@ -29,7 +29,7 @@ fn synthetic_xy(count: usize) -> Vec<(f64, f64)> {
 
 fn bench_lttb_downsample(c: &mut Criterion) {
     let mut group = c.benchmark_group("lttb_downsample");
-    for &size in &[1_000usize, 10_000, 100_000, 1_000_000] {
+    for &size in &[1_000usize, 10_000, 100_000, 1_000_000, 5_000_000] {
         let pts = synthetic_points(size);
         group.throughput(Throughput::Elements(size as u64));
         group.bench_with_input(BenchmarkId::from_parameter(size), &pts, |b, data| {
@@ -44,7 +44,7 @@ fn bench_scene_compilation(c: &mut Criterion) {
     let hidden = BTreeSet::new();
     let empty: &[Candle] = &[];
 
-    for &size in &[1_000usize, 10_000] {
+    for &size in &[1_000usize, 10_000, 50_000] {
         let series = vec![ChartSeries::new("Metric", synthetic_points(size))];
         group.throughput(Throughput::Elements(size as u64));
 
@@ -68,7 +68,7 @@ fn bench_scene_compilation(c: &mut Criterion) {
         }
     }
 
-    for &size in &[100_000usize, 1_000_000] {
+    for &size in &[100_000usize, 1_000_000, 5_000_000] {
         let series = vec![ChartSeries::new("Metric", synthetic_points(size))];
         let cfg = SceneConfig {
             kind: ChartKind::Area,
@@ -155,6 +155,7 @@ fn bench_world_map_projection(c: &mut Criterion) {
 
     use adoreka_charts::world_map::{
         GeoLocation, MapCamera, MapProjection, MapRoute, RouteMode, build_world_map_scene,
+        nearest_country, unproject_point,
     };
 
     let mut values = HashMap::new();
@@ -190,6 +191,22 @@ fn bench_world_map_projection(c: &mut Criterion) {
             });
         });
     }
+    group.bench_function("nearest_country", |b| {
+        b.iter(|| nearest_country(black_box(101.6869), black_box(3.139)));
+    });
+    group.bench_function("unproject_globe", |b| {
+        let cam = MapCamera::default();
+        b.iter(|| {
+            unproject_point(
+                black_box(510.0),
+                black_box(220.0),
+                MapProjection::Globe,
+                black_box(cam),
+                880.0,
+                410.0,
+            )
+        });
+    });
     group.finish();
 }
 

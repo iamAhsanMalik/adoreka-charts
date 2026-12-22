@@ -21,7 +21,6 @@ pub fn Canvas(
     #[props(default)] aria_label: Option<String>,
 ) -> Element {
     let mut ctx = use_chart();
-    // O(1) Rc::clone — zero deep-copy of scene ops, paths, or hit buckets.
     let scene = Rc::clone(&ctx.scene.read());
     let mut svg_rect = use_signal(|| None::<(f64, f64, f64, f64)>);
     let mut mounted_svg = use_signal(|| None::<Rc<MountedData>>);
@@ -210,8 +209,7 @@ pub fn Canvas(
                     }
                 }
 
-                // Static Scene IR Layer — never re-renders on pointer hover because
-                // hover_state is read exclusively inside ChartHoverOverlay below.
+                // Static Scene IR Layer — never re-renders on pointer hover
                 g { "data-chart-scene": "",
                     for (idx, op) in scene.ops.iter().enumerate() {
                         match op {
@@ -275,7 +273,7 @@ pub fn Canvas(
                 ChartHoverOverlay {}
             }
 
-            // Visually-hidden accessible data table for screen reader navigation
+            // Visually-hidden accessible data table (capped at 64 rows so 10K+ plots stay lightweight)
             if !scene.hit_buckets.is_empty() {
                 table {
                     "data-chart-a11y-table": "",
@@ -288,13 +286,13 @@ pub fn Canvas(
                         }
                     }
                     tbody {
-                        for b in scene.hit_buckets.iter() {
+                        for b in scene.hit_buckets.iter().take(64) {
                             tr { key: "sr-{b.index}",
                                 th { scope: "row", "{b.label}" }
                                 td {
                                     for (ri, r) in b.rows.iter().enumerate() {
                                         if ri > 0 { ", " }
-                                        "{r.name}: {r.value}"
+                                        "{r.name}: {r.display_value()}"
                                     }
                                 }
                             }
@@ -307,8 +305,6 @@ pub fn Canvas(
 }
 
 /// Isolated reactive overlay component for hover crosshairs, active markers, and idle peak callouts.
-/// Subscribes to `hover_state`, `SyncGroup`, and `show_callouts` independently of `Canvas`
-/// so pointer motion never re-renders the static SVG scene layer.
 #[component]
 fn ChartHoverOverlay() -> Element {
     let ctx = use_chart();

@@ -1,4 +1,4 @@
-//! `O(log N)` hit-testing, zero-allocation `O(N)` tooltip analytics,
+//! `O(log N)` hit-testing, precomputed `O(log N)` zero-allocation tooltip analytics,
 //! and idle peak callout geometry.
 
 use crate::data::format_number;
@@ -160,36 +160,63 @@ fn bucket_total(b: &HitBucket) -> f64 {
 }
 
 /// Computes rich tooltip analytics (rank, % delta vs prev, % share, vs average) for any hovered
-/// bucket in `O(N)` time with zero heap allocations.
+/// bucket in `O(log N)` time with zero heap allocations using precomputed `SceneStats`.
 pub fn compute_tooltip_analytics(scene: &SceneIr, bucket: &HitBucket) -> TooltipAnalytics {
-    let cur_total = bucket_total(bucket);
     let count = scene.hit_buckets.len();
+    let has_stats = scene.stats.bucket_totals.len() == count && count > 0;
 
-    let mut sum_abs = 0.0_f64;
-    let mut sum_signed = 0.0_f64;
-    let mut higher_count = 0usize;
-    let mut prev_total: Option<f64> = None;
-    let mut last_total: Option<f64> = None;
-
-    for b in &scene.hit_buckets {
-        let t = bucket_total(b);
-        if b.index == bucket.index {
-            prev_total = last_total;
+    let (cur_total, sum_abs, sum_signed, rank, prev_total) = if has_stats {
+        let idx = bucket.index;
+        let cur = scene
+            .stats
+            .bucket_totals
+            .get(idx)
+            .copied()
+            .unwrap_or_else(|| bucket_total(bucket));
+        let prev = if idx > 0 {
+            scene.stats.bucket_totals.get(idx - 1).copied()
+        } else {
+            None
+        };
+        let threshold = cur + 1e-9;
+        let higher = scene
+            .stats
+            .sorted_desc_totals
+            .partition_point(|&v| v > threshold);
+        (
+            cur,
+            scene.stats.sum_abs,
+            scene.stats.sum_signed,
+            higher + 1,
+            prev,
+        )
+    } else {
+        let cur = bucket_total(bucket);
+        let mut s_abs = 0.0_f64;
+        let mut s_signed = 0.0_f64;
+        let mut higher = 0usize;
+        let mut prev: Option<f64> = None;
+        let mut last: Option<f64> = None;
+        for b in &scene.hit_buckets {
+            let t = bucket_total(b);
+            if b.index == bucket.index {
+                prev = last;
+            }
+            s_abs += t.abs();
+            s_signed += t;
+            if t > cur && (t - cur).abs() >= 1e-9 {
+                higher += 1;
+            }
+            last = Some(t);
         }
-        sum_abs += t.abs();
-        sum_signed += t;
-        if t > cur_total && (t - cur_total).abs() >= 1e-9 {
-            higher_count += 1;
-        }
-        last_total = Some(t);
-    }
+        (cur, s_abs, s_signed, higher + 1, prev)
+    };
 
     let avg_all = if count == 0 {
         0.0
     } else {
         sum_signed / count as f64
     };
-    let rank = higher_count + 1;
 
     let prev_pct = prev_total.and_then(|prev| {
         if prev.abs() > 1e-9 {
@@ -236,11 +263,15 @@ pub fn compute_peak_callout(scene: &SceneIr) -> Option<PeakCallout> {
     if scene.hit_buckets.is_empty() {
         return None;
     }
-    let total_all: f64 = scene
-        .hit_buckets
-        .iter()
-        .map(|b| bucket_total(b).abs())
-        .sum();
+    let total_all: f64 = if scene.stats.bucket_totals.len() == scene.hit_buckets.len() {
+        scene.stats.sum_abs
+    } else {
+        scene
+            .hit_buckets
+            .iter()
+            .map(|b| bucket_total(b).abs())
+            .sum()
+    };
     let best = scene
         .hit_buckets
         .iter()
@@ -249,7 +280,7 @@ pub fn compute_peak_callout(scene: &SceneIr) -> Option<PeakCallout> {
     let color = best
         .rows
         .first()
-        .map(|r| r.color.clone())
+        .map(|r| r.color.to_string())
         .unwrap_or_else(|| "#6366f1".into());
     let short_lbl: String = best.label.chars().take(14).collect();
 

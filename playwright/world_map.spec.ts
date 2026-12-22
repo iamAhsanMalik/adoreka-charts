@@ -6,7 +6,7 @@ test.describe("WorldMap Headless Primitives (177 Natural Earth Countries)", () =
     await expect(page.locator("[data-world-map]")).toBeVisible();
   });
 
-  test("renders 177 Natural Earth countries, allows country click selection, and pins MY, PK, IN, US", async ({
+  test("renders 177 Natural Earth countries, isolates selection overlay on click, and pins MY, PK, IN, US", async ({
     page,
   }) => {
     const map = page.locator("[data-world-map]");
@@ -21,11 +21,27 @@ test.describe("WorldMap Headless Primitives (177 Natural Earth Countries)", () =
       map.locator('[data-world-map-land] path[data-country="Malaysia"]')
     ).toBeVisible();
 
-    // Click a single-ring mainland country (Brazil) so its bbox center hits the SVG path directly
+    // Tag base land group to prove clicking a country never replaces the 177-country layer
+    await page.evaluate(() => {
+      const land = document.querySelector("[data-world-map-land]");
+      if (land) {
+        (window as unknown as { __landRef?: Element }).__landRef = land;
+      }
+    });
+
+    // Click single-ring mainland Brazil and verify isolated 1-path selection overlay
     const brazil = map.locator('[data-world-map-land] path[data-country="Brazil"]');
     await expect(brazil).toBeVisible();
     await brazil.click();
-    await expect(brazil).toHaveAttribute("data-selected", "true");
+    await expect(
+      map.locator('[data-world-map-selection] path[data-country="Brazil"][data-selected="true"]')
+    ).toBeVisible();
+
+    const sameLandNode = await page.evaluate(() => {
+      const land = document.querySelector("[data-world-map-land]");
+      return land !== null && land === (window as unknown as { __landRef?: Element }).__landRef;
+    });
+    expect(sameLandNode).toBe(true);
 
     for (const code of ["MY", "PK", "IN", "US"]) {
       await expect(map.locator(`[data-world-map-callout="${code}"]`)).toBeVisible();

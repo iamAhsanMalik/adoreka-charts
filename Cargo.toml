@@ -27,7 +27,8 @@ opt-level = "z"
 debug = false
 lto = "thin"
 codegen-units = 1
-strip = false
+strip = true
+panic = "abort"
 incremental = false
 
 [profile.release.package.adoreka-charts]
