@@ -263,11 +263,8 @@ fn draw_scene_to_canvas_el(
     let font_family = read_prop("font-family", "system-ui, sans-serif");
     let explicit_surface = read_prop_opt("--dx-chart-surface");
     let bg_color = read_prop_opt("background-color");
-    let surface_color = pick_contrasting_surface_color(
-        explicit_surface.as_deref(),
-        bg_color.as_deref(),
-        &fg_color,
-    );
+    let surface_color =
+        pick_contrasting_surface_color(explicit_surface.as_deref(), bg_color.as_deref(), &fg_color);
     let candle_up = read_prop("--dx-chart-candle-up", "#22c55e");
     let candle_down = read_prop("--dx-chart-candle-down", "#f43f5e");
 
