@@ -479,11 +479,7 @@ mod tests {
             ..SceneConfig::default()
         };
         let scene = build_chart_scene(&[s1, s2], &[], &BTreeSet::new(), &cfg);
-        let labels: Vec<&str> = scene
-            .hit_buckets
-            .iter()
-            .map(|b| b.label.as_str())
-            .collect();
+        let labels: Vec<&str> = scene.hit_buckets.iter().map(|b| b.label.as_str()).collect();
         assert_eq!(labels, vec!["Jan", "Mar", "Feb"]);
         // Service A has no Feb point -> NaN gap
         assert!(scene.hit_buckets[2].rows[0].raw.is_nan());

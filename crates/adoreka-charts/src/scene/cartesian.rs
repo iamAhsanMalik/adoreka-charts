@@ -380,10 +380,7 @@ pub(crate) fn build_cartesian_scene(
             d.push_str(" H");
             push_f64_2(&mut d, pad_l);
             d.push_str(" Z");
-            let col = band
-                .color
-                .clone()
-                .unwrap_or_else(|| "#6366f1".to_string());
+            let col = band.color.clone().unwrap_or_else(|| "#6366f1".to_string());
             ops.push(SceneOp::Path {
                 d,
                 fill: Paint::Color(col),
@@ -492,7 +489,13 @@ pub(crate) fn build_cartesian_scene(
                         Arc::clone(&neg_col)
                     };
                     ops.push(SceneOp::Path {
-                        d: rounded_bar_path(x, if v >= 0.0 { y_val } else { zero_y }, bar_w, bh, 5.0),
+                        d: rounded_bar_path(
+                            x,
+                            if v >= 0.0 { y_val } else { zero_y },
+                            bar_w,
+                            bh,
+                            5.0,
+                        ),
                         fill: Paint::Color(col_arc.to_string()),
                         fill_opacity: 1.0,
                         stroke: Paint::None,

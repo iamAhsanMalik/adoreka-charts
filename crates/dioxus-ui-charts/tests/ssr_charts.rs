@@ -101,8 +101,14 @@ fn ssr_renders_all_15_chart_kinds_without_nan() {
             html.contains("data-chart-a11y-table"),
             "missing accessible table for {kind:?}"
         );
-        assert!(!html.contains("NaN"), "NaN leaked into SSR HTML for {kind:?}");
-        assert!(!html.contains("inf"), "inf leaked into SSR HTML for {kind:?}");
+        assert!(
+            !html.contains("NaN"),
+            "NaN leaked into SSR HTML for {kind:?}"
+        );
+        assert!(
+            !html.contains("inf"),
+            "inf leaked into SSR HTML for {kind:?}"
+        );
     }
 }
 
