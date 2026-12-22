@@ -1,956 +1,1369 @@
-//! Pure-Rust 177-country Natural Earth 1:110m geospatial engine:
-//! - Exact orthographic 3D Globe horizon clipping (`cos_c = 0` limb intersection)
-//! - Exact inverse projection (`unproject_point`) for clicking anywhere on ocean or land
-//! - Equirectangular Flat projection with fast-path antimeridian wrap splitting
-//! - Static country reference metadata (`CountryMeta`, `CountryInfo`, `iso2_to_flag`, `nearest_country`)
-//! - Apple Maps–inspired color themes (`MapTheme::AppleDark`, `AppleLight`, `Political`, `Atlas`, `Monochrome`)
-//! - Spherical SLERP great-circle routes, Haversine distance (`km` / `nm` / `mi`),
-//!   forward compass bearing, and freight transit-time estimation
-//! - Pre-compiled [`ProjectedWorldScene`] for zero-reprojection hover in Dioxus (`Memo<Rc<_>>`)
-//! - Collision-avoiding [`PinnedCountryCallout`] vertical relaxation layout
-
-pub mod data;
-pub mod meta;
+//! Headless composable `world_map::*` primitives (`Root`, `Canvas`, `CountryCard`, `Controls`,
+//! `Legend`, `Tooltip`) powered by the 177-country Natural Earth 1:110m dataset:
+//! - `Memo<Rc<ProjectedWorldScene>>` so hovering countries never re-projects any geometry
+//! - Isolated `WorldMapSelectionOverlay` with pin-style selection callout on clicked countries
+//! - Floating cursor-following hover `world_map::Tooltip` (`TooltipMode::Cursor | Inline | Off`)
+//! - Apple Maps–inspired colorful palettes (`MapTheme::AppleDark`, `AppleLight`, `Political`, `Atlas`, `Monochrome`)
+//! - Click-anywhere support: country clicks resolve full static [`CountryInfo`] (flag, ISO-2/3,
+//!   capital, continent/subregion, currency, dial code, UTC offset, area km², coordinates +
+//!   extensible `custom_metadata`); ocean clicks unproject `(lon, lat)` + nearest country
+//! - Respects `prefers-reduced-motion: reduce` on 3D Globe auto-rotation.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
-#[cfg(feature = "serde")]
-use serde::{Deserialize, Serialize};
-
-use crate::math::push_f64_1;
-pub use data::{COUNTRIES, CountryGeometry};
-pub use meta::{
-    Continent, CountryInfo, CountryMeta, MapTheme, country_meta, infer_continent, iso2_to_flag,
-    nearest_country, resolve_country_info,
+use adoreka_charts::world_map::{
+    Continent, CountryInfo, MapCamera, MapProjection, MapRoute, MapTheme, PinnedCountryCallout,
+    ProjectedWorldScene, build_world_map_scene, iso2_to_flag, nearest_country, project_point,
+    resolve_country_info, unproject_point,
 };
+use adoreka_charts::{TooltipMode, format_number};
+use dioxus::prelude::*;
 
-const EARTH_RADIUS_KM: f64 = 6371.0088;
-const KM_PER_NAUTICAL_MILE: f64 = 1.852;
-const KM_PER_STATUTE_MILE: f64 = 1.609344;
-
-/// Map projection mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub enum MapProjection {
-    #[default]
-    Globe,
-    Flat,
-}
-
-/// Interactive camera state in WGS84 degrees and zoom multiplier.
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct MapCamera {
-    pub lon: f64,
-    pub lat: f64,
-    pub zoom: f64,
-}
-
-impl Default for MapCamera {
-    fn default() -> Self {
-        Self {
-            lon: 68.0,
-            lat: 20.0,
-            zoom: 1.08,
-        }
-    }
-}
-
-/// Projected 2D point in SVG viewBox coordinates with hemisphere visibility flag.
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct ProjectedPoint {
-    pub x: f64,
-    pub y: f64,
-    pub visible: bool,
-}
-
-/// Named geographic coordinate `(lon, lat)` in degrees.
+/// Event payload emitted when a user clicks any of the 177 countries on `world_map::Canvas`.
 #[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct GeoLocation {
-    pub name: String,
+pub struct CountryClickEvent {
+    pub info: CountryInfo,
+    pub client_x: f64,
+    pub client_y: f64,
+}
+
+/// Event payload emitted when a user clicks anywhere on the map surface (land or ocean).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapClickEvent {
     pub lon: f64,
     pub lat: f64,
+    pub country: Option<CountryInfo>,
+    pub nearest_country: Option<(String, f64)>,
 }
 
-impl GeoLocation {
-    pub fn new(name: impl Into<String>, lon: f64, lat: f64) -> Self {
-        Self {
-            name: name.into(),
-            lon,
-            lat,
-        }
-    }
-
-    pub fn is_valid(&self) -> bool {
-        self.lon.is_finite()
-            && self.lat.is_finite()
-            && (-180.0..=180.0).contains(&self.lon)
-            && (-90.0..=90.0).contains(&self.lat)
-    }
-}
-
-/// Logistics / freight transport mode for great-circle route transit estimation.
+/// Placement mode for the headless `world_map::CountryCard` inspector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub enum RouteMode {
+pub enum InspectorPlacement {
+    /// Floating card anchored top-right inside the map container.
     #[default]
-    Sea,
-    Air,
-    Express,
+    TopRight,
+    /// Floating card anchored bottom-left inside the map container.
+    BottomLeft,
+    /// Inline block rendered in normal document flow wherever the user places it.
+    Inline,
+    /// Zero inline positioning styles — 100% controlled by consumer CSS.
+    Unstyled,
 }
 
-impl RouteMode {
+impl InspectorPlacement {
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Sea => "sea",
-            Self::Air => "air",
-            Self::Express => "express",
+            Self::TopRight => "top-right",
+            Self::BottomLeft => "bottom-left",
+            Self::Inline => "inline",
+            Self::Unstyled => "unstyled",
         }
     }
 }
 
-/// Great-circle route rendered between two geographic endpoints.
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct MapRoute {
-    pub id: String,
-    pub from: GeoLocation,
-    pub to: GeoLocation,
-    pub mode: RouteMode,
-    pub label: Option<String>,
-    pub color: Option<String>,
+/// Reactive state shared across `world_map::Root`, `Canvas`, `CountryCard`, `Controls`,
+/// `Legend`, `Tooltip`, and custom user components via [`use_world_map`].
+#[derive(Clone, Copy)]
+pub struct WorldMapContext {
+    /// Active map projection (`MapProjection::Globe` or `MapProjection::Flat`).
+    pub projection: Signal<MapProjection>,
+    /// Active visual color theme (`MapTheme::AppleDark`, `AppleLight`, `Political`, `Atlas`, `Monochrome`).
+    pub theme: Signal<MapTheme>,
+    /// Active camera longitude, latitude, and zoom level.
+    pub camera: Signal<MapCamera>,
+    /// Whether hovering or keyboard-focusing regions updates the status tooltip.
+    pub show_country_on_hover: Signal<bool>,
+    /// Whether the 3D Globe continuously rotates when idle (paused while dragging; off by default per WCAG 2.2.2).
+    pub auto_rotate: Signal<bool>,
+    /// Internal drag state used to pause auto-rotation during pointer drags.
+    pub is_dragging: Signal<bool>,
+    /// Reactive list of pinned countries rendered with collision-free callout arrows.
+    pub pinned_callouts: ReadSignal<Vec<PinnedCountryCallout>>,
+    /// Choropleth metric values keyed by Natural Earth country name.
+    pub country_values: ReadSignal<HashMap<String, f64>>,
+    /// Extensible user-defined key-value metadata keyed by Natural Earth country name.
+    pub custom_metadata: ReadSignal<HashMap<String, Vec<(String, String)>>>,
+    /// Great-circle SLERP routes rendered on the map.
+    pub routes: ReadSignal<Vec<MapRoute>>,
+    /// Currently selected Natural Earth country name.
+    pub selected_country: Signal<Option<String>>,
+    /// Last clicked map coordinate & nearest country (works on ocean clicks too).
+    pub last_map_click: Signal<Option<MapClickEvent>>,
+    /// Currently hovered or keyboard-selected country/region summary.
+    pub hovered_region: Signal<Option<String>>,
+    /// Viewport client coordinates `(x, y)` for cursor-following hover tooltips (`None` on keyboard focus).
+    pub hover_client: Signal<Option<(f64, f64)>>,
+    /// Optional callback fired when a user clicks a country polygon.
+    pub on_country_click: Option<EventHandler<CountryClickEvent>>,
+    /// Optional callback fired when a user clicks anywhere on the map (land or ocean).
+    pub on_map_click: Option<EventHandler<MapClickEvent>>,
+    /// Memoized, reference-counted projected world scene (`O(1)` clone on hot paths).
+    pub scene: Memo<Rc<ProjectedWorldScene>>,
+    /// Logical SVG viewport width.
+    pub width: ReadSignal<f64>,
+    /// Logical SVG viewport height.
+    pub height: ReadSignal<f64>,
 }
 
-/// Data-driven country callout pinned by user search/filter (e.g. Malaysia, Pakistan, India, US).
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct PinnedCountryCallout {
-    pub name: String,
-    pub code: String,
-    pub lon: f64,
-    pub lat: f64,
-    pub primary_metric: String,
-    pub secondary_metric: Option<String>,
-    pub color: Option<String>,
-}
+impl WorldMapContext {
+    /// Resolves full static + extensible [`CountryInfo`] for any Natural Earth country name.
+    pub fn country_info(&self, name: &str) -> Option<CountryInfo> {
+        let metric = self.country_values.read().get(name).copied();
+        let custom = self
+            .custom_metadata
+            .read()
+            .get(name)
+            .cloned()
+            .unwrap_or_default();
+        resolve_country_info(name, metric, custom)
+    }
 
-/// Compiled SVG path, static region/ISO tags, and choropleth metadata for one Natural Earth country.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ProjectedCountry {
-    pub index: usize,
-    pub name: &'static str,
-    pub iso2: &'static str,
-    pub continent: Continent,
-    pub d: String,
-    pub centroid_x: f64,
-    pub centroid_y: f64,
-    pub centroid_visible: bool,
-    pub value: Option<f64>,
-    /// Normalized choropleth intensity in `[0.0, 1.0]` when `value.is_some()`.
-    pub intensity: f64,
-}
+    /// Returns the full [`CountryInfo`] for the currently selected country, if any.
+    pub fn selected_info(&self) -> Option<CountryInfo> {
+        let name = self.selected_country.read().clone()?;
+        self.country_info(&name)
+    }
 
-/// Compiled great-circle SVG arc and geodesic metrics for one [`MapRoute`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct ProjectedRoute {
-    pub id: String,
-    pub label: String,
-    pub d: String,
-    pub start: ProjectedPoint,
-    pub end: ProjectedPoint,
-    pub color: String,
-    pub mode: RouteMode,
-    pub distance_km: f64,
-    pub bearing_deg: f64,
-    pub compass: &'static str,
-    pub transit_hours: f64,
-}
+    /// Programmatically selects a country by Natural Earth name.
+    pub fn select_country(&mut self, name: impl Into<String>) {
+        self.selected_country.set(Some(name.into()));
+    }
 
-/// Collision-resolved leader-line callout geometry.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PlacedCallout {
-    pub code: String,
-    pub name: String,
-    pub primary_metric: String,
-    pub secondary_metric: Option<String>,
-    pub color: String,
-    pub px: f64,
-    pub py: f64,
-    pub bx: f64,
-    pub by: f64,
-    pub tx: f64,
-    pub ty: f64,
-    pub box_w: f64,
-    pub box_h: f64,
-}
+    /// Clears the active country selection and last click point.
+    pub fn clear_selection(&mut self) {
+        self.selected_country.set(None);
+        self.last_map_click.set(None);
+    }
 
-/// Complete compiled WorldMap scene cached in `Memo<Rc<ProjectedWorldScene>>` so pointer
-/// hovering never re-projects any of the 177 Natural Earth countries.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ProjectedWorldScene {
-    pub width: f64,
-    pub height: f64,
-    pub projection: MapProjection,
-    pub globe_radius: f64,
-    pub graticule: Vec<String>,
-    pub countries: Vec<ProjectedCountry>,
-    pub routes: Vec<ProjectedRoute>,
-    pub callouts: Vec<PlacedCallout>,
-}
+    /// Cycles through the built-in [`MapTheme`] presets (`AppleDark -> AppleLight -> Political -> Atlas -> Monochrome`).
+    pub fn cycle_theme(&mut self) {
+        let next = self.theme.peek().next();
+        self.theme.set(next);
+    }
 
-/// Returns the approximate centroid [`GeoLocation`] of a bundled Natural Earth country by name.
-pub fn country_center(name: &str) -> Option<GeoLocation> {
-    COUNTRIES
-        .iter()
-        .find(|c| c.name.eq_ignore_ascii_case(name))
-        .map(|c| GeoLocation::new(c.name, c.centroid_lon, c.centroid_lat))
-}
+    /// Smoothly centers/rotates the map camera onto a geographic coordinate `(lon, lat)`
+    /// and pauses auto-rotation so the focused country stays centered.
+    pub fn focus_country(&mut self, lon: f64, lat: f64) {
+        if !lon.is_finite() || !lat.is_finite() {
+            return;
+        }
+        self.auto_rotate.set(false);
+        let mut cam = *self.camera.peek();
+        cam.lon = ((lon + 180.0).rem_euclid(360.0)) - 180.0;
+        cam.lat = lat.clamp(-55.0, 55.0);
+        self.camera.set(cam);
+    }
 
-/// Returns all 177 bundled Natural Earth country names in dataset order.
-pub fn country_names() -> Vec<&'static str> {
-    COUNTRIES.iter().map(|c| c.name).collect()
-}
+    /// Adjusts camera zoom by a multiplicative factor, clamped safely to `[0.6, 5.0]`.
+    pub fn zoom_by(&mut self, factor: f64) {
+        if !factor.is_finite() || factor <= 0.0 {
+            return;
+        }
+        let mut cam = *self.camera.peek();
+        let cur = if cam.zoom.is_finite() { cam.zoom } else { 1.0 };
+        cam.zoom = (cur * factor).clamp(0.6, 5.0);
+        self.camera.set(cam);
+    }
 
-/// Built-in major international logistics and maritime/air hub presets.
-pub fn port_presets() -> Vec<GeoLocation> {
-    vec![
-        GeoLocation::new("Port Klang (MY)", 101.3928, 3.0005),
-        GeoLocation::new("Singapore (SG)", 103.8198, 1.2644),
-        GeoLocation::new("Rotterdam (NL)", 4.4777, 51.9244),
-        GeoLocation::new("Shanghai (CN)", 121.4737, 31.2304),
-        GeoLocation::new("Los Angeles (US)", -118.2437, 33.7405),
-        GeoLocation::new("Dubai Jebel Ali (AE)", 55.0273, 24.9857),
-        GeoLocation::new("Karachi (PK)", 67.0011, 24.8607),
-        GeoLocation::new("Mumbai Nhava Sheva (IN)", 72.9492, 18.9499),
-        GeoLocation::new("London (GB)", -0.1276, 51.5072),
-        GeoLocation::new("Tokyo (JP)", 139.6917, 35.6895),
-    ]
-}
-
-#[inline]
-fn wrap_dlon(raw: f64) -> f64 {
-    if (-180.0..=180.0).contains(&raw) {
-        raw
-    } else if raw > 180.0 && raw <= 540.0 {
-        raw - 360.0
-    } else if (-540.0..-180.0).contains(&raw) {
-        raw + 360.0
-    } else {
-        (raw + 180.0).rem_euclid(360.0) - 180.0
+    /// Resets the camera to the default framing for the active projection.
+    pub fn reset_view(&mut self) {
+        let proj = *self.projection.peek();
+        self.camera
+            .set(resolve_initial_camera(proj, MapCamera::default()));
     }
 }
 
-#[inline]
-fn push_cmd_1(d: &mut String, cmd: u8, x: f64, y: f64) {
-    d.push(cmd as char);
-    push_f64_1(d, x);
-    d.push(' ');
-    push_f64_1(d, y);
-    d.push(' ');
+/// Escape-hatch hook to read or control the nearest ancestor `world_map::Root`.
+pub fn use_world_map() -> WorldMapContext {
+    use_context::<WorldMapContext>()
 }
 
-/// Projects `(lon, lat)` in degrees to 2D SVG coordinates with hemisphere visibility.
-pub fn project_point(
-    lon: f64,
-    lat: f64,
-    projection: MapProjection,
-    cam: MapCamera,
-    width: f64,
-    height: f64,
-) -> ProjectedPoint {
-    if !lon.is_finite()
-        || !lat.is_finite()
-        || !cam.lon.is_finite()
-        || !cam.lat.is_finite()
-        || !width.is_finite()
-        || !height.is_finite()
-        || width <= 0.0
-        || height <= 0.0
+/// Headless root container for the 177-country interactive 3D Orthographic Globe and Flat WorldMap.
+#[component]
+pub fn Root(
+    #[props(default)] initial_projection: MapProjection,
+    #[props(default)] initial_camera: MapCamera,
+    #[props(default)] initial_theme: MapTheme,
+    #[props(default = true)] show_country_on_hover: bool,
+    #[props(default = false)] auto_rotate: bool,
+    #[props(default)] pinned_callouts: ReadSignal<Vec<PinnedCountryCallout>>,
+    #[props(default)] country_values: ReadSignal<HashMap<String, f64>>,
+    #[props(default)] custom_metadata: ReadSignal<HashMap<String, Vec<(String, String)>>>,
+    #[props(default)] routes: ReadSignal<Vec<MapRoute>>,
+    #[props(default)] on_country_click: Option<EventHandler<CountryClickEvent>>,
+    #[props(default)] on_map_click: Option<EventHandler<MapClickEvent>>,
+    #[props(default = 880.0)] width: ReadSignal<f64>,
+    #[props(default = 410.0)] height: ReadSignal<f64>,
+    #[props(default)] class: String,
+    children: Element,
+) -> Element {
+    let projection = use_signal(|| initial_projection);
+    let theme = use_signal(|| initial_theme);
+    let resolved_cam = resolve_initial_camera(initial_projection, initial_camera);
+    let camera = use_signal(|| resolved_cam);
+    let hover_enabled = use_signal(|| show_country_on_hover);
+    let rotate = use_signal(|| auto_rotate);
+    let is_dragging = use_signal(|| false);
+    let selected_country = use_signal(|| None::<String>);
+    let last_map_click = use_signal(|| None::<MapClickEvent>);
+    let hovered_region = use_signal(|| None::<String>);
+    let hover_client = use_signal(|| None::<(f64, f64)>);
+
+    #[cfg(target_arch = "wasm32")]
     {
-        return ProjectedPoint {
-            x: 0.0,
-            y: 0.0,
-            visible: false,
-        };
-    }
-    let zoom = if cam.zoom.is_finite() {
-        cam.zoom.clamp(0.5, 12.0)
-    } else {
-        1.0
-    };
-    let lat = lat.clamp(-90.0, 90.0);
-    let cam_lat = cam.lat.clamp(-85.0, 85.0);
-
-    match projection {
-        MapProjection::Flat => {
-            let scale = (width / 360.0).min(height / 180.0) * zoom;
-            let dlon = wrap_dlon(lon - cam.lon);
-            let x = width * 0.5 + dlon * scale;
-            let y = height * 0.5 - (lat - cam_lat) * scale;
-            ProjectedPoint {
-                x,
-                y,
-                visible: x >= -40.0 && x <= width + 40.0 && y >= -40.0 && y <= height + 40.0,
+        let mut cam_rot = camera;
+        let _rotation = use_resource(move || async move {
+            let active = *rotate.read()
+                && !*is_dragging.read()
+                && *projection.read() == MapProjection::Globe;
+            if !active {
+                return;
             }
-        }
-        MapProjection::Globe => {
-            let r = (width.min(height) * 0.44) * zoom;
-            let (sin_phi, cos_phi) = lat.to_radians().sin_cos();
-            let (sin_p0, cos_p0) = cam_lat.to_radians().sin_cos();
-            let (sin_d, cos_d) = (lon - cam.lon).to_radians().sin_cos();
-            let cos_c = sin_p0 * sin_phi + cos_p0 * cos_phi * cos_d;
-            let x = width * 0.5 + r * cos_phi * sin_d;
-            let y = height * 0.5 - r * (cos_p0 * sin_phi - sin_p0 * cos_phi * cos_d);
-            ProjectedPoint {
-                x,
-                y,
-                visible: cos_c >= 0.0,
+            let reduced_motion = web_sys::window()
+                .and_then(|w| w.match_media("(prefers-reduced-motion: reduce)").ok())
+                .flatten()
+                .is_some_and(|mql| mql.matches());
+            if reduced_motion {
+                return;
             }
-        }
-    }
-}
-
-/// Exact inverse projection from SVG viewBox `(x, y)` back to WGS84 `(lon, lat)` degrees.
-/// Returns `None` if `(x, y)` lies outside the 3D Globe disk or out of latitude bounds.
-pub fn unproject_point(
-    x: f64,
-    y: f64,
-    projection: MapProjection,
-    cam: MapCamera,
-    width: f64,
-    height: f64,
-) -> Option<(f64, f64)> {
-    if !x.is_finite()
-        || !y.is_finite()
-        || !width.is_finite()
-        || !height.is_finite()
-        || width <= 0.0
-        || height <= 0.0
-    {
-        return None;
-    }
-    let zoom = if cam.zoom.is_finite() {
-        cam.zoom.clamp(0.5, 12.0)
-    } else {
-        1.0
-    };
-    let cam_lat = cam.lat.clamp(-85.0, 85.0);
-
-    match projection {
-        MapProjection::Flat => {
-            let scale = (width / 360.0).min(height / 180.0) * zoom;
-            if scale <= 1e-9 {
-                return None;
-            }
-            let lon = wrap_dlon(cam.lon + (x - width * 0.5) / scale);
-            let lat = cam_lat - (y - height * 0.5) / scale;
-            if (-90.0..=90.0).contains(&lat) {
-                Some((lon, lat))
-            } else {
-                None
-            }
-        }
-        MapProjection::Globe => {
-            let r = (width.min(height) * 0.44) * zoom;
-            if r <= 1e-9 {
-                return None;
-            }
-            let nx = (x - width * 0.5) / r;
-            let ny = (height * 0.5 - y) / r;
-            let rho2 = nx * nx + ny * ny;
-            if rho2 > 1.0 {
-                return None;
-            }
-            let rho = rho2.sqrt();
-            if rho < 1e-12 {
-                return Some((wrap_dlon(cam.lon), cam_lat));
-            }
-            let c = rho.clamp(0.0, 1.0).asin();
-            let (sin_c, cos_c) = c.sin_cos();
-            let (sin_p0, cos_p0) = cam_lat.to_radians().sin_cos();
-            let lat = (cos_c * sin_p0 + (ny * sin_c * cos_p0) / rho)
-                .clamp(-1.0, 1.0)
-                .asin()
-                .to_degrees();
-            let dlon = (nx * sin_c).atan2(rho * cos_p0 * cos_c - ny * sin_p0 * sin_c);
-            let lon = wrap_dlon(cam.lon + dlon.to_degrees());
-            Some((lon, lat))
-        }
-    }
-}
-
-/// Converts `(lon, lat)` into camera-relative 3D orthographic coordinates `(rx, ry, rz)` where
-/// `rz >= 0` is the front hemisphere, `rx` points right, and `ry` points up on the unit sphere.
-#[inline]
-fn globe_cam_xyz(
-    lon_deg: f64,
-    lat_deg: f64,
-    lam0: f64,
-    sin_p0: f64,
-    cos_p0: f64,
-) -> (f64, f64, f64) {
-    let (sin_d, cos_d) = (lon_deg.to_radians() - lam0).sin_cos();
-    let (sin_phi, cos_phi) = lat_deg.clamp(-90.0, 90.0).to_radians().sin_cos();
-    let rx = cos_phi * sin_d;
-    let ry = cos_p0 * sin_phi - sin_p0 * cos_phi * cos_d;
-    let rz = sin_p0 * sin_phi + cos_p0 * cos_phi * cos_d;
-    (rx, ry, rz)
-}
-
-/// Exact horizon intersection on `rz = 0`, normalized to the unit globe rim (`rx^2 + ry^2 = 1`).
-#[inline]
-fn horizon_clip_point(
-    a: (f64, f64, f64),
-    b: (f64, f64, f64),
-    cx: f64,
-    cy: f64,
-    r: f64,
-) -> (f64, f64) {
-    let denom = a.2 - b.2;
-    let t = if denom.abs() > 1e-12 {
-        (a.2 / denom).clamp(0.0, 1.0)
-    } else {
-        0.5
-    };
-    let ix = a.0 + t * (b.0 - a.0);
-    let iy = a.1 + t * (b.1 - a.1);
-    let len = ix.hypot(iy).max(1e-12);
-    (cx + r * (ix / len), cy - r * (iy / len))
-}
-
-fn append_projected_ring_with_scratch(
-    d: &mut String,
-    ring: &[(f32, f32)],
-    projection: MapProjection,
-    cam: MapCamera,
-    width: f64,
-    height: f64,
-    scratch: &mut Vec<(f64, f64)>,
-) {
-    if ring.len() < 3 {
-        return;
-    }
-    let zoom = if cam.zoom.is_finite() {
-        cam.zoom.clamp(0.5, 12.0)
-    } else {
-        1.0
-    };
-    let cam_lat = cam.lat.clamp(-85.0, 85.0);
-
-    match projection {
-        MapProjection::Flat => {
-            let scale = (width / 360.0).min(height / 180.0) * zoom;
-            let cx = width * 0.5;
-            let cy = height * 0.5;
-            let jump_thresh = width * 0.45;
-            let mut started = false;
-            let mut any_jump = false;
-            let mut first_pt: Option<(f64, f64)> = None;
-            let mut prev_pt: Option<(f64, f64)> = None;
-
-            for &(lon, lat) in ring {
-                let dlon = wrap_dlon(lon as f64 - cam.lon);
-                let x = cx + dlon * scale;
-                let y = cy - (lat as f64 - cam_lat) * scale;
-                let jump = prev_pt.is_some_and(|(px, _)| (x - px).abs() > jump_thresh);
-                if jump {
-                    any_jump = true;
+            loop {
+                gloo_timers::future::TimeoutFuture::new(50).await;
+                if !*rotate.peek()
+                    || *is_dragging.peek()
+                    || *projection.peek() != MapProjection::Globe
+                {
+                    break;
                 }
-                if !started || jump {
-                    push_cmd_1(d, b'M', x, y);
-                    started = true;
-                    if first_pt.is_none() {
-                        first_pt = Some((x, y));
-                    }
-                } else {
-                    push_cmd_1(d, b'L', x, y);
-                }
-                prev_pt = Some((x, y));
+                let mut c = *cam_rot.peek();
+                c.lon = (c.lon + 0.45 + 180.0).rem_euclid(360.0) - 180.0;
+                cam_rot.set(c);
             }
-            let wrap_jump = first_pt
-                .zip(prev_pt)
-                .is_some_and(|((ax, _), (bx, _))| (ax - bx).abs() > jump_thresh);
-            if started && !any_jump && !wrap_jump {
-                d.push_str("Z ");
-            }
-        }
-        MapProjection::Globe => {
-            let r = (width.min(height) * 0.44) * zoom;
-            let cx = width * 0.5;
-            let cy = height * 0.5;
-            let lam0 = cam.lon.to_radians();
-            let (sin_p0, cos_p0) = cam_lat.to_radians().sin_cos();
-
-            scratch.clear();
-            let n = ring.len();
-            let mut prev_v = globe_cam_xyz(
-                ring[n - 1].0 as f64,
-                ring[n - 1].1 as f64,
-                lam0,
-                sin_p0,
-                cos_p0,
-            );
-            let mut prev_vis = prev_v.2 >= 0.0;
-
-            for &(lon, lat) in ring {
-                let cur_v = globe_cam_xyz(lon as f64, lat as f64, lam0, sin_p0, cos_p0);
-                let cur_vis = cur_v.2 >= 0.0;
-                if cur_vis {
-                    if !prev_vis {
-                        scratch.push(horizon_clip_point(prev_v, cur_v, cx, cy, r));
-                    }
-                    scratch.push((cx + r * cur_v.0, cy - r * cur_v.1));
-                } else if prev_vis {
-                    scratch.push(horizon_clip_point(prev_v, cur_v, cx, cy, r));
-                }
-                prev_v = cur_v;
-                prev_vis = cur_vis;
-            }
-
-            if scratch.len() >= 3 {
-                push_cmd_1(d, b'M', scratch[0].0, scratch[0].1);
-                for &(x, y) in &scratch[1..] {
-                    push_cmd_1(d, b'L', x, y);
-                }
-                d.push_str("Z ");
-            }
-        }
-    }
-}
-
-/// Appends a single closed polygon ring `(lon, lat)` to `d` with exact 3D orthographic
-/// horizon clipping (`rz = 0`) on Globe and antimeridian jump splitting on Flat.
-pub fn append_projected_ring(
-    d: &mut String,
-    ring: &[(f32, f32)],
-    projection: MapProjection,
-    cam: MapCamera,
-    width: f64,
-    height: f64,
-) {
-    let mut scratch = Vec::with_capacity(ring.len() + 2);
-    append_projected_ring_with_scratch(d, ring, projection, cam, width, height, &mut scratch);
-}
-
-/// Projects an open polyline (such as a graticule parallel or SLERP route) into an SVG path.
-pub fn project_polyline_path(
-    pts: &[(f64, f64)],
-    projection: MapProjection,
-    cam: MapCamera,
-    width: f64,
-    height: f64,
-) -> String {
-    if pts.len() < 2 {
-        return String::new();
-    }
-    let mut d = String::with_capacity(pts.len() * 14);
-    let mut started = false;
-    let mut prev: Option<ProjectedPoint> = None;
-    for &(lon, lat) in pts {
-        let p = project_point(lon, lat, projection, cam, width, height);
-        if !p.visible {
-            started = false;
-            prev = None;
-            continue;
-        }
-        let jump = prev.is_some_and(|pr| (p.x - pr.x).abs() > width * 0.45);
-        if !started || jump {
-            push_cmd_1(&mut d, b'M', p.x, p.y);
-            started = true;
-        } else {
-            push_cmd_1(&mut d, b'L', p.x, p.y);
-        }
-        prev = Some(p);
-    }
-    d
-}
-
-/// Haversine great-circle distance in kilometers.
-pub fn distance_km(lon1: f64, lat1: f64, lon2: f64, lat2: f64) -> f64 {
-    if !lon1.is_finite() || !lat1.is_finite() || !lon2.is_finite() || !lat2.is_finite() {
-        return f64::NAN;
-    }
-    let dlat = (lat2 - lat1).to_radians();
-    let dlon = (lon2 - lon1).to_radians();
-    let a = (dlat * 0.5).sin().powi(2)
-        + lat1.to_radians().cos() * lat2.to_radians().cos() * (dlon * 0.5).sin().powi(2);
-    2.0 * EARTH_RADIUS_KM * a.clamp(0.0, 1.0).sqrt().asin()
-}
-
-/// Great-circle distance in nautical miles (`nm`).
-pub fn distance_nautical_miles(lon1: f64, lat1: f64, lon2: f64, lat2: f64) -> f64 {
-    distance_km(lon1, lat1, lon2, lat2) / KM_PER_NAUTICAL_MILE
-}
-
-/// Great-circle distance in statute miles (`mi`).
-pub fn distance_miles(lon1: f64, lat1: f64, lon2: f64, lat2: f64) -> f64 {
-    distance_km(lon1, lat1, lon2, lat2) / KM_PER_STATUTE_MILE
-}
-
-/// Initial forward compass azimuth in degrees (`0.0..360.0`, where `0° = North`, `90° = East`).
-pub fn initial_bearing_deg(lon1: f64, lat1: f64, lon2: f64, lat2: f64) -> f64 {
-    if !lon1.is_finite() || !lat1.is_finite() || !lon2.is_finite() || !lat2.is_finite() {
-        return f64::NAN;
-    }
-    let (s1, c1) = lat1.to_radians().sin_cos();
-    let (s2, c2) = lat2.to_radians().sin_cos();
-    let (sd, cd) = (lon2 - lon1).to_radians().sin_cos();
-    let y = sd * c2;
-    let x = c1 * s2 - s1 * c2 * cd;
-    (y.atan2(x).to_degrees() + 360.0).rem_euclid(360.0)
-}
-
-/// Maps a compass bearing in degrees to an 8-point cardinal direction (`N`, `NE`, `E`, ...).
-pub fn compass_direction(deg: f64) -> &'static str {
-    if !deg.is_finite() {
-        return "—";
-    }
-    const DIRS: [&str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
-    let idx = (((deg.rem_euclid(360.0)) + 22.5) / 45.0).floor() as usize % 8;
-    DIRS[idx]
-}
-
-/// Estimates freight transit time in hours for a great-circle distance and [`RouteMode`].
-pub fn estimated_transit_hours(dist_km: f64, mode: RouteMode) -> f64 {
-    if !dist_km.is_finite() || dist_km <= 0.0 {
-        return 0.0;
-    }
-    match mode {
-        RouteMode::Sea => (dist_km * 1.18) / 37.0 + 24.0,
-        RouteMode::Air => dist_km / 820.0 + 6.0,
-        RouteMode::Express => dist_km / 880.0 + 3.0,
-    }
-}
-
-/// Spherical linear interpolation (SLERP) great-circle waypoints between two coordinates.
-pub fn great_circle_arc(
-    lon1: f64,
-    lat1: f64,
-    lon2: f64,
-    lat2: f64,
-    steps: usize,
-) -> Vec<(f64, f64)> {
-    if steps == 0 {
-        return Vec::new();
-    }
-    let to_xyz = |lon: f64, lat: f64| -> (f64, f64, f64) {
-        let (sla, cla) = lon.to_radians().sin_cos();
-        let (sph, cph) = lat.clamp(-90.0, 90.0).to_radians().sin_cos();
-        (cph * cla, cph * sla, sph)
-    };
-    let (x1, y1, z1) = to_xyz(lon1, lat1);
-    let (x2, y2, z2) = to_xyz(lon2, lat2);
-    let dot = (x1 * x2 + y1 * y2 + z1 * z2).clamp(-1.0, 1.0);
-
-    let mut out = Vec::with_capacity(steps + 1);
-    if dot > 1.0 - 1e-10 {
-        for _ in 0..=steps {
-            out.push((lon1, lat1));
-        }
-        return out;
+        });
     }
 
-    if dot < -1.0 + 1e-10 {
-        let (ax, ay, az) = if x1.abs() < 0.9 {
-            (1.0, 0.0, 0.0)
-        } else {
-            (0.0, 1.0, 0.0)
-        };
-        let px = y1 * az - z1 * ay;
-        let py = z1 * ax - x1 * az;
-        let pz = x1 * ay - y1 * ax;
-        let plen = (px * px + py * py + pz * pz).sqrt().max(1e-12);
-        let (ux, uy, uz) = (px / plen, py / plen, pz / plen);
-        for i in 0..=steps {
-            let (s, c) = (std::f64::consts::PI * (i as f64 / steps as f64)).sin_cos();
-            let x = c * x1 + s * ux;
-            let y = c * y1 + s * uy;
-            let z = c * z1 + s * uz;
-            out.push((
-                y.atan2(x).to_degrees(),
-                z.clamp(-1.0, 1.0).asin().to_degrees(),
-            ));
-        }
-        return out;
-    }
-
-    let omega = dot.acos();
-    let inv_sin_o = 1.0 / omega.sin();
-    for i in 0..=steps {
-        let t = i as f64 / steps as f64;
-        let a = ((1.0 - t) * omega).sin() * inv_sin_o;
-        let b = (t * omega).sin() * inv_sin_o;
-        let x = a * x1 + b * x2;
-        let y = a * y1 + b * y2;
-        let z = a * z1 + b * z2;
-        let inv_len = 1.0 / (x * x + y * y + z * z).sqrt().max(1e-12);
-        let lat = (z * inv_len).clamp(-1.0, 1.0).asin().to_degrees();
-        let lon = (y * inv_len).atan2(x * inv_len).to_degrees();
-        out.push((lon, lat));
-    }
-    out
-}
-
-/// Computes collision-avoiding leader-line callout placement for pinned countries.
-pub fn layout_callouts(
-    pinned: &[PinnedCountryCallout],
-    proj: MapProjection,
-    cam: MapCamera,
-    w: f64,
-    h: f64,
-) -> Vec<PlacedCallout> {
-    let box_w = (w * 0.16).clamp(112.0, 148.0).min((w - 16.0).max(40.0));
-    let mut left_side = Vec::new();
-    let mut right_side = Vec::new();
-
-    for item in pinned {
-        let p = project_point(item.lon, item.lat, proj, cam, w, h);
-        if !p.visible {
-            continue;
-        }
-        let box_h = if item.secondary_metric.is_some() {
-            42.0
-        } else {
-            30.0
-        };
-        let prefer_right = p.x >= w * 0.5;
-        let can_right = p.x + 42.0 + box_w <= w - 8.0;
-        let can_left = p.x - 42.0 - box_w >= 8.0;
-        let on_right = if prefer_right {
-            can_right || !can_left
-        } else {
-            !can_left && can_right
-        };
-        let bx = if on_right {
-            (p.x + 56.0).min((w - box_w - 8.0).max(8.0))
-        } else {
-            (p.x - 56.0).max(box_w + 8.0)
-        };
-        let tx = if on_right { bx } else { (bx - box_w).max(8.0) };
-        let max_y = (h - box_h * 0.5 - 8.0).max(box_h * 0.5 + 8.0);
-        let by = p.y.clamp(box_h * 0.5 + 8.0, max_y);
-        let placed = PlacedCallout {
-            code: item.code.clone(),
-            name: item.name.clone(),
-            primary_metric: item.primary_metric.clone(),
-            secondary_metric: item.secondary_metric.clone(),
-            color: item.color.clone().unwrap_or_else(|| "#818cf8".to_string()),
-            px: p.x,
-            py: p.y,
-            bx,
-            by,
-            tx,
-            ty: by - box_h * 0.5,
-            box_w,
-            box_h,
-        };
-        if on_right {
-            right_side.push(placed);
-        } else {
-            left_side.push(placed);
-        }
-    }
-
-    let relax = |side: &mut Vec<PlacedCallout>| {
-        side.sort_by(|a, b| a.by.total_cmp(&b.by));
-        let gap = 6.0;
-        for i in 1..side.len() {
-            let min_by = side[i - 1].by + (side[i - 1].box_h + side[i].box_h) * 0.5 + gap;
-            if side[i].by < min_by {
-                side[i].by = min_by;
-            }
-        }
-        if let Some(last) = side.last() {
-            let max_bottom = h - 8.0;
-            let overflow = (last.by + last.box_h * 0.5) - max_bottom;
-            if overflow > 0.0 {
-                for item in side.iter_mut() {
-                    item.by -= overflow;
-                }
-                let mut cur_min = 8.0_f64;
-                for item in side.iter_mut() {
-                    let floor = cur_min + item.box_h * 0.5;
-                    if item.by < floor {
-                        item.by = floor;
-                    }
-                    cur_min = item.by + item.box_h * 0.5 + gap;
-                }
-            }
-        }
-        for item in side.iter_mut() {
-            item.ty = item.by - item.box_h * 0.5;
-        }
-    };
-
-    relax(&mut left_side);
-    relax(&mut right_side);
-    left_side.extend(right_side);
-    left_side
-}
-
-/// Compiles the full 177-country Natural Earth scene, graticule, SLERP routes, choropleth
-/// intensities, and collision-free callouts into a single cacheable [`ProjectedWorldScene`].
-pub fn build_world_map_scene(
-    projection: MapProjection,
-    cam: MapCamera,
-    width: f64,
-    height: f64,
-    country_values: &HashMap<String, f64>,
-    routes: &[MapRoute],
-    pinned_callouts: &[PinnedCountryCallout],
-) -> ProjectedWorldScene {
-    let w = width.max(120.0);
-    let h = height.max(80.0);
-    let zoom = if cam.zoom.is_finite() {
-        cam.zoom.clamp(0.5, 12.0)
-    } else {
-        1.0
-    };
-    let globe_radius = (w.min(h) * 0.44) * zoom;
-
-    let mut graticule = Vec::with_capacity(10);
-    let mut grat_pts = Vec::with_capacity(37);
-    for lat in [-60.0_f64, -30.0, 0.0, 30.0, 60.0] {
-        grat_pts.clear();
-        for lon in (-180..=180).step_by(10) {
-            grat_pts.push((lon as f64, lat));
-        }
-        let d = project_polyline_path(&grat_pts, projection, cam, w, h);
-        if !d.is_empty() {
-            graticule.push(d);
-        }
-    }
-    for lon in [-120.0_f64, -60.0, 0.0, 60.0, 120.0] {
-        grat_pts.clear();
-        for lat in (-80..=80).step_by(10) {
-            grat_pts.push((lon, lat as f64));
-        }
-        let d = project_polyline_path(&grat_pts, projection, cam, w, h);
-        if !d.is_empty() {
-            graticule.push(d);
-        }
-    }
-
-    let max_val = country_values
-        .values()
-        .copied()
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .fold(0.0_f64, f64::max);
-
-    let mut countries = Vec::with_capacity(COUNTRIES.len());
-    let mut clip_scratch: Vec<(f64, f64)> = Vec::with_capacity(256);
-    for (index, country) in COUNTRIES.iter().enumerate() {
-        let est_verts: usize = country.rings.iter().map(|r| r.len()).sum();
-        let mut d = String::with_capacity(est_verts * 13);
-        for ring in country.rings {
-            append_projected_ring_with_scratch(
-                &mut d,
-                ring,
-                projection,
-                cam,
-                w,
-                h,
-                &mut clip_scratch,
-            );
-        }
-        if d.is_empty() {
-            continue;
-        }
-        let c_pt = project_point(
-            country.centroid_lon,
-            country.centroid_lat,
-            projection,
+    let scene = use_memo(move || {
+        let proj = *projection.read();
+        let cam = *camera.read();
+        let w = *width.read();
+        let h = *height.read();
+        Rc::new(build_world_map_scene(
+            proj,
             cam,
             w,
             h,
-        );
-        let meta_opt = country_meta(country.name);
-        let iso2 = meta_opt.map(|m| m.iso2).unwrap_or("");
-        let continent = meta_opt
-            .map(|m| m.continent)
-            .unwrap_or_else(|| infer_continent(country.centroid_lon, country.centroid_lat));
-        let value = country_values
-            .get(country.name)
-            .copied()
-            .filter(|v| v.is_finite());
-        let intensity = match value {
-            Some(v) if max_val > 1e-9 && v > 0.0 => (v / max_val).clamp(0.12, 1.0),
-            _ => 0.0,
-        };
-        countries.push(ProjectedCountry {
-            index,
-            name: country.name,
-            iso2,
-            continent,
-            d,
-            centroid_x: c_pt.x,
-            centroid_y: c_pt.y,
-            centroid_visible: c_pt.visible,
-            value,
-            intensity,
-        });
-    }
+            &country_values.read(),
+            &routes.read(),
+            &pinned_callouts.read(),
+        ))
+    });
 
-    let mut projected_routes = Vec::with_capacity(routes.len());
-    for route in routes {
-        if !route.from.is_valid() || !route.to.is_valid() {
-            continue;
-        }
-        let arc = great_circle_arc(
-            route.from.lon,
-            route.from.lat,
-            route.to.lon,
-            route.to.lat,
-            36,
-        );
-        let d = project_polyline_path(&arc, projection, cam, w, h);
-        if d.is_empty() {
-            continue;
-        }
-        let start = project_point(route.from.lon, route.from.lat, projection, cam, w, h);
-        let end = project_point(route.to.lon, route.to.lat, projection, cam, w, h);
-        let dist = distance_km(route.from.lon, route.from.lat, route.to.lon, route.to.lat);
-        let bearing =
-            initial_bearing_deg(route.from.lon, route.from.lat, route.to.lon, route.to.lat);
-        let default_color = match route.mode {
-            RouteMode::Sea => "#38bdf8",
-            RouteMode::Air => "#818cf8",
-            RouteMode::Express => "#f59e0b",
-        };
-        projected_routes.push(ProjectedRoute {
-            id: route.id.clone(),
-            label: route
-                .label
-                .clone()
-                .unwrap_or_else(|| format!("{} → {}", route.from.name, route.to.name)),
-            d,
-            start,
-            end,
-            color: route
-                .color
-                .clone()
-                .unwrap_or_else(|| default_color.to_string()),
-            mode: route.mode,
-            distance_km: dist,
-            bearing_deg: bearing,
-            compass: compass_direction(bearing),
-            transit_hours: estimated_transit_hours(dist, route.mode),
-        });
-    }
-
-    let callouts = layout_callouts(pinned_callouts, projection, cam, w, h);
-
-    ProjectedWorldScene {
-        width: w,
-        height: h,
+    use_context_provider(|| WorldMapContext {
         projection,
-        globe_radius,
-        graticule,
-        countries,
-        routes: projected_routes,
-        callouts,
+        theme,
+        camera,
+        show_country_on_hover: hover_enabled,
+        auto_rotate: rotate,
+        is_dragging,
+        pinned_callouts,
+        country_values,
+        custom_metadata,
+        routes,
+        selected_country,
+        last_map_click,
+        hovered_region,
+        hover_client,
+        on_country_click,
+        on_map_click,
+        scene,
+        width,
+        height,
+    });
+
+    let active_theme = *theme.read();
+    rsx! {
+        div {
+            class: "{class}",
+            style: "position:relative;",
+            "data-world-map": "",
+            "data-map-theme": active_theme.as_str(),
+            "data-hover-enabled": if *hover_enabled.read() { "true" } else { "false" },
+            {children}
+        }
+    }
+}
+
+fn resolve_initial_camera(
+    initial_projection: MapProjection,
+    initial_camera: MapCamera,
+) -> MapCamera {
+    if initial_projection == MapProjection::Flat && initial_camera == MapCamera::default() {
+        MapCamera {
+            lon: 5.0,
+            lat: 12.0,
+            zoom: 1.0,
+        }
+    } else {
+        initial_camera
+    }
+}
+
+/// Renders the memoized 177-country Natural Earth globe/flat map surface with Apple Maps–style
+/// color themes, exact orthographic horizon clipping, choropleth fills, great-circle SLERP routes,
+/// click-anywhere coordinate unprojection, isolated 1-path selection overlay + pin-style callout,
+/// drag rotation, wheel zoom, keyboard nav, and a11y table.
+#[component]
+pub fn Canvas(
+    #[props(default)] class: String,
+    #[props(default = true)] show_selection_callout: bool,
+) -> Element {
+    let mut ctx = use_world_map();
+    let scene = Rc::clone(&ctx.scene.read());
+    let active_theme = *ctx.theme.read();
+    let w = scene.width;
+    let h = scene.height;
+    let view_box = format!("0 0 {w} {h}");
+    let mut drag_anchor = use_signal(|| None::<(f64, f64, f64, f64)>);
+    let mut last_drag_px = use_signal(|| (0.0_f64, 0.0_f64));
+    let mut did_drag = use_signal(|| false);
+    let mut active_pin_idx = use_signal(|| None::<usize>);
+    let mut svg_rect = use_signal(|| None::<(f64, f64, f64, f64)>);
+    let mut mounted_svg = use_signal(|| None::<Rc<MountedData>>);
+
+    let (ocean_inner, ocean_outer) = active_theme.ocean_colors();
+    let base_stroke = active_theme.land_stroke();
+
+    let on_key_down = move |evt: KeyboardEvent| {
+        let list = ctx.pinned_callouts.peek().clone();
+        if !list.is_empty() {
+            let cur = *active_pin_idx.peek();
+            let next = match evt.key() {
+                Key::Named(NamedKey::ArrowRight | NamedKey::ArrowDown) => {
+                    evt.prevent_default();
+                    Some(cur.map(|i| (i + 1) % list.len()).unwrap_or(0))
+                }
+                Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowUp) => {
+                    evt.prevent_default();
+                    Some(match cur {
+                        Some(0) | None => list.len() - 1,
+                        Some(i) => i - 1,
+                    })
+                }
+                Key::Named(NamedKey::Home) => {
+                    evt.prevent_default();
+                    Some(0)
+                }
+                Key::Named(NamedKey::End) => {
+                    evt.prevent_default();
+                    Some(list.len() - 1)
+                }
+                Key::Named(NamedKey::Escape) => {
+                    let has_state = ctx.hovered_region.peek().is_some()
+                        || ctx.selected_country.peek().is_some();
+                    if has_state {
+                        evt.prevent_default();
+                        active_pin_idx.set(None);
+                        ctx.hovered_region.set(None);
+                        ctx.hover_client.set(None);
+                        ctx.clear_selection();
+                    }
+                    return;
+                }
+                _ => return,
+            };
+            if let Some(idx) = next {
+                active_pin_idx.set(Some(idx));
+                ctx.hover_client.set(None);
+                let c = &list[idx];
+                ctx.hovered_region.set(Some(format!(
+                    "{} {} ({}) — {}",
+                    iso2_to_flag(&c.code),
+                    c.name,
+                    c.code,
+                    c.primary_metric
+                )));
+            }
+            return;
+        }
+
+        let mut cam = *ctx.camera.peek();
+        match evt.key() {
+            Key::Named(NamedKey::ArrowLeft) => {
+                evt.prevent_default();
+                cam.lon = (cam.lon - 12.0 + 180.0).rem_euclid(360.0) - 180.0;
+                ctx.camera.set(cam);
+            }
+            Key::Named(NamedKey::ArrowRight) => {
+                evt.prevent_default();
+                cam.lon = (cam.lon + 12.0 + 180.0).rem_euclid(360.0) - 180.0;
+                ctx.camera.set(cam);
+            }
+            Key::Named(NamedKey::ArrowUp) => {
+                evt.prevent_default();
+                cam.lat = (cam.lat + 8.0).clamp(-75.0, 75.0);
+                ctx.camera.set(cam);
+            }
+            Key::Named(NamedKey::ArrowDown) => {
+                evt.prevent_default();
+                cam.lat = (cam.lat - 8.0).clamp(-75.0, 75.0);
+                ctx.camera.set(cam);
+            }
+            Key::Named(NamedKey::Home) => {
+                evt.prevent_default();
+                ctx.reset_view();
+            }
+            Key::Named(NamedKey::Escape) => {
+                let has_state =
+                    ctx.hovered_region.peek().is_some() || ctx.selected_country.peek().is_some();
+                if has_state {
+                    evt.prevent_default();
+                    ctx.hovered_region.set(None);
+                    ctx.hover_client.set(None);
+                    ctx.clear_selection();
+                }
+            }
+            _ => {}
+        }
+    };
+
+    rsx! {
+        div {
+            "data-world-map-canvas-wrap": "",
+            style: "position:relative;",
+            class: "{class}",
+            svg {
+                "data-world-map-canvas": "",
+                tabindex: "0",
+                role: "group",
+                "aria-roledescription": "interactive world map",
+                "aria-label": "Interactive 177-country geospatial world map. Drag to rotate, scroll to zoom, click any country or ocean point to inspect, or use arrow keys.",
+                view_box: "{view_box}",
+                onmounted: move |evt| async move {
+                    let data = evt.data();
+                    mounted_svg.set(Some(data.clone()));
+                    if let Ok(rect) = data.get_client_rect().await {
+                        svg_rect.set(Some((
+                            rect.origin.x,
+                            rect.origin.y,
+                            rect.size.width,
+                            rect.size.height,
+                        )));
+                    }
+                },
+                onpointerenter: move |_| async move {
+                    if let Some(data) = mounted_svg.peek().clone()
+                        && let Ok(rect) = data.get_client_rect().await
+                    {
+                        let next = (
+                            rect.origin.x,
+                            rect.origin.y,
+                            rect.size.width,
+                            rect.size.height,
+                        );
+                        svg_rect.set(Some(next));
+                    }
+                },
+                onkeydown: on_key_down,
+                onwheel: move |evt| {
+                    evt.prevent_default();
+                    let delta = evt.delta().strip_units().y;
+                    if delta < 0.0 {
+                        ctx.zoom_by(1.12);
+                    } else if delta > 0.0 {
+                        ctx.zoom_by(0.89);
+                    }
+                },
+                onpointerdown: move |evt| {
+                    let pt = evt.client_coordinates();
+                    let c = *ctx.camera.peek();
+                    drag_anchor.set(Some((pt.x, pt.y, c.lon, c.lat)));
+                    last_drag_px.set((pt.x, pt.y));
+                    did_drag.set(false);
+                    ctx.is_dragging.set(true);
+                },
+                onpointermove: move |evt| {
+                    let pt = evt.client_coordinates();
+                    if let Some((sx, sy, start_lon, start_lat)) = *drag_anchor.peek() {
+                        let (lx, ly) = *last_drag_px.peek();
+                        if (pt.x - lx).abs() < 0.75 && (pt.y - ly).abs() < 0.75 {
+                            return;
+                        }
+                        last_drag_px.set((pt.x, pt.y));
+                        let dx = pt.x - sx;
+                        let dy = pt.y - sy;
+                        if dx.abs() > 3.0 || dy.abs() > 3.0 {
+                            did_drag.set(true);
+                        }
+                        let mut c = *ctx.camera.peek();
+                        c.lon = (start_lon - dx * 0.35 + 180.0).rem_euclid(360.0) - 180.0;
+                        c.lat = (start_lat + dy * 0.25).clamp(-75.0, 75.0);
+                        ctx.camera.set(c);
+                    } else if ctx.hovered_region.peek().is_some()
+                        && *ctx.show_country_on_hover.peek()
+                    {
+                        ctx.hover_client.set(Some((pt.x, pt.y)));
+                    }
+                },
+                onpointerup: move |_| {
+                    drag_anchor.set(None);
+                    ctx.is_dragging.set(false);
+                },
+                onpointercancel: move |_| {
+                    drag_anchor.set(None);
+                    ctx.is_dragging.set(false);
+                },
+                onpointerleave: move |_| {
+                    drag_anchor.set(None);
+                    ctx.is_dragging.set(false);
+                    if ctx.hovered_region.peek().is_some() {
+                        ctx.hovered_region.set(None);
+                    }
+                    if ctx.hover_client.peek().is_some() {
+                        ctx.hover_client.set(None);
+                    }
+                },
+                onclick: move |evt| {
+                    if *did_drag.peek() {
+                        return;
+                    }
+                    let sc = ctx.scene.peek();
+                    let coords = evt.element_coordinates();
+                    let (vx, vy) = if let Some((_, _, rw, rh)) = *svg_rect.peek() {
+                        if rw > 1.0 && rh > 1.0 && sc.width > 0.0 && sc.height > 0.0 {
+                            let scale = (rw / sc.width).min(rh / sc.height).max(1e-6);
+                            let ox = (rw - sc.width * scale) * 0.5;
+                            let oy = (rh - sc.height * scale) * 0.5;
+                            ((coords.x - ox) / scale, (coords.y - oy) / scale)
+                        } else {
+                            (coords.x, coords.y)
+                        }
+                    } else {
+                        (coords.x, coords.y)
+                    };
+                    if let Some((lon, lat)) = unproject_point(
+                        vx,
+                        vy,
+                        sc.projection,
+                        *ctx.camera.peek(),
+                        sc.width,
+                        sc.height,
+                    ) {
+                        let nearest = nearest_country(lon, lat).map(|(n, d)| (n.to_string(), d));
+                        let map_evt = MapClickEvent {
+                            lon,
+                            lat,
+                            country: None,
+                            nearest_country: nearest,
+                        };
+                        ctx.selected_country.set(None);
+                        ctx.last_map_click.set(Some(map_evt.clone()));
+                        if let Some(cb) = ctx.on_map_click {
+                            cb.call(map_evt);
+                        }
+                    }
+                },
+
+                defs {
+                    radialGradient {
+                        id: "dx-ocean-grad",
+                        cx: "40%",
+                        cy: "36%",
+                        r: "68%",
+                        stop { offset: "0%", stop_color: "{ocean_inner}" }
+                        stop { offset: "100%", stop_color: "{ocean_outer}" }
+                    }
+                    radialGradient {
+                        id: "dx-globe-atmo",
+                        cx: "50%",
+                        cy: "50%",
+                        r: "50%",
+                        stop { offset: "86%", stop_color: "#38bdf8", stop_opacity: "0" }
+                        stop { offset: "100%", stop_color: "#60a5fa", stop_opacity: "0.26" }
+                    }
+                }
+
+                if scene.projection == MapProjection::Globe {
+                    circle {
+                        cx: "{w * 0.5}",
+                        cy: "{h * 0.5}",
+                        r: "{scene.globe_radius + 4.0}",
+                        fill: "url(#dx-globe-atmo)",
+                        "aria-hidden": "true",
+                    }
+                    circle {
+                        cx: "{w * 0.5}",
+                        cy: "{h * 0.5}",
+                        r: "{scene.globe_radius}",
+                        fill: "url(#dx-ocean-grad)",
+                        stroke: "rgba(96, 165, 250, 0.35)",
+                        stroke_width: "1.4",
+                    }
+                } else {
+                    rect {
+                        x: "0",
+                        y: "0",
+                        width: "{w}",
+                        height: "{h}",
+                        rx: "10",
+                        fill: "url(#dx-ocean-grad)",
+                        stroke: "var(--dx-map-border, #3f3f46)",
+                        stroke_width: "1",
+                    }
+                }
+
+                // Memoized graticule parallels & meridians
+                g { "data-world-map-graticule": "", "aria-hidden": "true",
+                    for (gi, d) in scene.graticule.iter().enumerate() {
+                        path {
+                            key: "grat-{gi}",
+                            d: "{d}",
+                            fill: "none",
+                            stroke: "var(--dx-map-border, #3f3f46)",
+                            stroke_width: "0.55",
+                            stroke_opacity: "0.24",
+                        }
+                    }
+                }
+
+                // 177 Natural Earth 1:110m countries — never re-diffs on country click/selection
+                g { "data-world-map-land": "",
+                    for country in scene.countries.iter() {
+                        {
+                            let country_name = country.name;
+                            let country_iso2 = country.iso2;
+                            let country_cont = country.continent;
+                            let has_val = country.value.is_some();
+                            let fill = if has_val {
+                                "var(--dx-accent, #6366f1)"
+                            } else {
+                                active_theme.country_fill(country_cont, country.index)
+                            };
+                            let fill_opacity = if has_val {
+                                format!("{:.2}", 0.36 + country.intensity * 0.60)
+                            } else {
+                                "1".to_string()
+                            };
+                            let flag = iso2_to_flag(country_iso2);
+                            let hover_label = match country.value {
+                                Some(v) => format!("{flag} {country_name} — {}", format_number(v)),
+                                None => format!("{flag} {country_name}"),
+                            };
+                            rsx! {
+                                path {
+                                    key: "ctry-{country_name}",
+                                    "data-part": "country",
+                                    "data-country": "{country_name}",
+                                    "data-iso2": "{country_iso2}",
+                                    "data-continent": "{country_cont.slug()}",
+                                    "data-has-value": if has_val { "true" } else { "false" },
+                                    d: "{country.d}",
+                                    fill: "{fill}",
+                                    fill_opacity: "{fill_opacity}",
+                                    stroke: "{base_stroke}",
+                                    stroke_width: "0.55",
+                                    style: "cursor:pointer;",
+                                    onpointerenter: move |evt| {
+                                        let pt = evt.client_coordinates();
+                                        if *ctx.show_country_on_hover.peek() {
+                                            ctx.hover_client.set(Some((pt.x, pt.y)));
+                                        }
+                                        if ctx.hovered_region.peek().as_deref() != Some(hover_label.as_str()) {
+                                            ctx.hovered_region.set(Some(hover_label.clone()));
+                                        }
+                                    },
+                                    onpointerleave: move |_| {
+                                        if ctx.hovered_region.peek().is_some() {
+                                            ctx.hovered_region.set(None);
+                                        }
+                                    },
+                                    onclick: move |evt| {
+                                        evt.stop_propagation();
+                                        if *did_drag.peek() {
+                                            return;
+                                        }
+                                        ctx.selected_country.set(Some(country_name.to_string()));
+                                        if let Some(info) = ctx.country_info(country_name) {
+                                            let client = evt.client_coordinates();
+                                            let lon = info.centroid_lon;
+                                            let lat = info.centroid_lat;
+                                            let map_evt = MapClickEvent {
+                                                lon,
+                                                lat,
+                                                country: Some(info.clone()),
+                                                nearest_country: Some((info.name.clone(), 0.0)),
+                                            };
+                                            ctx.last_map_click.set(Some(map_evt.clone()));
+                                            if let Some(cb) = ctx.on_country_click {
+                                                cb.call(CountryClickEvent {
+                                                    info,
+                                                    client_x: client.x,
+                                                    client_y: client.y,
+                                                });
+                                            }
+                                            if let Some(cb) = ctx.on_map_click {
+                                                cb.call(map_evt);
+                                            }
+                                        }
+                                    },
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Isolated 1-path selection overlay + pin-style callout — never re-diffs 177 paths
+                WorldMapSelectionOverlay { show_callout: show_selection_callout }
+
+                // Great-circle SLERP routes
+                if !scene.routes.is_empty() {
+                    g { "data-world-map-routes": "",
+                        for route in scene.routes.iter() {
+                            {
+                                let route_summary = format!(
+                                    "{} · {} km · {}° {} · {:.0}h ({})",
+                                    route.label,
+                                    format_number(route.distance_km),
+                                    route.bearing_deg.round() as i64,
+                                    route.compass,
+                                    route.transit_hours,
+                                    route.mode.as_str()
+                                );
+                                rsx! {
+                                    g {
+                                        key: "rt-{route.id}",
+                                        "data-world-map-route": "{route.id}",
+                                        onpointerenter: move |evt| {
+                                            let pt = evt.client_coordinates();
+                                            if *ctx.show_country_on_hover.peek() {
+                                                ctx.hover_client.set(Some((pt.x, pt.y)));
+                                            }
+                                            ctx.hovered_region.set(Some(route_summary.clone()));
+                                        },
+                                        onpointerleave: move |_| {
+                                            if ctx.hovered_region.peek().is_some() {
+                                                ctx.hovered_region.set(None);
+                                            }
+                                        },
+                                        path {
+                                            "data-part": "route",
+                                            d: "{route.d}",
+                                            fill: "none",
+                                            stroke: "{route.color}",
+                                            stroke_width: "1.8",
+                                            stroke_dasharray: if route.mode == adoreka_charts::world_map::RouteMode::Sea { Some("4 3") } else { None },
+                                            stroke_linecap: "round",
+                                        }
+                                        if route.start.visible {
+                                            circle {
+                                                cx: "{route.start.x}",
+                                                cy: "{route.start.y}",
+                                                r: "3.6",
+                                                fill: "{route.color}",
+                                                stroke: "var(--dx-chart-surface, #111114)",
+                                                stroke_width: "1.2",
+                                            }
+                                        }
+                                        if route.end.visible {
+                                            circle {
+                                                cx: "{route.end.x}",
+                                                cy: "{route.end.y}",
+                                                r: "3.6",
+                                                fill: "{route.color}",
+                                                stroke: "var(--dx-chart-surface, #111114)",
+                                                stroke_width: "1.2",
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Data-driven Pinned Country Callout Arrows (with collision avoidance + flags)
+                g { "data-world-map-callouts": "",
+                    for item in scene.callouts.iter() {
+                        {
+                            let flag = iso2_to_flag(&item.code);
+                            let hover_text = format!(
+                                "{flag} {} ({}) — {}",
+                                item.name, item.code, item.primary_metric
+                            );
+                            rsx! {
+                                g {
+                                    key: "pc-{item.code}",
+                                    "data-world-map-callout": "{item.code}",
+                                    onpointerenter: move |evt| {
+                                        let pt = evt.client_coordinates();
+                                        if *ctx.show_country_on_hover.peek() {
+                                            ctx.hover_client.set(Some((pt.x, pt.y)));
+                                        }
+                                        ctx.hovered_region.set(Some(hover_text.clone()));
+                                    },
+                                    onpointerleave: move |_| {
+                                        if ctx.hovered_region.peek().is_some() {
+                                            ctx.hovered_region.set(None);
+                                        }
+                                    },
+                                    line {
+                                        x1: "{item.px}",
+                                        y1: "{item.py}",
+                                        x2: "{item.bx}",
+                                        y2: "{item.by}",
+                                        stroke: "{item.color}",
+                                        stroke_width: "1.3",
+                                        stroke_dasharray: "3 2",
+                                    }
+                                    circle {
+                                        cx: "{item.px}",
+                                        cy: "{item.py}",
+                                        r: "4.2",
+                                        fill: "{item.color}",
+                                        stroke: "var(--dx-chart-surface, #111114)",
+                                        stroke_width: "1.4",
+                                    }
+                                    rect {
+                                        x: "{item.tx}",
+                                        y: "{item.ty}",
+                                        width: "{item.box_w}",
+                                        height: "{item.box_h}",
+                                        rx: "7",
+                                        fill: "var(--dx-chart-surface, #111114)",
+                                        stroke: "{item.color}",
+                                        stroke_width: "1.1",
+                                    }
+                                    text {
+                                        x: "{item.tx + 8.0}",
+                                        y: "{item.ty + 12.5}",
+                                        fill: "currentColor",
+                                        font_size: "10",
+                                        font_weight: "600",
+                                        "{flag} {item.name} ({item.code})"
+                                    }
+                                    text {
+                                        x: "{item.tx + 8.0}",
+                                        y: "{item.ty + 24.5}",
+                                        fill: "currentColor",
+                                        fill_opacity: "0.92",
+                                        font_size: "9.5",
+                                        font_weight: "600",
+                                        "{item.primary_metric}"
+                                    }
+                                    if let Some(sec) = &item.secondary_metric {
+                                        text {
+                                            x: "{item.tx + 8.0}",
+                                            y: "{item.ty + 36.0}",
+                                            fill: "currentColor",
+                                            fill_opacity: "0.72",
+                                            font_size: "8.8",
+                                            font_weight: "500",
+                                            "{sec}"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Visually-hidden accessible summary table for screen readers
+            if !scene.callouts.is_empty() || !scene.routes.is_empty() {
+                table {
+                    "data-world-map-a11y-table": "",
+                    style: "position:absolute;left:0;top:0;display:block;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap;border:0;",
+                    caption { "World map pinned markets and routes" }
+                    thead {
+                        tr {
+                            th { scope: "col", "Entity" }
+                            th { scope: "col", "Metric" }
+                        }
+                    }
+                    tbody {
+                        for c in scene.callouts.iter() {
+                            tr { key: "sr-c-{c.code}",
+                                th { scope: "row", "{c.name} ({c.code})" }
+                                td { "{c.primary_metric}" }
+                            }
+                        }
+                        for r in scene.routes.iter() {
+                            tr { key: "sr-r-{r.id}",
+                                th { scope: "row", "{r.label}" }
+                                td { "{format_number(r.distance_km)} km ({r.compass})" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Isolated 1-path selection overlay + pin-style callout so clicking any country highlights it
+/// and displays an anchored callout without re-diffing the 177-country base layer.
+#[component]
+fn WorldMapSelectionOverlay(show_callout: bool) -> Element {
+    let ctx = use_world_map();
+    let selected = ctx.selected_country.read().clone();
+    let Some(name) = selected else {
+        return rsx! {};
+    };
+    let scene = Rc::clone(&ctx.scene.read());
+    let Some(country) = scene.countries.iter().find(|c| c.name == name) else {
+        return rsx! {};
+    };
+
+    let already_pinned = ctx
+        .pinned_callouts
+        .read()
+        .iter()
+        .any(|p| p.name.eq_ignore_ascii_case(country.name));
+
+    let callout_geom = if show_callout && !already_pinned {
+        ctx.country_info(country.name).and_then(|info| {
+            let pt = project_point(
+                info.centroid_lon,
+                info.centroid_lat,
+                scene.projection,
+                *ctx.camera.read(),
+                scene.width,
+                scene.height,
+            );
+            if !pt.visible {
+                return None;
+            }
+            let title = format!("{} {} ({})", info.flag, info.name, info.iso2);
+            let sub = match info.metric_value {
+                Some(v) => format!("{} · {}", info.capital, format_number(v)),
+                None => format!("{} · {}", info.capital, info.utc_offset),
+            };
+            let max_chars = title.chars().count().max(sub.chars().count());
+            let box_w = ((max_chars as f64) * 5.9 + 20.0).clamp(112.0, 210.0);
+            let box_h = 34.0;
+            let on_right = pt.x < scene.width * 0.62;
+            let tx = (if on_right {
+                pt.x + 28.0
+            } else {
+                pt.x - box_w - 28.0
+            })
+            .clamp(8.0, (scene.width - box_w - 8.0).max(8.0));
+            let ty = (pt.y - 36.0).clamp(8.0, (scene.height - box_h - 8.0).max(8.0));
+            let bx = if on_right { tx } else { tx + box_w };
+            let by = ty + box_h * 0.5;
+            Some((
+                info.iso2, pt.x, pt.y, bx, by, tx, ty, box_w, box_h, title, sub,
+            ))
+        })
+    } else {
+        None
+    };
+
+    rsx! {
+        g { "data-world-map-selection": "", style: "pointer-events:none;",
+            path {
+                "data-part": "selected-country",
+                "data-country": "{country.name}",
+                "data-selected": "true",
+                d: "{country.d}",
+                fill: "var(--dx-accent, #6366f1)",
+                fill_opacity: "0.92",
+                stroke: "#ffffff",
+                stroke_width: "1.4",
+            }
+            if let Some((iso2, px, py, bx, by, tx, ty, box_w, box_h, title, sub)) = callout_geom {
+                g { "data-world-map-selection-callout": "{iso2}",
+                    line {
+                        x1: "{px}",
+                        y1: "{py}",
+                        x2: "{bx}",
+                        y2: "{by}",
+                        stroke: "var(--dx-accent, #6366f1)",
+                        stroke_width: "1.4",
+                        stroke_dasharray: "3 2",
+                    }
+                    circle {
+                        cx: "{px}",
+                        cy: "{py}",
+                        r: "4.2",
+                        fill: "var(--dx-accent, #6366f1)",
+                        stroke: "#ffffff",
+                        stroke_width: "1.4",
+                    }
+                    rect {
+                        x: "{tx}",
+                        y: "{ty}",
+                        width: "{box_w}",
+                        height: "{box_h}",
+                        rx: "7",
+                        fill: "var(--dx-chart-surface, #111114)",
+                        stroke: "var(--dx-accent, #6366f1)",
+                        stroke_width: "1.2",
+                    }
+                    text {
+                        x: "{tx + 8.0}",
+                        y: "{ty + 13.5}",
+                        fill: "currentColor",
+                        font_size: "10",
+                        font_weight: "600",
+                        "{title}"
+                    }
+                    text {
+                        x: "{tx + 8.0}",
+                        y: "{ty + 26.0}",
+                        fill: "currentColor",
+                        fill_opacity: "0.78",
+                        font_size: "9",
+                        font_weight: "500",
+                        "{sub}"
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Headless composable Country Inspector card.
+#[component]
+pub fn CountryCard(
+    #[props(default)] placement: InspectorPlacement,
+    #[props(default = true)] show_flag: bool,
+    #[props(default = true)] show_iso: bool,
+    #[props(default = true)] show_capital: bool,
+    #[props(default = true)] show_region: bool,
+    #[props(default = true)] show_currency: bool,
+    #[props(default = true)] show_dial_code: bool,
+    #[props(default = true)] show_timezone: bool,
+    #[props(default = true)] show_area: bool,
+    #[props(default = true)] show_coordinates: bool,
+    #[props(default = true)] show_metric: bool,
+    #[props(default = true)] show_custom_fields: bool,
+    #[props(default)] class: String,
+    #[props(default)] children: Option<Element>,
+) -> Element {
+    let mut ctx = use_world_map();
+    let selected = ctx.selected_info();
+    let last_click = ctx.last_map_click.read().clone();
+
+    if selected.is_none() && last_click.is_none() {
+        return rsx! {};
+    }
+
+    let pos_style = match placement {
+        InspectorPlacement::TopRight => "position:absolute;top:12px;right:12px;z-index:20;",
+        InspectorPlacement::BottomLeft => "position:absolute;bottom:12px;left:12px;z-index:20;",
+        InspectorPlacement::Inline | InspectorPlacement::Unstyled => "",
+    };
+
+    if let Some(custom_children) = children {
+        return rsx! {
+            aside {
+                "data-world-map-card": "",
+                "data-placement": placement.as_str(),
+                style: "{pos_style}",
+                class: "{class}",
+                {custom_children}
+            }
+        };
+    }
+
+    rsx! {
+        aside {
+            "data-world-map-card": "",
+            "data-placement": placement.as_str(),
+            role: "region",
+            "aria-label": "Selected location details",
+            style: "{pos_style}",
+            class: "{class}",
+            if let Some(info) = selected {
+                div { "data-card-header": "",
+                    div { "data-card-title-group": "",
+                        if show_flag {
+                            span { "data-card-flag": "", "aria-hidden": "true", "{info.flag}" }
+                        }
+                        div {
+                            strong { "data-card-name": "", "{info.name}" }
+                            if show_iso && info.iso2 != "—" {
+                                span { "data-card-iso": "", "{info.iso2} · {info.iso3}" }
+                            }
+                        }
+                    }
+                    button {
+                        r#type: "button",
+                        "data-card-close": "",
+                        "aria-label": "Close country details",
+                        onclick: move |_| ctx.clear_selection(),
+                        "×"
+                    }
+                }
+                dl { "data-card-facts": "",
+                    if show_capital {
+                        div { "data-card-row": "",
+                            dt { "Capital" }
+                            dd { "{info.capital}" }
+                        }
+                    }
+                    if show_region {
+                        div { "data-card-row": "",
+                            dt { "Region" }
+                            dd { "{info.continent.as_str()} · {info.subregion}" }
+                        }
+                    }
+                    if show_currency {
+                        div { "data-card-row": "",
+                            dt { "Currency" }
+                            dd { "{info.currency_code} ({info.currency_symbol})" }
+                        }
+                    }
+                    if show_dial_code {
+                        div { "data-card-row": "",
+                            dt { "Dial Code" }
+                            dd { "{info.dial_code}" }
+                        }
+                    }
+                    if show_timezone {
+                        div { "data-card-row": "",
+                            dt { "Timezone" }
+                            dd { "{info.utc_offset}" }
+                        }
+                    }
+                    if let Some(area) = info.area_km2.filter(|_| show_area) {
+                        div { "data-card-row": "",
+                            dt { "Area" }
+                            dd { "{format_number(area as f64)} km²" }
+                        }
+                    }
+                    if show_coordinates {
+                        div { "data-card-row": "",
+                            dt { "Coords" }
+                            dd { "{info.centroid_lat:.2}°, {info.centroid_lon:.2}°" }
+                        }
+                    }
+                    if let Some(val) = info.metric_value.filter(|_| show_metric) {
+                        div { "data-card-row": "",
+                            dt { "Metric" }
+                            dd { "{format_number(val)}" }
+                        }
+                    }
+                    if show_custom_fields {
+                        for (k, v) in info.custom_fields.iter() {
+                            div { key: "cf-{k}", "data-card-row": "",
+                                dt { "{k}" }
+                                dd { "{v}" }
+                            }
+                        }
+                    }
+                }
+            } else if let Some(click) = last_click {
+                div { "data-card-header": "",
+                    strong { "data-card-name": "", "🌊 Open Water" }
+                    button {
+                        r#type: "button",
+                        "data-card-close": "",
+                        "aria-label": "Close location details",
+                        onclick: move |_| ctx.clear_selection(),
+                        "×"
+                    }
+                }
+                dl { "data-card-facts": "",
+                    div { "data-card-row": "",
+                        dt { "Coordinates" }
+                        dd { "{click.lat:.2}°, {click.lon:.2}°" }
+                    }
+                    if let Some((near_name, near_km)) = click.nearest_country {
+                        div { "data-card-row": "",
+                            dt { "Nearest" }
+                            dd { "{near_name} ({format_number(near_km)} km)" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Headless composable map controls toolbar (`projection`, `theme`, `zoom`, `auto-rotate`, `reset`).
+#[component]
+pub fn Controls(
+    #[props(default = true)] show_projection: bool,
+    #[props(default = true)] show_theme: bool,
+    #[props(default = true)] show_zoom: bool,
+    #[props(default = true)] show_rotate: bool,
+    #[props(default = true)] show_reset: bool,
+    #[props(default)] class: String,
+) -> Element {
+    let mut ctx = use_world_map();
+    let is_flat = *ctx.projection.read() == MapProjection::Flat;
+    let active_theme = *ctx.theme.read();
+    let is_rot = *ctx.auto_rotate.read();
+
+    rsx! {
+        div {
+            "data-world-map-controls": "",
+            role: "toolbar",
+            "aria-label": "World map controls",
+            class: "{class}",
+            if show_projection {
+                button {
+                    r#type: "button",
+                    "data-map-control": "projection",
+                    "aria-pressed": if !is_flat { "true" } else { "false" },
+                    onclick: move |_| {
+                        if *ctx.projection.peek() == MapProjection::Globe {
+                            ctx.projection.set(MapProjection::Flat);
+                            ctx.camera.set(resolve_initial_camera(
+                                MapProjection::Flat,
+                                MapCamera::default(),
+                            ));
+                        } else {
+                            ctx.projection.set(MapProjection::Globe);
+                            ctx.camera.set(resolve_initial_camera(
+                                MapProjection::Globe,
+                                MapCamera::default(),
+                            ));
+                        }
+                    },
+                    if is_flat { "3D Globe" } else { "Flat Map" }
+                }
+            }
+            if show_theme {
+                button {
+                    r#type: "button",
+                    "data-map-control": "theme",
+                    onclick: move |_| ctx.cycle_theme(),
+                    "Theme: {active_theme.label()}"
+                }
+            }
+            if show_rotate {
+                button {
+                    r#type: "button",
+                    "data-map-control": "auto-rotate",
+                    "aria-pressed": if is_rot { "true" } else { "false" },
+                    onclick: move |_| {
+                        let next = !*ctx.auto_rotate.peek();
+                        if next && *ctx.projection.peek() == MapProjection::Flat {
+                            ctx.projection.set(MapProjection::Globe);
+                            ctx.camera.set(resolve_initial_camera(
+                                MapProjection::Globe,
+                                MapCamera::default(),
+                            ));
+                        }
+                        ctx.auto_rotate.set(next);
+                    },
+                    "Auto-rotate"
+                }
+            }
+            if show_zoom {
+                button {
+                    r#type: "button",
+                    "data-map-control": "zoom-in",
+                    "aria-label": "Zoom in",
+                    onclick: move |_| ctx.zoom_by(1.22),
+                    "+"
+                }
+                button {
+                    r#type: "button",
+                    "data-map-control": "zoom-out",
+                    "aria-label": "Zoom out",
+                    onclick: move |_| ctx.zoom_by(0.82),
+                    "−"
+                }
+            }
+            if show_reset {
+                button {
+                    r#type: "button",
+                    "data-map-control": "reset",
+                    onclick: move |_| {
+                        ctx.auto_rotate.set(false);
+                        ctx.reset_view();
+                    },
+                    "Reset"
+                }
+            }
+        }
+    }
+}
+
+/// Headless legend displaying active continent theme swatches.
+#[component]
+pub fn Legend(#[props(default)] class: String) -> Element {
+    let ctx = use_world_map();
+    let theme = *ctx.theme.read();
+    let continents = [
+        Continent::NorthAmerica,
+        Continent::SouthAmerica,
+        Continent::Europe,
+        Continent::Africa,
+        Continent::Asia,
+        Continent::Oceania,
+    ];
+
+    rsx! {
+        div {
+            "data-world-map-legend": "",
+            role: "group",
+            "aria-label": "Map theme legend",
+            class: "{class}",
+            for (idx, cont) in continents.iter().enumerate() {
+                span { key: "leg-{cont.slug()}", "data-map-legend-item": "{cont.slug()}",
+                    span {
+                        "data-map-legend-swatch": "",
+                        "aria-hidden": "true",
+                        style: "background:{theme.country_fill(*cont, idx)};"
+                    }
+                    "{cont.as_str()}"
+                }
+            }
+        }
+    }
+}
+
+/// Accessible `role="status"` live-region tooltip displaying the hovered or focused country/route.
+/// Defaults to `TooltipMode::Cursor` (floats smoothly next to the pointer, falling back to inline
+/// display when triggered via keyboard navigation).
+#[component]
+pub fn Tooltip(#[props(default)] mode: TooltipMode, #[props(default)] class: String) -> Element {
+    let ctx = use_world_map();
+    if mode == TooltipMode::Off {
+        return rsx! {};
+    }
+    let enabled = *ctx.show_country_on_hover.read();
+    let hovered = if enabled {
+        ctx.hovered_region.read().clone()
+    } else {
+        None
+    };
+    let cursor = *ctx.hover_client.read();
+
+    let is_active = hovered.is_some();
+    let style = if !is_active {
+        "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;"
+            .to_string()
+    } else if mode == TooltipMode::Cursor
+        && let Some((cx, cy)) = cursor
+    {
+        format!(
+            "position:fixed;left:clamp(10px, {:.0}px, calc(100vw - 240px));top:clamp(12px, {:.0}px, calc(100vh - 64px));pointer-events:none;z-index:40;",
+            cx + 14.0,
+            cy - 34.0
+        )
+    } else {
+        String::new()
+    };
+
+    rsx! {
+        div {
+            role: "status",
+            "aria-live": "polite",
+            "aria-atomic": "true",
+            class: "{class}",
+            "data-world-map-tooltip": "",
+            "data-mode": mode.as_str(),
+            "data-active": if is_active { "true" } else { "false" },
+            style: "{style}",
+            if let Some(ref region) = hovered {
+                "{region}"
+            }
+        }
     }
 }
 
@@ -959,177 +1372,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn project_and_unproject_round_trip() {
-        let cam = MapCamera {
-            lon: 68.0,
-            lat: 20.0,
-            zoom: 1.0,
-        };
-        for proj in [MapProjection::Flat, MapProjection::Globe] {
-            let p = project_point(101.6869, 3.139, proj, cam, 880.0, 410.0);
-            assert!(p.visible);
-            let (lon, lat) = unproject_point(p.x, p.y, proj, cam, 880.0, 410.0).unwrap();
-            assert!((lon - 101.6869).abs() < 1e-4, "{proj:?} lon={lon}");
-            assert!((lat - 3.139).abs() < 1e-4, "{proj:?} lat={lat}");
-        }
-        // Outside globe disk returns None
-        assert!(unproject_point(2.0, 2.0, MapProjection::Globe, cam, 880.0, 410.0).is_none());
-    }
-
-    #[test]
-    fn countries_dataset_has_177_valid_entries() {
-        assert_eq!(COUNTRIES.len(), 177);
-        assert!(country_center("Malaysia").is_some());
-        assert!(country_center("Pakistan").is_some());
-        assert!(country_center("India").is_some());
-        assert!(country_center("United States of America").is_some());
-        assert_eq!(country_names().len(), 177);
-        assert!(!port_presets().is_empty());
-    }
-
-    #[test]
-    fn geodesy_haversine_bearing_compass_and_transit() {
-        let km = distance_km(101.3928, 3.0005, -0.1276, 51.5072);
-        assert!(km > 10_000.0 && km < 11_000.0);
-        let nm = distance_nautical_miles(101.3928, 3.0005, -0.1276, 51.5072);
-        let mi = distance_miles(101.3928, 3.0005, -0.1276, 51.5072);
-        assert!((nm - km / 1.852).abs() < 1e-6);
-        assert!((mi - km / 1.609344).abs() < 1e-6);
-
-        let north = initial_bearing_deg(0.0, 0.0, 0.0, 45.0);
-        assert!((north - 0.0).abs() < 1e-6);
-        assert_eq!(compass_direction(north), "N");
-
-        let east = initial_bearing_deg(0.0, 0.0, 45.0, 0.0);
-        assert!((east - 90.0).abs() < 1e-6);
-        assert_eq!(compass_direction(east), "E");
-
-        let sea = estimated_transit_hours(km, RouteMode::Sea);
-        let air = estimated_transit_hours(km, RouteMode::Air);
-        let exp = estimated_transit_hours(km, RouteMode::Express);
-        assert!(sea > air && air > exp && exp > 0.0);
-    }
-
-    #[test]
-    fn orthographic_horizon_clipping_keeps_limb_on_sphere_radius() {
-        let cam = MapCamera {
-            lon: 68.0,
-            lat: 20.0,
-            zoom: 1.0,
-        };
-        let scene = build_world_map_scene(
-            MapProjection::Globe,
-            cam,
-            880.0,
-            410.0,
-            &HashMap::new(),
-            &[],
-            &[],
-        );
-        assert!(scene.countries.len() > 60);
-        for c in &scene.countries {
-            assert!(!c.d.contains("NaN") && !c.d.contains("inf"));
-            assert!(c.d.contains("Z"));
-        }
-    }
-
-    #[test]
-    fn hemisphere_backface_culling_and_zoom_clamp() {
-        let cam = MapCamera {
-            lon: 101.9,
-            lat: 4.2,
-            zoom: -5.0,
-        };
-        let kl = project_point(101.9, 4.2, MapProjection::Globe, cam, 800.0, 400.0);
-        let antipode = project_point(-78.1, -4.2, MapProjection::Globe, cam, 800.0, 400.0);
-        assert!(kl.visible);
-        assert!(!antipode.visible);
-    }
-
-    #[test]
-    fn flat_antimeridian_wrap_and_nan_guards() {
-        let cam = MapCamera {
-            lon: 170.0,
-            lat: 0.0,
-            zoom: 1.0,
-        };
-        let a = project_point(179.0, 0.0, MapProjection::Flat, cam, 720.0, 360.0);
-        let b = project_point(-179.0, 0.0, MapProjection::Flat, cam, 720.0, 360.0);
-        assert!(a.visible && b.visible);
-        assert!((b.x - a.x - 4.0).abs() < 0.01);
-        let bad = project_point(f64::NAN, 0.0, MapProjection::Globe, cam, f64::NAN, 360.0);
-        assert!(!bad.visible && bad.x.is_finite() && bad.y.is_finite());
-    }
-
-    #[test]
-    fn antipodal_slerp_stays_on_unit_sphere() {
-        let arc = great_circle_arc(0.0, 0.0, 180.0, 0.0, 4);
-        assert_eq!(arc.len(), 5);
-        for &(lon, lat) in &arc {
-            assert!(lon.is_finite() && lat.is_finite());
-        }
-        assert!(great_circle_arc(0.0, 0.0, 10.0, 10.0, 0).is_empty());
-    }
-
-    #[test]
-    fn build_world_map_scene_choropleth_routes_and_callouts() {
-        let mut values = HashMap::new();
-        values.insert("Malaysia".to_string(), 482_000.0);
-        values.insert("United States of America".to_string(), 1_240_000.0);
-
-        let routes = vec![MapRoute {
-            id: "kl-rtm".into(),
-            from: GeoLocation::new("Port Klang", 101.3928, 3.0005),
-            to: GeoLocation::new("Rotterdam", 4.4777, 51.9244),
-            mode: RouteMode::Sea,
-            label: Some("KL → Rotterdam".into()),
-            color: None,
-        }];
-        let pinned = vec![PinnedCountryCallout {
-            name: "United States".into(),
-            code: "US".into(),
-            lon: -95.7129,
-            lat: 37.0902,
-            primary_metric: "$1.24M".into(),
-            secondary_metric: Some("+11.7%".into()),
-            color: Some("#38bdf8".into()),
-        }];
-
-        let cam = MapCamera {
-            lon: 5.0,
-            lat: 12.0,
-            zoom: 1.0,
-        };
-        let scene = build_world_map_scene(
-            MapProjection::Flat,
-            cam,
-            880.0,
-            410.0,
-            &values,
-            &routes,
-            &pinned,
-        );
-        assert_eq!(scene.countries.len(), 177);
-        let us = scene
-            .countries
-            .iter()
-            .find(|c| c.name == "United States of America")
-            .unwrap();
-        assert_eq!(us.iso2, "US");
-        assert_eq!(us.continent, Continent::NorthAmerica);
-        assert!((us.intensity - 1.0).abs() < 1e-6);
-        let my = scene
-            .countries
-            .iter()
-            .find(|c| c.name == "Malaysia")
-            .unwrap();
-        assert_eq!(my.iso2, "MY");
-        assert!(my.intensity > 0.3 && my.intensity < 0.5);
-        assert_eq!(scene.routes.len(), 1);
-        assert!(scene.routes[0].distance_km > 9_500.0);
-        assert_eq!(scene.callouts.len(), 1);
-        let c = &scene.callouts[0];
-        assert!(c.tx >= 8.0);
-        assert!(c.tx + c.box_w <= c.px - 40.0 || c.tx >= c.px + 40.0);
+    fn test_flat_default_camera_override() {
+        let flat = resolve_initial_camera(MapProjection::Flat, MapCamera::default());
+        assert_eq!(flat.lon, 5.0);
+        assert_eq!(flat.lat, 12.0);
+        assert_eq!(flat.zoom, 1.0);
+        let globe = resolve_initial_camera(MapProjection::Globe, MapCamera::default());
+        assert_eq!(globe, MapCamera::default());
     }
 }
