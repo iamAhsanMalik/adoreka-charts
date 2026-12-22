@@ -1,6 +1,6 @@
 //! `chart::Tooltip` — headless rich analytics tooltip (`Cursor | Pinned | Inline | Off`)
 //! with automatic Rank/Peak badge, % vs previous, % share, persistent ARIA live region,
-//! zero-clone bucket lookup, lazy value formatting, custom `ValueFormatter` parity, and
+//! zero-clone bucket lookup, sticky selection fallback, custom `ValueFormatter` parity, and
 //! SyncGroup support.
 
 use adoreka_charts::{HitMode, TooltipMode, compute_tooltip_analytics};
@@ -78,7 +78,7 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
         };
     };
 
-    let style_pos = if mode == TooltipMode::Cursor {
+    let style_pos = if mode == TooltipMode::Cursor && !h.is_selected {
         format!(
             "position:fixed;left:clamp(10px, {:.0}px, calc(100vw - 240px));top:clamp(12px, {:.0}px, calc(100vh - 160px));pointer-events:none;",
             h.client_x + 14.0,
@@ -100,6 +100,7 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
             "data-chart-tooltip": "",
             "data-mode": mode.as_str(),
             "data-indicator": indicator.as_str(),
+            "data-selected": if h.is_selected { "true" } else { "false" },
             "data-active": "true",
 
             if !hide_label {
