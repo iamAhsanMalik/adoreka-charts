@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("Click-to-Highlight, WorldMap Callouts & Scales/Export Lab", () => {
-  test("clicking a chart highlights the bucket, pins tooltip, and clears on Escape", async ({
+  test("clicking a chart highlights marks, keeps axis labels at full contrast, pins tooltip, and clears on Escape", async ({
     page,
   }) => {
     await page.goto("/");
@@ -14,6 +14,18 @@ test.describe("Click-to-Highlight, WorldMap Callouts & Scales/Export Lab", () =>
 
     await expect(chart).toHaveAttribute("data-has-selection", "true");
     await expect(chart.locator("[data-chart-selection]")).toBeVisible();
+
+    // Axis labels must stay at full opacity (WCAG contrast) while data marks dim
+    const labelOpacity = await chart
+      .locator('text[data-part="label"]')
+      .first()
+      .getAttribute("opacity");
+    expect(labelOpacity).toBe("1");
+    const markOpacity = await chart
+      .locator('path[data-part="mark"]')
+      .first()
+      .getAttribute("opacity");
+    expect(markOpacity).toBe("0.52");
 
     // Move pointer away; tooltip must remain sticky on selected bucket
     await page.mouse.move(4, 4);
@@ -45,7 +57,7 @@ test.describe("Click-to-Highlight, WorldMap Callouts & Scales/Export Lab", () =>
     ).toBeVisible();
   });
 
-  test("Scales & Export Lab renders dual Y-axis, brush zoom, log bar, time clipping, and SVG/CSV/PNG", async ({
+  test("Scales & Export Lab verifies dual Y-axis, touch-safe brush zoom, and readable light/dark PNG export", async ({
     page,
   }) => {
     const consoleErrors: string[] = [];
@@ -61,11 +73,15 @@ test.describe("Click-to-Highlight, WorldMap Callouts & Scales/Export Lab", () =>
     await expect(page.locator("text=Target Band").first()).toBeVisible();
     await expect(page.locator("clipPath").first()).toBeAttached();
 
-    // Verify dual Y-axis right labels (%) & interactive drag-to-zoom brush
+    // Verify dual Y-axis right labels (%), mobile touch-action:none, & drag-to-zoom brush
     const dualChart = page.locator("#ent-dual-brush [data-chart]").first();
     const dualCanvas = dualChart.locator("[data-chart-canvas]");
     await dualCanvas.scrollIntoViewIfNeeded();
     await expect(dualCanvas.locator('text[text-anchor="start"]').first()).toBeVisible();
+    const touchAction = await dualCanvas.evaluate(
+      (el) => window.getComputedStyle(el).touchAction
+    );
+    expect(touchAction).toBe("none");
 
     const box = await dualCanvas.boundingBox();
     expect(box).not.toBeNull();
@@ -81,7 +97,7 @@ test.describe("Click-to-Highlight, WorldMap Callouts & Scales/Export Lab", () =>
     await page.getByTestId("dual-brush-reset").click();
     await expect(dualChart).toHaveAttribute("data-zoomed", "false");
 
-    // Verify SVG, CSV, and HiDPI Canvas2D PNG export outputs
+    // Verify SVG, CSV, and HiDPI PNG export on dark theme
     await expect(page.getByTestId("enterprise-export-output")).toContainText(
       '<svg xmlns="http://www.w3.org/2000/svg"'
     );
@@ -93,6 +109,36 @@ test.describe("Click-to-Highlight, WorldMap Callouts & Scales/Export Lab", () =>
     const pngImg = page.getByTestId("enterprise-png-preview");
     await expect(pngImg).toBeVisible();
     await expect(pngImg).toHaveAttribute("src", /^data:image\/png;base64,/);
+
+    // Switch to light theme without --dx-chart-surface and verify PNG picks a bright background
+    await page.evaluate(() => {
+      document.documentElement.setAttribute("data-theme", "light");
+      document.documentElement.style.setProperty("--dx-chart-surface", "");
+      document.documentElement.style.color = "rgb(15, 23, 42)";
+      document.documentElement.style.backgroundColor = "transparent";
+      document.querySelectorAll<HTMLElement>("[data-chart], [data-theme], body").forEach((el) => {
+        el.style.setProperty("--dx-chart-surface", "");
+        el.style.backgroundColor = "transparent";
+        el.style.color = "rgb(15, 23, 42)";
+      });
+    });
+    await page.getByTestId("enterprise-export-png").click();
+    const cornerLuma = await pngImg.evaluate(async (img: HTMLImageElement) => {
+      if (!img.complete) {
+        await new Promise((resolve) => {
+          img.onload = resolve;
+        });
+      }
+      const c = document.createElement("canvas");
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      const ctx = c.getContext("2d");
+      if (!ctx || c.width === 0) return -1;
+      ctx.drawImage(img, 0, 0);
+      const px = ctx.getImageData(2, 2, 1, 1).data;
+      return 0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2];
+    });
+    expect(cornerLuma).toBeGreaterThan(200);
 
     expect(consoleErrors).toEqual([]);
   });

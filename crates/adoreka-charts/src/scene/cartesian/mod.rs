@@ -189,7 +189,12 @@ fn build_y_scale(
 
 /// Estimates dynamic horizontal axis gutter width from formatted tick labels so long formatted
 /// values (e.g. `RM 1,250,000`) do not clip at the SVG/Canvas edges.
-fn estimate_axis_pad(ticks: &[f64], fmt: impl Fn(f64) -> String, min_pad: f64, max_pad: f64) -> f64 {
+fn estimate_axis_pad(
+    ticks: &[f64],
+    fmt: impl Fn(f64) -> String,
+    min_pad: f64,
+    max_pad: f64,
+) -> f64 {
     let max_chars = ticks
         .iter()
         .map(|&t| fmt(t).chars().count())

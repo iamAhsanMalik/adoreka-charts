@@ -3,6 +3,7 @@
 [advisories]
 version = 2
 yanked = "warn"
+unmaintained = "workspace"
 
 [licenses]
 version = 2
