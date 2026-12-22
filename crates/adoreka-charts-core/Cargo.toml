@@ -21,6 +21,14 @@ proptest = "1"
 name = "chart_benchmarks"
 harness = false
 
+[[test]]
+name = "proptest_invariants"
+required-features = ["cartesian"]
+
+[[test]]
+name = "scene_integration"
+required-features = ["cartesian", "polar", "candlestick"]
+
 [features]
 default = ["cartesian", "polar", "candlestick"]
 full = ["default", "world-map", "serde"]

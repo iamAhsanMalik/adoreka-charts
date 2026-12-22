@@ -1,7 +1,7 @@
 //! `O(log N)` hit-testing, precomputed `O(log N)` zero-allocation tooltip analytics,
 //! and idle peak callout geometry (respecting custom `SceneIr::formatter`).
 
-use super::{HitBucket, HitMode, PeakCallout, SceneIr, TooltipAnalytics};
+use super::ir::{HitBucket, HitMode, PeakCallout, SceneIr, TooltipAnalytics};
 
 fn nearest_sorted_index(
     buckets: &[HitBucket],
@@ -23,8 +23,21 @@ fn nearest_sorted_index(
     Some(if d_prev <= d_curr { pos - 1 } else { pos })
 }
 
+#[inline]
+fn angle_in_arc(deg: f64, start_deg: f64, end_deg: f64) -> bool {
+    if end_deg <= start_deg {
+        return false;
+    }
+    if end_deg - start_deg >= 360.0 {
+        return true;
+    }
+    // Check both `deg` and `deg + 360.0` to cover wrapped spans such as semi-circle `270..=450`.
+    (deg >= start_deg && deg <= end_deg) || (deg + 360.0 >= start_deg && deg + 360.0 <= end_deg)
+}
+
 /// Zero-clone pointer hit-testing returning the matching bucket index in `scene.hit_buckets`.
-/// Uses `O(log N)` binary search (`partition_point`) for sorted Cartesian axes.
+/// Uses `O(log N)` binary search (`partition_point`) for sorted Cartesian axes and exact
+/// geometric matching for all polar modes.
 pub fn hit_test_scene_index(scene: &SceneIr, rel_x: f64, rel_y: f64) -> Option<usize> {
     if scene.hit_buckets.is_empty() || !rel_x.is_finite() || !rel_y.is_finite() {
         return None;
@@ -44,34 +57,6 @@ pub fn hit_test_scene_index(scene: &SceneIr, rel_x: f64, rel_y: f64) -> Option<u
             }
             nearest_sorted_index(&scene.hit_buckets, rel_y, |b| b.y.unwrap_or(0.0))
         }
-        _ => hit_test_scene(scene, rel_x, rel_y)
-            .and_then(|hit| scene.hit_buckets.iter().position(|b| b.index == hit.index)),
-    }
-}
-
-/// Pointer hit-testing on a compiled [`SceneIr`], returning a cloned [`HitBucket`].
-/// Uses `O(log N)` binary search for sorted Cartesian axes and linear scan for polar modes.
-pub fn hit_test_scene(scene: &SceneIr, rel_x: f64, rel_y: f64) -> Option<HitBucket> {
-    if scene.hit_buckets.is_empty() || !rel_x.is_finite() || !rel_y.is_finite() {
-        return None;
-    }
-    match scene.hit_mode {
-        HitMode::CartesianX => {
-            if rel_x < scene.plot_box.x - 10.0 || rel_x > scene.plot_box.x + scene.plot_box.w + 10.0
-            {
-                return None;
-            }
-            nearest_sorted_index(&scene.hit_buckets, rel_x, |b| b.x.unwrap_or(0.0))
-                .map(|i| scene.hit_buckets[i].clone())
-        }
-        HitMode::CartesianY => {
-            if rel_y < scene.plot_box.y - 10.0 || rel_y > scene.plot_box.y + scene.plot_box.h + 10.0
-            {
-                return None;
-            }
-            nearest_sorted_index(&scene.hit_buckets, rel_y, |b| b.y.unwrap_or(0.0))
-                .map(|i| scene.hit_buckets[i].clone())
-        }
         HitMode::PolarSlice => {
             let dx = rel_x - scene.width * 0.5;
             let dy = rel_y - scene.height * 0.5;
@@ -80,54 +65,60 @@ pub fn hit_test_scene(scene: &SceneIr, rel_x: f64, rel_y: f64) -> Option<HitBuck
             if deg < -90.0 {
                 deg += 360.0;
             }
-            scene
-                .hit_buckets
-                .iter()
-                .find(|b| {
-                    let in_r = b.in_r.unwrap_or(0.0);
-                    let out_r = b.out_r.unwrap_or(0.0);
-                    let s = b.start_deg.unwrap_or(0.0);
-                    let e = b.end_deg.unwrap_or(0.0);
-                    dist >= in_r && dist <= out_r + 6.0 && deg >= s && deg <= e
-                })
-                .cloned()
+            scene.hit_buckets.iter().position(|b| {
+                let in_r = b.in_r.unwrap_or(0.0);
+                let out_r = b.out_r.unwrap_or(0.0);
+                let s = b.start_deg.unwrap_or(0.0);
+                let e = b.end_deg.unwrap_or(0.0);
+                dist >= in_r && dist <= out_r + 6.0 && deg >= s && deg <= e
+            })
         }
         HitMode::PolarRing => {
-            let cx = if scene.plot_box.w > 0.0 {
-                scene.plot_box.x
+            let (cx, cy, max_r) = if scene.plot_box.w > 0.0 && scene.plot_box.h > 0.0 {
+                (
+                    scene.plot_box.x + scene.plot_box.w * 0.5,
+                    scene.plot_box.y + scene.plot_box.h * 0.5,
+                    scene.plot_box.w.min(scene.plot_box.h) * 0.5 + 12.0,
+                )
             } else {
-                scene.width * 0.5
+                (
+                    scene.width * 0.5,
+                    scene.height * 0.5,
+                    scene.width.min(scene.height) * 0.5 + 12.0,
+                )
             };
-            let cy = if scene.plot_box.h > 0.0 {
-                scene.plot_box.y
-            } else {
-                scene.height * 0.5
-            };
-            let dist = (rel_x - cx).hypot(rel_y - cy);
-            let max_r = if scene.plot_box.w > 0.0 {
-                scene.plot_box.w * 0.5 + 12.0
-            } else {
-                scene.width.min(scene.height) * 0.5 + 12.0
-            };
+            let dx = rel_x - cx;
+            let dy = rel_y - cy;
+            let dist = dx.hypot(dy);
             if dist > max_r {
                 return None;
             }
-            scene
-                .hit_buckets
-                .iter()
-                .find(|b| {
-                    let in_r = b.in_r.unwrap_or(0.0);
-                    let out_r = b.out_r.unwrap_or(0.0);
-                    dist >= (in_r - 4.0).max(0.0) && dist <= out_r + 4.0
-                })
-                .or_else(|| {
-                    scene.hit_buckets.iter().min_by(|a, b| {
-                        let da = (a.x.unwrap_or(0.0) - rel_x).hypot(a.y.unwrap_or(0.0) - rel_y);
-                        let db = (b.x.unwrap_or(0.0) - rel_x).hypot(b.y.unwrap_or(0.0) - rel_y);
-                        da.total_cmp(&db)
-                    })
-                })
-                .cloned()
+            // Clockwise angle from 12 o'clock matching `donut_arc_path`.
+            let mut deg = dy.atan2(dx).to_degrees() + 90.0;
+            if deg < 0.0 {
+                deg += 360.0;
+            }
+            let is_semi = scene.hit_buckets.iter().all(|b| {
+                matches!(
+                    (b.start_deg, b.end_deg),
+                    (Some(s), Some(e)) if s >= 269.0 && e <= 451.0
+                )
+            });
+            if is_semi && rel_y > cy + 4.0 {
+                return None;
+            }
+            scene.hit_buckets.iter().position(|b| {
+                let in_r = b.in_r.unwrap_or(0.0);
+                let out_r = b.out_r.unwrap_or(0.0);
+                let radial_hit = dist >= (in_r - 4.0).max(0.0) && dist <= out_r + 4.0;
+                if !radial_hit {
+                    return false;
+                }
+                match (b.start_deg, b.end_deg) {
+                    (Some(s), Some(e)) => angle_in_arc(deg, s, e),
+                    _ => true,
+                }
+            })
         }
         HitMode::PolarRadar => {
             let cx = scene.width * 0.5;
@@ -139,22 +130,26 @@ pub fn hit_test_scene(scene: &SceneIr, rel_x: f64, rel_y: f64) -> Option<HitBuck
             scene
                 .hit_buckets
                 .iter()
-                .min_by(|a, b| {
+                .enumerate()
+                .min_by(|(_, a), (_, b)| {
                     let da = (a.x.unwrap_or(0.0) - rel_x).hypot(a.y.unwrap_or(0.0) - rel_y);
                     let db = (b.x.unwrap_or(0.0) - rel_x).hypot(b.y.unwrap_or(0.0) - rel_y);
                     da.total_cmp(&db)
                 })
-                .cloned()
+                .map(|(i, _)| i)
         }
     }
 }
 
+/// Pointer hit-testing on a compiled [`SceneIr`], returning a cloned [`HitBucket`].
+/// Uses `O(log N)` binary search for sorted Cartesian axes and linear scan for polar modes.
+pub fn hit_test_scene(scene: &SceneIr, rel_x: f64, rel_y: f64) -> Option<HitBucket> {
+    hit_test_scene_index(scene, rel_x, rel_y).map(|i| scene.hit_buckets[i].clone())
+}
+
 #[inline]
-fn bucket_total(b: &HitBucket) -> f64 {
-    b.rows
-        .iter()
-        .map(|r| if r.raw.is_finite() { r.raw } else { 0.0 })
-        .sum()
+fn bucket_summary(b: &HitBucket) -> Option<f64> {
+    b.summary_value()
 }
 
 /// Computes rich tooltip analytics (rank, % delta vs prev, % share, vs average) for any hovered
@@ -163,49 +158,69 @@ pub fn compute_tooltip_analytics(scene: &SceneIr, bucket: &HitBucket) -> Tooltip
     let count = scene.hit_buckets.len();
     let has_stats = scene.stats.bucket_totals.len() == count && count > 0;
 
-    let (cur_total, sum_abs, sum_signed, rank, prev_total) = if has_stats {
-        let idx = bucket.index;
-        let cur = scene
-            .stats
-            .bucket_totals
-            .get(idx)
-            .copied()
-            .unwrap_or_else(|| bucket_total(bucket));
-        let prev = if idx > 0 {
-            scene.stats.bucket_totals.get(idx - 1).copied()
-        } else {
-            None
-        };
-        let threshold = cur + 1e-9;
-        let higher = scene
-            .stats
-            .sorted_desc_totals
-            .partition_point(|&v| v > threshold);
-        (
-            cur,
-            scene.stats.sum_abs,
-            scene.stats.sum_signed,
-            higher + 1,
-            prev,
-        )
+    let slot = if scene
+        .hit_buckets
+        .get(bucket.index)
+        .is_some_and(|b| b.index == bucket.index)
+    {
+        Some(bucket.index)
     } else {
-        let cur = bucket_total(bucket);
+        scene
+            .hit_buckets
+            .iter()
+            .position(|b| b.index == bucket.index)
+    };
+
+    let (cur_total, sum_abs, sum_signed, rank, prev_total) = if has_stats {
+        let cur_opt = slot
+            .and_then(|i| scene.stats.bucket_totals.get(i).copied())
+            .filter(|v| v.is_finite())
+            .or_else(|| bucket_summary(bucket));
+        let cur = cur_opt.unwrap_or(0.0);
+        let prev = slot.and_then(|i| {
+            if i > 0 {
+                scene
+                    .stats
+                    .bucket_totals
+                    .get(i - 1)
+                    .copied()
+                    .filter(|v| v.is_finite())
+            } else {
+                None
+            }
+        });
+        let rank = if cur_opt.is_some() {
+            let threshold = cur + 1e-9;
+            scene
+                .stats
+                .sorted_desc_totals
+                .partition_point(|&v| v > threshold)
+                + 1
+        } else {
+            scene.stats.sorted_desc_totals.len().max(1)
+        };
+        (cur, scene.stats.sum_abs, scene.stats.sum_signed, rank, prev)
+    } else {
+        let cur_opt = bucket_summary(bucket);
+        let cur = cur_opt.unwrap_or(0.0);
         let mut s_abs = 0.0_f64;
         let mut s_signed = 0.0_f64;
         let mut higher = 0usize;
         let mut prev: Option<f64> = None;
         let mut last: Option<f64> = None;
         for b in &scene.hit_buckets {
-            let t = bucket_total(b);
+            let t_opt = bucket_summary(b);
             if b.index == bucket.index {
                 prev = last;
             }
-            s_abs += t.abs();
-            s_signed += t;
-            if t > cur && (t - cur).abs() >= 1e-9 {
-                higher += 1;
+            if let Some(t) = t_opt {
+                s_abs += t.abs();
+                s_signed += t;
+                if cur_opt.is_some() && t > cur && (t - cur).abs() >= 1e-9 {
+                    higher += 1;
+                }
             }
-            last = Some(t);
+            last = t_opt;
         }
         (cur, s_abs, s_signed, higher + 1, prev)
     };
@@ -257,6 +272,8 @@ pub fn compute_tooltip_analytics(scene: &SceneIr, bucket: &HitBucket) -> Tooltip
 }
 
 /// Computes idle peak/slice leader-line callout arrow geometry, formatted with `scene.format_value`.
+/// Skips buckets where neither `primary_value` nor any row is finite (so all-`NaN` buckets never
+/// beat negative buckets).
 pub fn compute_peak_callout(scene: &SceneIr) -> Option<PeakCallout> {
     if scene.hit_buckets.is_empty() {
         return None;
@@ -267,14 +284,15 @@ pub fn compute_peak_callout(scene: &SceneIr) -> Option<PeakCallout> {
         scene
             .hit_buckets
             .iter()
-            .map(|b| bucket_total(b).abs())
+            .filter_map(|b| bucket_summary(b).map(f64::abs))
             .sum()
     };
-    let best = scene
+    let (best, best_val) = scene
         .hit_buckets
         .iter()
-        .max_by(|a, b| bucket_total(a).total_cmp(&bucket_total(b)))?;
-    let best_val = bucket_total(best);
+        .filter_map(|b| bucket_summary(b).map(|v| (b, v)))
+        .max_by(|(_, va), (_, vb)| va.total_cmp(vb))?;
+
     let color = best
         .rows
         .first()
@@ -289,6 +307,7 @@ pub fn compute_peak_callout(scene: &SceneIr) -> Option<PeakCallout> {
                 .rows
                 .iter()
                 .filter_map(|r| r.py)
+                .filter(|v| v.is_finite())
                 .fold(f64::INFINITY, f64::min);
             let ay = if ay.is_finite() {
                 ay
@@ -362,5 +381,114 @@ pub fn compute_peak_callout(scene: &SceneIr) -> Option<PeakCallout> {
             })
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::scene::ir::{PlotBox, SceneStats, TooltipRow};
+
+    fn make_row(name: &str, raw: f64, py: Option<f64>) -> TooltipRow {
+        TooltipRow {
+            name: Arc::from(name),
+            color: Arc::from("#6366f1"),
+            raw,
+            value: None,
+            px: None,
+            py,
+        }
+    }
+
+    #[test]
+    fn peak_callout_skips_all_nan_buckets_even_with_negative_values() {
+        let scene = SceneIr {
+            width: 400.0,
+            height: 200.0,
+            plot_box: PlotBox {
+                x: 40.0,
+                y: 20.0,
+                w: 320.0,
+                h: 150.0,
+            },
+            ops: Vec::new(),
+            gradients: Vec::new(),
+            hit_buckets: vec![
+                HitBucket {
+                    index: 0,
+                    label: "NaN".into(),
+                    x: Some(80.0),
+                    y: None,
+                    in_r: None,
+                    out_r: None,
+                    start_deg: None,
+                    end_deg: None,
+                    primary_value: None,
+                    rows: vec![make_row("s", f64::NAN, None)],
+                },
+                HitBucket {
+                    index: 1,
+                    label: "Neg".into(),
+                    x: Some(200.0),
+                    y: None,
+                    in_r: None,
+                    out_r: None,
+                    start_deg: None,
+                    end_deg: None,
+                    primary_value: None,
+                    rows: vec![make_row("s", -12.0, Some(100.0))],
+                },
+            ],
+            hit_mode: HitMode::CartesianX,
+            stats: SceneStats::default(),
+            formatter: None,
+            clip_marks: false,
+        }
+        .finalize_stats();
+
+        let callout = compute_peak_callout(&scene).expect("should select Neg");
+        assert!(callout.text.contains("Neg"), "got {}", callout.text);
+        assert!(scene.stats.bucket_totals[0].is_nan());
+        assert_eq!(scene.stats.sorted_desc_totals, vec![-12.0]);
+    }
+
+    #[test]
+    fn polar_ring_hit_test_respects_center_and_semi_circle_empty_half() {
+        let scene = SceneIr {
+            width: 300.0,
+            height: 200.0,
+            plot_box: PlotBox {
+                x: 50.0,
+                y: 20.0,
+                w: 200.0,
+                h: 200.0,
+            },
+            ops: Vec::new(),
+            gradients: Vec::new(),
+            hit_buckets: vec![HitBucket {
+                index: 0,
+                label: "CPU".into(),
+                x: None,
+                y: None,
+                in_r: Some(40.0),
+                out_r: Some(80.0),
+                start_deg: Some(270.0),
+                end_deg: Some(450.0),
+                primary_value: None,
+                rows: vec![make_row("CPU", 75.0, None)],
+            }],
+            hit_mode: HitMode::PolarRing,
+            stats: SceneStats::default(),
+            formatter: None,
+            clip_marks: false,
+        }
+        .finalize_stats();
+
+        // Center of plot_box is (150, 120). Top (12 o'clock) at r=60 is (150, 60).
+        assert_eq!(hit_test_scene_index(&scene, 150.0, 60.0), Some(0));
+        // Below center in empty lower half of semi-circle returns None.
+        assert_eq!(hit_test_scene_index(&scene, 150.0, 180.0), None);
     }
 }

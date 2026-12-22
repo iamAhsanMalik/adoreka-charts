@@ -4,10 +4,12 @@
 use std::sync::Arc;
 
 use crate::data::YAxisSide;
-use crate::math::{push_f64_2, rounded_bar_path};
+use crate::math::{rect_path, rounded_bar_path};
 
-use super::{CartesianCtx, fmt_val};
-use crate::scene::{HitBucket, Paint, SceneOp, TextAlign, TextKind, TooltipRow, palette_color};
+use super::super::{
+    HitBucket, Paint, SceneOp, TextAlign, TextKind, TooltipRow, format_opt, palette_color,
+};
+use super::prepare::CartesianCtx;
 
 pub(super) fn render_bars(
     ctx: &CartesianCtx<'_>,
@@ -31,7 +33,7 @@ pub(super) fn render_bars(
     };
 
     if ctx.is_diverging {
-        if let Some((s_name, _, _, _)) = ctx.visible.first() {
+        if let Some(s) = ctx.visible.first() {
             let bar_w = (slot_w * 0.56).clamp(3.0, 38.0);
             let pos_col: Arc<str> = Arc::from(palette_color(&ctx.cfg.palette, 0));
             let neg_col: Arc<str> = Arc::from(palette_color(&ctx.cfg.palette, 3));
@@ -46,14 +48,21 @@ pub(super) fn render_bars(
                 } else {
                     Arc::clone(&neg_col)
                 };
-                ops.push(SceneOp::Path {
-                    d: rounded_bar_path(x, if v >= 0.0 { y_val } else { zero_y }, bar_w, bh, 5.0),
-                    fill: Paint::Color(col_arc.to_string()),
-                    fill_opacity: 1.0,
-                    stroke: Paint::None,
-                    stroke_width: 0.0,
-                });
-                let txt = format!("{}{}", if v > 0.0 { "+" } else { "" }, fmt_val(ctx.cfg, v));
+                let d = rounded_bar_path(x, if v >= 0.0 { y_val } else { zero_y }, bar_w, bh, 5.0);
+                if !d.is_empty() {
+                    ops.push(SceneOp::Path {
+                        d,
+                        fill: Paint::Color(col_arc.to_string()),
+                        fill_opacity: 1.0,
+                        stroke: Paint::None,
+                        stroke_width: 0.0,
+                    });
+                }
+                let txt = format!(
+                    "{}{}",
+                    if v > 0.0 { "+" } else { "" },
+                    format_opt(ctx.cfg.y_formatter.as_ref(), v)
+                );
                 if ctx.cfg.show_labels {
                     ops.push(SceneOp::Text {
                         x: ctx.x_at(i),
@@ -68,7 +77,7 @@ pub(super) fn render_bars(
                     });
                 }
                 bucket.rows.push(TooltipRow {
-                    name: Arc::clone(s_name),
+                    name: Arc::clone(&s.name),
                     color: col_arc,
                     raw: v,
                     value: Some(txt),
@@ -95,7 +104,7 @@ pub(super) fn render_bars(
                     v.is_finite() && v < 0.0
                 })
             };
-            for (si, (s_name, s_color, _, _)) in ctx.visible.iter().enumerate() {
+            for (si, s) in ctx.visible.iter().enumerate() {
                 let raw_v = ctx.value_at(si, i);
                 let v = if !raw_v.is_finite() {
                     0.0
@@ -129,18 +138,18 @@ pub(super) fn render_bars(
                     };
                     (path_d, y_bot)
                 };
-                if v.abs() > 1e-12 {
+                if v.abs() > 1e-12 && !d.is_empty() {
                     ops.push(SceneOp::Path {
                         d,
-                        fill: Paint::Color(s_color.to_string()),
+                        fill: Paint::Color(s.color.to_string()),
                         fill_opacity: 1.0,
                         stroke: Paint::None,
                         stroke_width: 0.0,
                     });
                 }
                 bucket.rows.push(TooltipRow {
-                    name: Arc::clone(s_name),
-                    color: Arc::clone(s_color),
+                    name: Arc::clone(&s.name),
+                    color: Arc::clone(&s.color),
                     raw: v,
                     value: ctx.cfg.y_formatter.as_ref().map(|f| f.format(v)),
                     px: Some(ctx.x_at(i)),
@@ -151,7 +160,7 @@ pub(super) fn render_bars(
                 ops.push(SceneOp::Text {
                     x: ctx.x_at(i),
                     y: (ctx.y_at(pos_acc) - 6.0).max(ctx.pad_t + 10.0),
-                    text: fmt_val(ctx.cfg, pos_acc),
+                    text: format_opt(ctx.cfg.y_formatter.as_ref(), pos_acc),
                     align: TextAlign::Middle,
                     kind: TextKind::Value,
                 });
@@ -160,7 +169,7 @@ pub(super) fn render_bars(
                 ops.push(SceneOp::Text {
                     x: ctx.x_at(i),
                     y: (ctx.y_at(neg_acc) + 13.0).min(ctx.pad_t + ctx.plot_h - 4.0),
-                    text: fmt_val(ctx.cfg, neg_acc),
+                    text: format_opt(ctx.cfg.y_formatter.as_ref(), neg_acc),
                     align: TextAlign::Middle,
                     kind: TextKind::Value,
                 });
@@ -174,29 +183,33 @@ pub(super) fn render_bars(
         let actual_group_w = bar_w * (sc as f64) + gap * (sc - 1) as f64;
         for (i, bucket) in hit_buckets.iter_mut().enumerate().take(ctx.n) {
             let start_x = ctx.x_at(i) - actual_group_w * 0.5;
-            for (si, (s_name, s_color, _, side)) in ctx.visible.iter().enumerate() {
+            for (si, s) in ctx.visible.iter().enumerate() {
+                let side = s.y_axis;
                 let raw_v = ctx.value_at(si, i);
                 let v = if raw_v.is_finite() { raw_v } else { 0.0 };
                 let x = start_x + (si as f64) * (bar_w + gap);
-                let y = ctx.y_at_side(*side, v);
-                let z_y = if *side == YAxisSide::Right {
+                let y = ctx.y_at_side(side, v);
+                let z_y = if side == YAxisSide::Right {
                     zero_y2
                 } else {
                     zero_y
                 };
-                let log_s = if *side == YAxisSide::Right {
+                let log_s = if side == YAxisSide::Right {
                     ctx.is_log_y2
                 } else {
                     ctx.is_log_y
                 };
                 let bar_y = if v >= 0.0 || log_s { y } else { z_y };
-                ops.push(SceneOp::Path {
-                    d: rounded_bar_path(x, bar_y, bar_w, z_y - y, 5.0),
-                    fill: Paint::Color(s_color.to_string()),
-                    fill_opacity: 1.0,
-                    stroke: Paint::None,
-                    stroke_width: 0.0,
-                });
+                let d = rounded_bar_path(x, bar_y, bar_w, z_y - y, 5.0);
+                if !d.is_empty() {
+                    ops.push(SceneOp::Path {
+                        d,
+                        fill: Paint::Color(s.color.to_string()),
+                        fill_opacity: 1.0,
+                        stroke: Paint::None,
+                        stroke_width: 0.0,
+                    });
+                }
                 if ctx.cfg.show_labels {
                     let ly = if v >= 0.0 || log_s {
                         (y - 6.0).max(ctx.pad_t + 10.0)
@@ -206,36 +219,20 @@ pub(super) fn render_bars(
                     ops.push(SceneOp::Text {
                         x: x + bar_w * 0.5,
                         y: ly,
-                        text: ctx.fmt_for_side(*side, v),
+                        text: ctx.fmt_for_side(side, v),
                         align: TextAlign::Middle,
                         kind: TextKind::Value,
                     });
                 }
                 bucket.rows.push(TooltipRow {
-                    name: Arc::clone(s_name),
-                    color: Arc::clone(s_color),
+                    name: Arc::clone(&s.name),
+                    color: Arc::clone(&s.color),
                     raw: v,
-                    value: ctx.custom_for_side(*side, v),
+                    value: ctx.custom_for_side(side, v),
                     px: Some(x + bar_w * 0.5),
                     py: Some(y),
                 });
             }
         }
     }
-}
-
-fn rect_path(x: f64, y_top: f64, bar_w: f64, y_bot: f64) -> String {
-    let mut rect_d = String::with_capacity(48);
-    rect_d.push('M');
-    push_f64_2(&mut rect_d, x);
-    rect_d.push(' ');
-    push_f64_2(&mut rect_d, y_top);
-    rect_d.push_str(" H");
-    push_f64_2(&mut rect_d, x + bar_w);
-    rect_d.push_str(" V");
-    push_f64_2(&mut rect_d, y_bot);
-    rect_d.push_str(" H");
-    push_f64_2(&mut rect_d, x);
-    rect_d.push_str(" Z");
-    rect_d
 }

@@ -7,15 +7,12 @@ use crate::math::{donut_arc_path, push_f64_2};
 
 use super::{
     HitBucket, HitMode, Paint, PlotBox, SceneConfig, SceneIr, SceneOp, SceneStats, TextAlign,
-    TextKind, TooltipRow, VisibleSeries, empty_scene, format_compact_number, palette_color,
+    TextKind, TooltipRow, VisibleSeries, empty_scene, format_opt, palette_color,
 };
 
 #[inline]
-fn fmt_val(cfg: &SceneConfig, v: f64) -> String {
-    match &cfg.y_formatter {
-        Some(f) => f.format(v),
-        None => format_compact_number(v),
-    }
+fn sanitize_non_neg(v: f64) -> f64 {
+    if v.is_finite() { v.max(0.0) } else { 0.0 }
 }
 
 pub(crate) fn build_pie_donut_scene(
@@ -24,51 +21,78 @@ pub(crate) fn build_pie_donut_scene(
     h: f64,
     cfg: &SceneConfig,
 ) -> SceneIr {
-    let Some((_, _, pts, _)) = visible.first() else {
+    let Some(s) = visible.first() else {
         return empty_scene(w, h, HitMode::PolarSlice);
     };
-    let mut ops = Vec::with_capacity(pts.len() + 2);
-    let mut hit_buckets = Vec::with_capacity(pts.len());
+    let n = s.source.len();
+    if n == 0 {
+        return empty_scene(w, h, HitMode::PolarSlice);
+    }
+
+    let mut ops = Vec::with_capacity(n + 2);
+    let mut hit_buckets = Vec::with_capacity(n);
     let cx = w * 0.5;
     let cy = h * 0.5;
     let out_r = (w.min(h) * 0.5 - 24.0).max(24.0);
+    let inner_ratio = if cfg.inner_radius.is_finite() {
+        cfg.inner_radius.clamp(0.25, 0.85)
+    } else {
+        0.62
+    };
     let in_r = if cfg.kind == ChartKind::Donut {
-        out_r * cfg.inner_radius.clamp(0.25, 0.85)
+        out_r * inner_ratio
     } else {
         0.0
     };
-    let total: f64 = pts.iter().map(|p| p.value.max(0.0)).sum::<f64>().max(1e-9);
+
+    let total: f64 = (0..n)
+        .map(|i| sanitize_non_neg(s.source.value_at(i)))
+        .sum::<f64>()
+        .max(1e-9);
     let mut angle = -90.0_f64;
 
-    for (i, p) in pts.iter().enumerate() {
-        let v = p.value.max(0.0);
+    for i in 0..n {
+        let v = sanitize_non_neg(s.source.value_at(i));
         let sweep = (v / total) * 360.0;
-        let color = p
-            .color
-            .clone()
+        let color = s
+            .source
+            .point_color(i)
+            .map(str::to_string)
             .unwrap_or_else(|| palette_color(&cfg.palette, i));
         let col_arc: Arc<str> = Arc::from(color.as_str());
-        ops.push(SceneOp::Path {
-            d: donut_arc_path(cx, cy, in_r, out_r, angle + 90.0, angle + sweep + 90.0),
-            fill: Paint::Color(color),
-            fill_opacity: 1.0,
-            stroke: Paint::Surface,
-            stroke_width: 2.0,
-        });
+        let label = s.source.label_str(i).into_owned();
+
+        if sweep > 0.0 {
+            let d = donut_arc_path(cx, cy, in_r, out_r, angle + 90.0, angle + sweep + 90.0);
+            if !d.is_empty() {
+                ops.push(SceneOp::Path {
+                    d,
+                    fill: Paint::Color(color),
+                    fill_opacity: 1.0,
+                    stroke: Paint::Surface,
+                    stroke_width: 2.0,
+                });
+            }
+        }
         hit_buckets.push(HitBucket {
             index: i,
-            label: p.label.clone(),
+            label,
             x: None,
             y: None,
             in_r: Some(in_r),
             out_r: Some(out_r),
             start_deg: Some(angle),
             end_deg: Some(angle + sweep),
+            primary_value: Some(v),
             rows: vec![TooltipRow {
-                name: Arc::from(p.label.as_str()),
+                name: Arc::clone(&s.name),
                 color: col_arc,
                 raw: v,
-                value: Some(format!("{} ({:.1}%)", fmt_val(cfg, v), (v / total) * 100.0)),
+                value: Some(format!(
+                    "{} ({:.1}%)",
+                    format_opt(cfg.y_formatter.as_ref(), v),
+                    (v / total) * 100.0
+                )),
                 px: None,
                 py: None,
             }],
@@ -120,23 +144,22 @@ pub(crate) fn build_radar_scene(
     h: f64,
     cfg: &SceneConfig,
 ) -> SceneIr {
-    let axes: Vec<&str> = visible
-        .iter()
-        .find(|(_, _, pts, _)| !pts.is_empty())
-        .map(|(_, _, pts, _)| pts.iter().map(|p| p.label.as_str()).collect())
-        .unwrap_or_default();
-    if visible.is_empty() || axes.is_empty() {
+    let Some(axis_series) = visible.iter().find(|s| !s.source.is_empty()) else {
+        return empty_scene(w, h, HitMode::PolarRadar);
+    };
+    let n = axis_series.source.len();
+    if visible.is_empty() || n < 3 {
         return empty_scene(w, h, HitMode::PolarRadar);
     }
 
-    let n = axes.len().max(3);
     let cx = w * 0.5;
     let cy = h * 0.5;
     let r = (w.min(h) * 0.5 - 34.0).max(24.0);
-    let max_v = visible
+    let max_pos = visible
         .iter()
-        .flat_map(|(_, _, pts, _)| pts.iter().map(|p| p.value))
-        .fold(10.0_f64, f64::max);
+        .flat_map(|s| (0..s.source.len()).map(|i| sanitize_non_neg(s.source.value_at(i))))
+        .fold(0.0_f64, f64::max);
+    let max_v = if max_pos > 0.0 { max_pos } else { 1.0 };
 
     let angles: Vec<(f64, f64)> = (0..n)
         .map(|i| {
@@ -148,51 +171,57 @@ pub(crate) fn build_radar_scene(
     let mut ops = Vec::with_capacity(4 + n * 2 + visible.len());
     let mut hit_buckets = Vec::with_capacity(n);
 
-    for level in 1..=4 {
-        let lr = r * (level as f64 / 4.0);
-        let mut poly = String::with_capacity(n * 18 + 2);
-        for (i, &(sa, ca)) in angles.iter().enumerate() {
-            poly.push_str(if i == 0 { "M" } else { " L" });
-            push_f64_2(&mut poly, cx + lr * ca);
-            poly.push(' ');
-            push_f64_2(&mut poly, cy + lr * sa);
+    if cfg.show_grid {
+        for level in 1..=4 {
+            let lr = r * (level as f64 / 4.0);
+            let mut poly = String::with_capacity(n * 18 + 2);
+            for (i, &(sa, ca)) in angles.iter().enumerate() {
+                poly.push_str(if i == 0 { "M" } else { " L" });
+                push_f64_2(&mut poly, cx + lr * ca);
+                poly.push(' ');
+                push_f64_2(&mut poly, cy + lr * sa);
+            }
+            poly.push_str(" Z");
+            ops.push(SceneOp::Path {
+                d: poly,
+                fill: Paint::None,
+                fill_opacity: 1.0,
+                stroke: Paint::Grid,
+                stroke_width: 1.0,
+            });
         }
-        poly.push_str(" Z");
-        ops.push(SceneOp::Path {
-            d: poly,
-            fill: Paint::None,
-            fill_opacity: 1.0,
-            stroke: Paint::Grid,
-            stroke_width: 1.0,
-        });
     }
 
-    for (i, &label) in axes.iter().enumerate() {
-        let (sa, ca) = angles[i];
+    for (i, &(sa, ca)) in angles.iter().enumerate() {
+        let label = axis_series.source.label_str(i).into_owned();
         let ex = cx + r * ca;
         let ey = cy + r * sa;
-        ops.push(SceneOp::Line {
-            x1: cx,
-            y1: cy,
-            x2: ex,
-            y2: ey,
-            stroke: Paint::Grid,
-            stroke_width: 1.0,
-            dashed: false,
-        });
-        ops.push(SceneOp::Text {
-            x: cx + (r + 16.0) * ca,
-            y: cy + (r + 16.0) * sa + 4.0,
-            text: label.to_string(),
-            align: TextAlign::Middle,
-            kind: TextKind::Axis,
-        });
+        if cfg.show_grid {
+            ops.push(SceneOp::Line {
+                x1: cx,
+                y1: cy,
+                x2: ex,
+                y2: ey,
+                stroke: Paint::Grid,
+                stroke_width: 1.0,
+                dashed: false,
+            });
+        }
+        if cfg.show_axes {
+            ops.push(SceneOp::Text {
+                x: cx + (r + 16.0) * ca,
+                y: cy + (r + 16.0) * sa + 4.0,
+                text: label.clone(),
+                align: TextAlign::Middle,
+                kind: TextKind::Axis,
+            });
+        }
         let mut rows = Vec::with_capacity(visible.len());
-        for (name, color, pts, _) in visible {
-            let val = pts.get(i).map(|p| p.value).unwrap_or(0.0);
+        for s in visible {
+            let val = sanitize_non_neg(s.source.value_at(i));
             rows.push(TooltipRow {
-                name: Arc::clone(name),
-                color: Arc::clone(color),
+                name: Arc::clone(&s.name),
+                color: Arc::clone(&s.color),
                 raw: val,
                 value: cfg.y_formatter.as_ref().map(|f| f.format(val)),
                 px: None,
@@ -201,21 +230,22 @@ pub(crate) fn build_radar_scene(
         }
         hit_buckets.push(HitBucket {
             index: i,
-            label: label.to_string(),
+            label,
             x: Some(ex),
             y: Some(ey),
             in_r: None,
             out_r: None,
             start_deg: None,
             end_deg: None,
+            primary_value: None,
             rows,
         });
     }
 
-    for (_, color, pts, _) in visible {
+    for s in visible {
         let mut poly = String::with_capacity(n * 18 + 2);
         for (i, &(sa, ca)) in angles.iter().enumerate() {
-            let val = pts.get(i).map(|p| p.value).unwrap_or(0.0);
+            let val = sanitize_non_neg(s.source.value_at(i));
             let pr = (val / max_v).clamp(0.0, 1.0) * r;
             poly.push_str(if i == 0 { "M" } else { " L" });
             push_f64_2(&mut poly, cx + pr * ca);
@@ -223,13 +253,15 @@ pub(crate) fn build_radar_scene(
             push_f64_2(&mut poly, cy + pr * sa);
         }
         poly.push_str(" Z");
-        ops.push(SceneOp::Path {
-            d: poly,
-            fill: Paint::Color(color.to_string()),
-            fill_opacity: 0.22,
-            stroke: Paint::Color(color.to_string()),
-            stroke_width: 2.0,
-        });
+        if !poly.is_empty() {
+            ops.push(SceneOp::Path {
+                d: poly,
+                fill: Paint::Color(s.color.to_string()),
+                fill_opacity: 0.22,
+                stroke: Paint::Color(s.color.to_string()),
+                stroke_width: 2.0,
+            });
+        }
     }
 
     SceneIr {
@@ -257,79 +289,88 @@ pub(crate) fn build_radial_bar_scene(
     h: f64,
     cfg: &SceneConfig,
 ) -> SceneIr {
-    let Some((s_name, _, pts, _)) = visible.iter().find(|(_, _, p, _)| !p.is_empty()) else {
+    let Some(s) = visible.iter().find(|s| !s.source.is_empty()) else {
         return empty_scene(w, h, HitMode::PolarRing);
     };
+    let n = s.source.len();
     let cx = w * 0.5;
     let cy = if cfg.radial_semi { h * 0.78 } else { h * 0.5 };
     let outer_max = if cfg.radial_semi {
-        (w * 0.44).min(h * 0.68)
+        (w * 0.44).min(h * 0.68).max(20.0)
     } else {
-        (w.min(h) * 0.42).max(40.0)
+        (w.min(h) * 0.42).max(24.0)
     };
-    let max_v = pts
-        .iter()
-        .map(|p| {
-            if p.value.is_finite() {
-                p.value.max(0.0)
-            } else {
-                0.0
-            }
-        })
-        .fold(0.0_f64, f64::max)
-        .max(1.0);
-    let ring_count = pts.len().max(1);
-    let ring_band = (outer_max * 0.68) / ring_count as f64;
+    let max_pos = (0..n)
+        .map(|i| sanitize_non_neg(s.source.value_at(i)))
+        .fold(0.0_f64, f64::max);
+    let max_v = if max_pos > 0.0 { max_pos } else { 1.0 };
+
+    let ring_band = (outer_max * 0.68) / (n as f64);
     let gap = (ring_band * 0.22).min(6.0);
     let start_base = if cfg.radial_semi { 270.0 } else { 0.0 };
     let full_sweep = if cfg.radial_semi { 180.0 } else { 359.5 };
 
-    let mut ops = Vec::with_capacity(pts.len() * 2 + 2);
-    let mut hit_buckets = Vec::with_capacity(pts.len());
+    let mut ops = Vec::with_capacity(n * 2 + 2);
+    let mut hit_buckets = Vec::with_capacity(n);
 
-    for (i, p) in pts.iter().enumerate() {
-        let out_r = outer_max - (i as f64) * ring_band;
-        let in_r = (out_r - (ring_band - gap)).max(8.0);
-        let col = p
-            .color
-            .clone()
+    for i in 0..n {
+        let out_r = (outer_max - (i as f64) * ring_band).max(2.0);
+        let thickness = (ring_band - gap).max(1.0);
+        let in_r = (out_r - thickness).max(0.0).min((out_r - 1.0).max(0.0));
+        let col = s
+            .source
+            .point_color(i)
+            .map(str::to_string)
             .unwrap_or_else(|| palette_color(&cfg.palette, i));
         let col_arc: Arc<str> = Arc::from(col.as_str());
-        ops.push(SceneOp::Path {
-            d: donut_arc_path(cx, cy, in_r, out_r, start_base, start_base + full_sweep),
-            fill: Paint::Grid,
-            fill_opacity: 0.12,
-            stroke: Paint::None,
-            stroke_width: 0.0,
-        });
-        let v = if p.value.is_finite() {
-            p.value.max(0.0)
+        let label = s.source.label_str(i).into_owned();
+
+        let track_d = donut_arc_path(cx, cy, in_r, out_r, start_base, start_base + full_sweep);
+        if !track_d.is_empty() {
+            ops.push(SceneOp::Path {
+                d: track_d,
+                fill: Paint::Grid,
+                fill_opacity: 0.12,
+                stroke: Paint::None,
+                stroke_width: 0.0,
+            });
+        }
+
+        let v = sanitize_non_neg(s.source.value_at(i));
+        let sweep = if v > 0.0 {
+            ((v / max_v) * full_sweep).clamp(0.5, full_sweep)
         } else {
             0.0
         };
-        let sweep = ((v / max_v) * full_sweep).clamp(0.5, full_sweep);
-        ops.push(SceneOp::Path {
-            d: donut_arc_path(cx, cy, in_r, out_r, start_base, start_base + sweep),
-            fill: Paint::Color(col),
-            fill_opacity: 0.92,
-            stroke: Paint::None,
-            stroke_width: 0.0,
-        });
+        if sweep > 0.0 {
+            let val_d = donut_arc_path(cx, cy, in_r, out_r, start_base, start_base + sweep);
+            if !val_d.is_empty() {
+                ops.push(SceneOp::Path {
+                    d: val_d,
+                    fill: Paint::Color(col),
+                    fill_opacity: 0.92,
+                    stroke: Paint::None,
+                    stroke_width: 0.0,
+                });
+            }
+        }
+
         let mid_r = (in_r + out_r) * 0.5;
         let (ms, mc) = (start_base + sweep - 90.0).to_radians().sin_cos();
         let px = cx + mid_r * mc;
         let py = cy + mid_r * ms;
         hit_buckets.push(HitBucket {
             index: i,
-            label: p.label.clone(),
+            label,
             x: Some(px),
             y: Some(py),
             in_r: Some(in_r),
             out_r: Some(out_r),
             start_deg: Some(start_base),
             end_deg: Some(start_base + sweep),
+            primary_value: Some(v),
             rows: vec![TooltipRow {
-                name: Arc::clone(s_name),
+                name: Arc::clone(&s.name),
                 value: cfg.y_formatter.as_ref().map(|f| f.format(v)),
                 raw: v,
                 color: col_arc,
@@ -362,8 +403,8 @@ pub(crate) fn build_radial_bar_scene(
         width: w,
         height: h,
         plot_box: PlotBox {
-            x: cx,
-            y: cy,
+            x: cx - outer_max,
+            y: cy - outer_max,
             w: outer_max * 2.0,
             h: outer_max * 2.0,
         },
