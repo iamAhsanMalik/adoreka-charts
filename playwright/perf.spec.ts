@@ -113,7 +113,7 @@ test.describe("Browser Performance & Interaction Stress", () => {
     });
   });
 
-  test("runs Perf Lab scenarios (SVG + Canvas2D, 100K LTTB, 10-chart dashboard, live stream, remount, JSON/CSV)", async ({
+  test("runs Perf Lab scenarios (SVG + Canvas2D theme redraw, 100K LTTB, 10-chart dashboard, live stream, remount, JSON/CSV)", async ({
     page,
   }) => {
     const consoleErrors: string[] = [];
@@ -132,13 +132,39 @@ test.describe("Browser Performance & Interaction Stress", () => {
     await page.getByTestId("perf-run").click();
     await expect(page.getByTestId("perf-results-table")).toBeVisible();
 
-    // Scenario B: Explicit HTML5 Canvas2D renderer with keyboard tooltip check
+    // Scenario B: Explicit HTML5 Canvas2D renderer + dark/light theme redraw pixel verification
     await page.getByTestId("perf-renderer-canvas").click();
     await page.getByTestId("perf-run").click();
     const canvasEl = page.locator(
       '[data-perf-stage] canvas[data-chart-canvas][data-renderer="canvas"]'
     );
     await expect(canvasEl).toBeVisible();
+
+    const beforeDataUrl = await canvasEl.evaluate((el) =>
+      (el as HTMLCanvasElement).toDataURL()
+    );
+    expect(beforeDataUrl.length).toBeGreaterThan(1000);
+
+    await page.evaluate(() => {
+      const root = document.documentElement;
+      const cur = root.getAttribute("data-theme");
+      root.setAttribute("data-theme", cur === "light" ? "dark" : "light");
+      root.style.color = cur === "light" ? "#f8fafc" : "#0f172a";
+    });
+    await page.waitForTimeout(100);
+    const afterDataUrl = await canvasEl.evaluate((el) =>
+      (el as HTMLCanvasElement).toDataURL()
+    );
+    expect(afterDataUrl).not.toBe(beforeDataUrl);
+
+    // Restore original theme attribute
+    await page.evaluate(() => {
+      const root = document.documentElement;
+      const cur = root.getAttribute("data-theme");
+      root.setAttribute("data-theme", cur === "light" ? "dark" : "light");
+      root.style.color = "";
+    });
+
     await canvasEl.focus();
     await page.keyboard.press("ArrowRight");
     await expect(

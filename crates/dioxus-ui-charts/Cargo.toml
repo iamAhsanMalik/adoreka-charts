@@ -3,6 +3,7 @@ name = "dioxus-ui-charts"
 description = "Headless, accessible SVG & HTML5 Canvas2D charts and 3D WorldMap compound primitives for Dioxus 0.8 (Web, Desktop, Mobile & Blitz)."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
@@ -40,6 +41,10 @@ web-sys = { version = "0.3", features = [
     "Document",
     "Element",
     "HtmlCanvasElement",
+    "MediaQueryList",
+    "MutationObserver",
+    "MutationObserverInit",
+    "Node",
     "Path2d",
     "Window",
 ] }
