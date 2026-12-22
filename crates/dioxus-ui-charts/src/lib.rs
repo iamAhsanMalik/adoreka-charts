@@ -1,32 +1,65 @@
-//! Strictly headless, accessible SVG charts and 177-country 3D WorldMap
-//! compound primitives for **Dioxus `0.8.0-alpha.4`** (Web, Desktop, Mobile, SSR & Blitz).
+//! Headless, accessible **SVG + HTML5 Canvas2D** charting primitives and a **177-country**
+//! 3D Orthographic Globe & Flat `WorldMap` for Dioxus 0.8 (Web, Desktop, Mobile, SSR & Blitz).
 //!
-//! Zero opinionated CSS — style via `data-*` attributes or your own design system.
+//! # Quick Start
+//!
+//! ```rust
+//! use dioxus::prelude::*;
+//! use dioxus_ui_charts::prelude::*;
+//!
+//! #[component]
+//! fn RevenueChart() -> Element {
+//!     let series = vec![ChartSeries::new(
+//!         "MRR",
+//!         vec![
+//!             DataPoint::new("Jan", 120.0),
+//!             DataPoint::new("Feb", 185.0),
+//!             DataPoint::new("Mar", 240.0),
+//!         ],
+//!     )];
+//!
+//!     rsx! {
+//!         chart::Root {
+//!             kind: ChartKind::Area,
+//!             renderer: RendererMode::Auto,
+//!             series,
+//!             y_formatter: Some(ValueFormatter::new(|v| format!("${v:.0}"))),
+//!             reference_lines: vec![ReferenceLine::new(200.0).with_label("Target")],
+//!             chart::Header {
+//!                 chart::Title { "Monthly Recurring Revenue" }
+//!                 chart::Legend {}
+//!             }
+//!             chart::Canvas {}
+//!             chart::Tooltip {}
+//!         }
+//!     }
+//! }
+//! ```
 
 pub mod chart;
-
 #[cfg(feature = "world-map")]
 pub mod world_map;
 
 pub use adoreka_charts as core;
 
 pub mod prelude {
-    pub use crate::chart::{self, ChartContext, HoverState, use_chart};
+    pub use crate::chart::{self, ChartContext, ChartSyncContext, HoverState, use_chart};
     #[cfg(feature = "world-map")]
     pub use crate::world_map::{
         self, CountryClickEvent, InspectorPlacement, MapClickEvent, WorldMapContext, use_world_map,
     };
+    pub use adoreka_charts::data::*;
+    pub use adoreka_charts::scene::{
+        HitBucket, HitMode, LinearGradientDef, Paint, PeakCallout, PlotBox, ReferenceBand,
+        ReferenceLine, Scale, ScaleDomain, SceneConfig, SceneIr, SceneOp, SceneStats, TextAlign,
+        TextKind, TooltipAnalytics, TooltipRow, ValueFormatter, XScaleKind, YScaleKind,
+        format_compact_number, format_timestamp_ms, parse_timestamp_ms,
+    };
     #[cfg(feature = "world-map")]
     pub use adoreka_charts::world_map::{
         COUNTRIES, Continent, CountryGeometry, CountryInfo, CountryMeta, GeoLocation, MapCamera,
-        MapProjection, MapRoute, MapTheme, PinnedCountryCallout, PlacedCallout, ProjectedCountry,
-        ProjectedRoute, ProjectedWorldScene, RouteMode, compass_direction, country_center,
-        country_meta, country_names, distance_km, distance_miles, distance_nautical_miles,
-        estimated_transit_hours, great_circle_arc, infer_continent, initial_bearing_deg,
-        iso2_to_flag, nearest_country, port_presets, resolve_country_info, unproject_point,
-    };
-    pub use adoreka_charts::{
-        Candle, ChartKind, ChartSeries, CurveKind, DataPoint, HitBucket, Paint, PeakCallout,
-        RendererMode, SceneIr, TooltipAnalytics, TooltipIndicator, TooltipMode, format_number,
+        MapProjection, MapRoute, MapTheme, PinnedCountryCallout, ProjectedCountry, ProjectedPoint,
+        ProjectedRoute, ProjectedWorldScene, RouteMode, distance_km, iso2_to_flag, nearest_country,
+        resolve_country_info, unproject_point,
     };
 }

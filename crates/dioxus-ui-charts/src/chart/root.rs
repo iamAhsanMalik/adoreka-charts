@@ -7,7 +7,7 @@ use std::rc::Rc;
 use adoreka_charts::{
     Candle, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE, ReferenceBand, ReferenceLine,
     RendererMode, ScaleDomain, SceneConfig, TooltipIndicator, TooltipMode, ValueFormatter,
-    YScaleKind, build_chart_scene,
+    XScaleKind, YScaleKind, build_chart_scene,
 };
 use dioxus::prelude::*;
 
@@ -41,7 +41,8 @@ pub fn SyncGroup(#[props(default = true)] enabled: ReadSignal<bool>, children: E
 ///
 /// Supports `RendererMode::Auto` (switches to HTML5 Canvas2D on `wasm32` at `canvas_threshold`),
 /// `RendererMode::Svg`, and `RendererMode::Canvas` (with automatic SVG fallback on SSR/Desktop/Blitz),
-/// plus `y_scale` (`Linear` / `Log`), explicit `y_domain`, custom `y_formatter`, `reference_lines`,
+/// plus `x_scale` (`Category` / `Linear` / `Time`), `x_domain`, `y_scale` (`Linear` / `Log`),
+/// exact `y_domain` with plot-box clipping, custom `y_formatter`, `reference_lines`,
 /// `reference_bands`, and `join_by_label`.
 #[component]
 pub fn Root(
@@ -64,6 +65,8 @@ pub fn Root(
     #[props(default)] center_sublabel: ReadSignal<String>,
     #[props(default = true)] radial_semi: ReadSignal<bool>,
     #[props(default)] max_points: ReadSignal<Option<usize>>,
+    #[props(default)] x_scale: ReadSignal<XScaleKind>,
+    #[props(default)] x_domain: ReadSignal<ScaleDomain>,
     #[props(default)] y_scale: ReadSignal<YScaleKind>,
     #[props(default)] y_domain: ReadSignal<ScaleDomain>,
     #[props(default)] y_formatter: ReadSignal<Option<ValueFormatter>>,
@@ -106,6 +109,8 @@ pub fn Root(
             radial_semi: *radial_semi.read(),
             max_points: *max_points.read(),
             palette: resolved_palette,
+            x_scale: *x_scale.read(),
+            x_domain: *x_domain.read(),
             y_scale: *y_scale.read(),
             y_domain: *y_domain.read(),
             y_formatter: y_formatter.read().clone(),

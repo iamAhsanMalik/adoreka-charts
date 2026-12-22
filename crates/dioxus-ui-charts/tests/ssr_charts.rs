@@ -1,12 +1,10 @@
 //! SSR integration tests for `dioxus-ui-charts` covering all 15 `ChartKind`s,
-//! `SyncGroup`, logarithmic scales, reference lines/bands, custom `ValueFormatter`,
-//! and (when `world-map` is enabled) `world_map::Root` + `Controls` + `Legend` + `CountryCard`.
+//! `prelude` exports (matching README quick-start), `SyncGroup`, `XScaleKind::Time`,
+//! logarithmic scales, exact `ScaleDomain::fixed` `<clipPath>`, reference lines/bands,
+//! custom `ValueFormatter`, and (when `world-map` is enabled) `world_map::Root` +
+//! `Controls` + `Legend` + `CountryCard`.
 
 use dioxus::prelude::*;
-use dioxus_ui_charts::core::{
-    Candle, ChartKind, ChartSeries, DataPoint, ReferenceBand, ReferenceLine, ScaleDomain,
-    ValueFormatter, YScaleKind,
-};
 use dioxus_ui_charts::prelude::*;
 
 fn sample_series() -> Vec<ChartSeries> {
@@ -96,6 +94,28 @@ fn LogOverlayHarness() -> Element {
     }
 }
 
+#[component]
+fn TimeSeriesHarness() -> Element {
+    let series = vec![ChartSeries::new(
+        "Active Users",
+        vec![
+            DataPoint::new("2026-01-01", 120.0),
+            DataPoint::new("2026-01-05", 240.0),
+            DataPoint::new("2026-01-15", 380.0),
+        ],
+    )];
+    rsx! {
+        chart::Root {
+            kind: ChartKind::Area,
+            x_scale: XScaleKind::Time,
+            y_domain: ScaleDomain::fixed(50.0, 350.0),
+            series,
+            chart::Canvas {}
+            chart::Tooltip {}
+        }
+    }
+}
+
 #[cfg(feature = "world-map")]
 #[component]
 fn WorldMapHarness() -> Element {
@@ -170,6 +190,18 @@ fn ssr_renders_log_scale_reference_overlays_and_custom_formatter() {
     assert!(html.contains("Target 200"));
     assert!(html.contains("Safe Zone"));
     assert!(html.contains("RM100"));
+    assert!(html.contains("<clipPath"));
+    assert!(!html.contains("NaN"));
+}
+
+#[test]
+fn ssr_renders_time_series_x_scale_with_plot_clipping() {
+    let mut dom = VirtualDom::new(TimeSeriesHarness);
+    dom.rebuild_in_place();
+    let html = dioxus_ssr::render(&dom);
+
+    assert!(html.contains("Jan "));
+    assert!(html.contains("<clipPath"));
     assert!(!html.contains("NaN"));
 }
 
