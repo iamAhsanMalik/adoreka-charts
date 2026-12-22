@@ -94,7 +94,10 @@ fn mix_color_with_alpha(color: &str, alpha: f64) -> String {
         }
     }
 
-    format!("color-mix(in srgb, {trimmed} {:.1}%, transparent)", a * 100.0)
+    format!(
+        "color-mix(in srgb, {trimmed} {:.1}%, transparent)",
+        a * 100.0
+    )
 }
 
 /// Resolves CSS `var(--token, fallback)` strings using computed styles on the target canvas.
@@ -1035,6 +1038,9 @@ mod tests {
             mix_color_with_alpha("red", 0.4),
             "color-mix(in srgb, red 40.0%, transparent)"
         );
-        assert_eq!(mix_color_with_alpha("oklch(0.65 0.2 260)", 1.0), "oklch(0.65 0.2 260)");
+        assert_eq!(
+            mix_color_with_alpha("oklch(0.65 0.2 260)", 1.0),
+            "oklch(0.65 0.2 260)"
+        );
     }
 }
