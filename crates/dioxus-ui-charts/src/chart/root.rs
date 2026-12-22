@@ -1,5 +1,5 @@
-//! `chart::Root` and `chart::SyncGroup` — owns reactive `use_memo` `Rc<SceneIr>` and hover state
-//! with zero render-time signal writes.
+//! `chart::Root` and `chart::SyncGroup` — owns reactive `use_memo` `Rc<SceneIr>`,
+//! hover state, and click-to-highlight selection with zero render-time signal writes.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -11,7 +11,7 @@ use adoreka_charts::{
 };
 use dioxus::prelude::*;
 
-use crate::chart::context::{ChartContext, ChartSyncContext, HoverState};
+use crate::chart::context::{ChartContext, ChartSelectEvent, ChartSyncContext, HoverState};
 
 /// Synchronizes hover highlights across multiple sibling `chart::Root` instances.
 #[component]
@@ -43,7 +43,7 @@ pub fn SyncGroup(#[props(default = true)] enabled: ReadSignal<bool>, children: E
 /// `RendererMode::Svg`, and `RendererMode::Canvas` (with automatic SVG fallback on SSR/Desktop/Blitz),
 /// plus `x_scale` (`Category` / `Linear` / `Time`), `x_domain`, `y_scale` (`Linear` / `Log`),
 /// exact `y_domain` with plot-box clipping, custom `y_formatter`, `reference_lines`,
-/// `reference_bands`, and `join_by_label`.
+/// `reference_bands`, `join_by_label`, and click-to-highlight `on_select`.
 #[component]
 pub fn Root(
     #[props(default)] kind: ReadSignal<ChartKind>,
@@ -73,6 +73,7 @@ pub fn Root(
     #[props(default)] reference_lines: ReadSignal<Vec<ReferenceLine>>,
     #[props(default)] reference_bands: ReadSignal<Vec<ReferenceBand>>,
     #[props(default = false)] join_by_label: ReadSignal<bool>,
+    #[props(default)] on_select: Option<EventHandler<ChartSelectEvent>>,
     #[props(default)] tooltip_mode: ReadSignal<TooltipMode>,
     #[props(default)] tooltip_indicator: ReadSignal<TooltipIndicator>,
     #[props(default = true)] show_tooltip_total: ReadSignal<bool>,
@@ -82,6 +83,7 @@ pub fn Root(
 ) -> Element {
     let hidden_series = use_signal(BTreeSet::<String>::new);
     let hover_state = use_signal(|| None::<HoverState>);
+    let selected_bucket = use_signal(|| None::<usize>);
     let sync = try_use_context::<ChartSyncContext>();
 
     let scene = use_memo(move || {
@@ -135,6 +137,8 @@ pub fn Root(
         series,
         hidden_series,
         hover_state,
+        selected_bucket,
+        on_select,
         tooltip_mode,
         tooltip_indicator,
         show_tooltip_total,
@@ -144,6 +148,7 @@ pub fn Root(
     });
 
     let renderer_label = ctx.active_renderer();
+    let has_selection = selected_bucket.read().is_some();
 
     rsx! {
         figure {
@@ -153,6 +158,7 @@ pub fn Root(
             "data-renderer": renderer_label,
             "data-curve": curve.read().as_str(),
             "data-tooltip-mode": tooltip_mode.read().as_str(),
+            "data-has-selection": if has_selection { "true" } else { "false" },
             {children}
         }
     }

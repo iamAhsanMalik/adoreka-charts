@@ -1,4 +1,5 @@
-//! Reactive `ChartContext`, `ChartSyncContext`, zero-clone `HoverState`, and `use_chart()` hook.
+//! Reactive `ChartContext`, `ChartSyncContext`, zero-clone `HoverState`,
+//! click-to-highlight selection (`ChartSelectEvent`), and `use_chart()` hook.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -9,7 +10,7 @@ use adoreka_charts::{
 };
 use dioxus::prelude::*;
 
-/// Zero-clone active pointer or keyboard hover snapshot (`Copy`, 32 bytes on stack).
+/// Zero-clone active pointer, keyboard, or pinned-selection hover snapshot (`Copy`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HoverState {
     /// Index into `SceneIr::hit_buckets`.
@@ -18,11 +19,22 @@ pub struct HoverState {
     pub client_x: f64,
     /// Pointer or projected anchor Y coordinate in viewport pixels.
     pub client_y: f64,
-    /// `true` when hover originated from a sibling chart inside `chart::SyncGroup`.
+    /// `true` when triggered from a sibling chart via `chart::SyncGroup`.
     pub is_synced: bool,
+    /// `true` when derived from a pinned click/keyboard selection rather than live pointer hover.
+    pub is_selected: bool,
 }
 
-/// Shared context provided by `chart::SyncGroup` to synchronize hover state across sibling charts.
+/// Event payload emitted when a user clicks or presses Enter/Space on a chart data bucket.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChartSelectEvent {
+    /// Selected bucket index in `SceneIr::hit_buckets`, or `None` when cleared.
+    pub bucket_idx: Option<usize>,
+    /// Category or timestamp label of the selected bucket, or `None` when cleared.
+    pub label: Option<String>,
+}
+
+/// Shared cross-chart hover synchronization state provided by `chart::SyncGroup`.
 #[derive(Clone, Copy)]
 pub struct ChartSyncContext {
     /// Shared active bucket label across sibling charts.
@@ -46,10 +58,14 @@ pub struct ChartContext {
     pub scene: Memo<Rc<SceneIr>>,
     /// Reactive series input signal.
     pub series: ReadSignal<Vec<ChartSeries>>,
-    /// Set of series names currently hidden via legend toggles.
+    /// Set of series names currently toggled off via `chart::Legend`.
     pub hidden_series: Signal<BTreeSet<String>>,
     /// Local pointer or keyboard hover state.
     pub hover_state: Signal<Option<HoverState>>,
+    /// Currently pinned/highlighted bucket index toggled by click or Enter/Space.
+    pub selected_bucket: Signal<Option<usize>>,
+    /// Optional callback emitted whenever `selected_bucket` changes.
+    pub on_select: Option<EventHandler<ChartSelectEvent>>,
     /// Active tooltip positioning mode (`Cursor`, `Pinned`, `Inline`, or `Off`).
     pub tooltip_mode: ReadSignal<TooltipMode>,
     /// Tooltip swatch indicator shape (`Dot`, `Line`, or `Dashed`).
@@ -92,15 +108,60 @@ impl ChartContext {
 
     /// Toggles series visibility while guaranteeing at least one series remains visible.
     pub fn toggle_series(&mut self, name: &str) {
-        let current_names: BTreeSet<String> =
-            self.series.read().iter().map(|s| s.name.clone()).collect();
+        let current_names: BTreeSet<String> = self
+            .series
+            .read()
+            .iter()
+            .map(|s| s.name.clone())
+            .collect();
         let mut hidden = self.hidden_series.write();
-        hidden.retain(|n| current_names.contains(n));
         if hidden.contains(name) {
             hidden.remove(name);
-        } else if current_names.len().saturating_sub(hidden.len()) > 1 {
-            hidden.insert(name.to_string());
+        } else {
+            let visible_count = current_names
+                .iter()
+                .filter(|n| !hidden.contains(*n))
+                .count();
+            if visible_count > 1 {
+                hidden.insert(name.to_string());
+            }
         }
+    }
+
+    /// Toggles selection of `idx` (clicking an already-selected bucket clears selection).
+    pub fn toggle_select_bucket(&mut self, idx: usize) {
+        let next = if *self.selected_bucket.peek() == Some(idx) {
+            None
+        } else {
+            Some(idx)
+        };
+        self.select_bucket(next);
+    }
+
+    /// Programmatically selects or clears a highlighted bucket and notifies `on_select`.
+    pub fn select_bucket(&mut self, next: Option<usize>) {
+        if *self.selected_bucket.peek() == next {
+            return;
+        }
+        self.selected_bucket.set(next);
+        if let Some(cb) = self.on_select {
+            let label = next.and_then(|i| {
+                self.scene
+                    .peek()
+                    .hit_buckets
+                    .get(i)
+                    .map(|b| b.label.clone())
+            });
+            cb.call(ChartSelectEvent {
+                bucket_idx: next,
+                label,
+            });
+        }
+    }
+
+    /// Clears any active bucket selection.
+    pub fn clear_selection(&mut self) {
+        self.select_bucket(None);
     }
 
     /// Updates local hover state and broadcasts the active bucket label to `SyncGroup` if enabled.
@@ -133,10 +194,23 @@ impl ChartContext {
         self.hover_state.set(next);
     }
 
-    /// Returns local hover state if active, otherwise resolves matching bucket index from `SyncGroup`.
+    /// Returns local hover state if active, otherwise falls back to pinned click selection,
+    /// and finally resolves a matching bucket index from `SyncGroup`.
     pub fn effective_hover(&self) -> Option<HoverState> {
         if let Some(local) = *self.hover_state.read() {
             return Some(local);
+        }
+        if let Some(sel_idx) = *self.selected_bucket.read() {
+            let scene = self.scene.read();
+            if let Some(bucket) = scene.hit_buckets.get(sel_idx) {
+                return Some(HoverState {
+                    bucket_idx: sel_idx,
+                    client_x: bucket.x.unwrap_or(scene.width * 0.5),
+                    client_y: bucket.y.unwrap_or(28.0),
+                    is_synced: false,
+                    is_selected: true,
+                });
+            }
         }
         let sync = self.sync?;
         if !*sync.enabled.read() {
@@ -152,10 +226,11 @@ impl ChartContext {
             client_x: bucket.x.unwrap_or(scene.width * 0.5),
             client_y: bucket.y.unwrap_or(28.0),
             is_synced: true,
+            is_selected: false,
         })
     }
 
-    /// Computes rank, share, and period-over-period delta analytics for the active hover bucket.
+    /// Computes live analytics (rank, % delta, % share, vs average) for the active hover bucket.
     pub fn tooltip_analytics(&self) -> Option<TooltipAnalytics> {
         let hover = self.effective_hover()?;
         let scene = self.scene.read();
@@ -164,7 +239,7 @@ impl ChartContext {
     }
 }
 
-/// Escape-hatch hook for custom tooltips, legends, or external controls inside `chart::Root`.
+/// Escape-hatch hook to read or control the nearest ancestor `chart::Root`.
 pub fn use_chart() -> ChartContext {
     use_context::<ChartContext>()
 }
