@@ -5,8 +5,9 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use adoreka_charts::{
-    Candle, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE, RendererMode, SceneConfig,
-    TooltipIndicator, TooltipMode, build_chart_scene,
+    Candle, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE, ReferenceBand, ReferenceLine,
+    RendererMode, ScaleDomain, SceneConfig, TooltipIndicator, TooltipMode, ValueFormatter,
+    YScaleKind, build_chart_scene,
 };
 use dioxus::prelude::*;
 
@@ -39,7 +40,9 @@ pub fn SyncGroup(#[props(default = true)] enabled: ReadSignal<bool>, children: E
 /// and keyboard navigation never recompute or deep-clone chart geometry.
 ///
 /// Supports `RendererMode::Auto` (switches to HTML5 Canvas2D on `wasm32` at `canvas_threshold`),
-/// `RendererMode::Svg`, and `RendererMode::Canvas` (with automatic SVG fallback on SSR/Desktop/Blitz).
+/// `RendererMode::Svg`, and `RendererMode::Canvas` (with automatic SVG fallback on SSR/Desktop/Blitz),
+/// plus `y_scale` (`Linear` / `Log`), explicit `y_domain`, custom `y_formatter`, `reference_lines`,
+/// `reference_bands`, and `join_by_label`.
 #[component]
 pub fn Root(
     #[props(default)] kind: ReadSignal<ChartKind>,
@@ -61,6 +64,12 @@ pub fn Root(
     #[props(default)] center_sublabel: ReadSignal<String>,
     #[props(default = true)] radial_semi: ReadSignal<bool>,
     #[props(default)] max_points: ReadSignal<Option<usize>>,
+    #[props(default)] y_scale: ReadSignal<YScaleKind>,
+    #[props(default)] y_domain: ReadSignal<ScaleDomain>,
+    #[props(default)] y_formatter: ReadSignal<Option<ValueFormatter>>,
+    #[props(default)] reference_lines: ReadSignal<Vec<ReferenceLine>>,
+    #[props(default)] reference_bands: ReadSignal<Vec<ReferenceBand>>,
+    #[props(default = false)] join_by_label: ReadSignal<bool>,
     #[props(default)] tooltip_mode: ReadSignal<TooltipMode>,
     #[props(default)] tooltip_indicator: ReadSignal<TooltipIndicator>,
     #[props(default = true)] show_tooltip_total: ReadSignal<bool>,
@@ -97,6 +106,12 @@ pub fn Root(
             radial_semi: *radial_semi.read(),
             max_points: *max_points.read(),
             palette: resolved_palette,
+            y_scale: *y_scale.read(),
+            y_domain: *y_domain.read(),
+            y_formatter: y_formatter.read().clone(),
+            reference_lines: reference_lines.read().clone(),
+            reference_bands: reference_bands.read().clone(),
+            join_by_label: *join_by_label.read(),
         };
         Rc::new(build_chart_scene(
             &series.read(),

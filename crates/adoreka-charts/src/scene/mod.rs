@@ -1,10 +1,15 @@
 //! Unified Scene Intermediate Representation (`SceneIr`), typed [`Paint`] tokens,
-//! `O(log N)` hit-testing, precomputed `O(log N)` tooltip analytics, and idle peak callout geometry.
+//! first-class [`Scale`] abstraction (`Category`, `Linear`, `Log`, `Time`), custom
+//! [`ValueFormatter`] callbacks, [`ReferenceLine`]/[`ReferenceBand`] overlays,
+//! standalone SVG/CSV export, `O(log N)` hit-testing, precomputed `O(log N)` tooltip
+//! analytics, and idle peak callout geometry.
 
 mod analytics;
 mod candlestick;
 mod cartesian;
+pub mod export;
 mod polar;
+pub mod scale;
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -12,6 +17,11 @@ use std::sync::Arc;
 
 pub use analytics::{
     compute_peak_callout, compute_tooltip_analytics, hit_test_scene, hit_test_scene_index,
+};
+pub use export::{to_csv_string, to_svg_string};
+pub use scale::{
+    ReferenceBand, ReferenceLine, Scale, ScaleDomain, ValueFormatter, YScaleKind,
+    format_compact_number, format_timestamp_ms, log_ticks, time_ticks,
 };
 
 use crate::data::{
@@ -111,7 +121,7 @@ impl Paint {
     }
 }
 
-/// Renderer-agnostic SVG draw primitive compiled into [`SceneIr`].
+/// Renderer-agnostic SVG/Canvas draw primitive compiled into [`SceneIr`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum SceneOp {
     Line {
@@ -244,6 +254,16 @@ impl SceneIr {
         };
         self
     }
+
+    /// Serializes this scene into a standalone XML SVG string.
+    pub fn to_svg_string(&self) -> String {
+        to_svg_string(self)
+    }
+
+    /// Exports this scene's data buckets as an RFC-4180 CSV string.
+    pub fn to_csv_string(&self) -> String {
+        to_csv_string(self)
+    }
 }
 
 /// Configuration passed into [`build_chart_scene`].
@@ -263,6 +283,18 @@ pub struct SceneConfig {
     pub radial_semi: bool,
     pub max_points: Option<usize>,
     pub palette: Vec<String>,
+    /// Y-axis scaling mode (`Linear` or `Log`).
+    pub y_scale: YScaleKind,
+    /// Optional explicit Y-axis domain bounds (`min` and/or `max`).
+    pub y_domain: ScaleDomain,
+    /// Optional custom formatter callback for Y-axis ticks & value labels.
+    pub y_formatter: Option<ValueFormatter>,
+    /// Horizontal threshold reference lines drawn across the Cartesian plot area.
+    pub reference_lines: Vec<ReferenceLine>,
+    /// Shaded horizontal target zones drawn across the Cartesian plot area.
+    pub reference_bands: Vec<ReferenceBand>,
+    /// When `true`, aligns multiple series by `DataPoint::label` (union of labels) instead of raw index.
+    pub join_by_label: bool,
 }
 
 impl Default for SceneConfig {
@@ -282,6 +314,12 @@ impl Default for SceneConfig {
             radial_semi: true,
             max_points: None,
             palette: DEFAULT_PALETTE.iter().map(|s| (*s).to_string()).collect(),
+            y_scale: YScaleKind::Linear,
+            y_domain: ScaleDomain::auto(),
+            y_formatter: None,
+            reference_lines: Vec::new(),
+            reference_bands: Vec::new(),
+            join_by_label: false,
         }
     }
 }
@@ -410,6 +448,58 @@ mod tests {
         let meta = compute_tooltip_analytics(&scene, &hit);
         assert_eq!(meta.rank, 1);
         assert!((meta.prev_pct.unwrap() - 100.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn log_scale_reference_overlays_formatter_and_label_join() {
+        let s1 = ChartSeries::new(
+            "Service A",
+            vec![DataPoint::new("Jan", 10.0), DataPoint::new("Mar", 1000.0)],
+        );
+        let s2 = ChartSeries::new(
+            "Service B",
+            vec![DataPoint::new("Jan", 25.0), DataPoint::new("Feb", 250.0)],
+        );
+        let cfg = SceneConfig {
+            kind: ChartKind::Line,
+            y_scale: YScaleKind::log10(),
+            y_domain: ScaleDomain::fixed(1.0, 10_000.0),
+            y_formatter: Some(ValueFormatter::new(|v| format!("${v:.0}"))),
+            reference_lines: vec![
+                ReferenceLine::new(100.0)
+                    .with_label("SLA 100")
+                    .with_color("#22c55e"),
+            ],
+            reference_bands: vec![
+                ReferenceBand::new(10.0, 100.0)
+                    .with_label("Target")
+                    .with_color("#38bdf8"),
+            ],
+            join_by_label: true,
+            ..SceneConfig::default()
+        };
+        let scene = build_chart_scene(&[s1, s2], &[], &BTreeSet::new(), &cfg);
+        let labels: Vec<&str> = scene
+            .hit_buckets
+            .iter()
+            .map(|b| b.label.as_str())
+            .collect();
+        assert_eq!(labels, vec!["Jan", "Mar", "Feb"]);
+        // Service A has no Feb point -> NaN gap
+        assert!(scene.hit_buckets[2].rows[0].raw.is_nan());
+        assert_eq!(scene.hit_buckets[2].rows[1].raw, 250.0);
+        // Custom formatter & reference labels appear in SceneOp::Text
+        let texts: Vec<&str> = scene
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                SceneOp::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(texts.contains(&"$100"));
+        assert!(texts.contains(&"SLA 100"));
+        assert!(texts.contains(&"Target"));
     }
 
     #[test]
