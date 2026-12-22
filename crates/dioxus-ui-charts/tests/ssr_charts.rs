@@ -51,6 +51,67 @@ fn sample_candles() -> Vec<Candle> {
     ]
 }
 
+#[derive(Props, Clone, PartialEq)]
+struct KindHarnessProps {
+    kind: ChartKind,
+}
+
+#[component]
+fn KindHarness(props: KindHarnessProps) -> Element {
+    let series = sample_series();
+    let candles = sample_candles();
+    rsx! {
+        chart::Root {
+            kind: props.kind,
+            series,
+            candles,
+            center_label: "42%".to_string(),
+            chart::Header {
+                chart::Title { "Test Chart" }
+                chart::Legend {}
+            }
+            chart::Canvas {}
+            chart::Tooltip {}
+        }
+    }
+}
+
+#[component]
+fn LogOverlayHarness() -> Element {
+    let series = sample_series();
+    rsx! {
+        chart::SyncGroup {
+            chart::Root {
+                kind: ChartKind::Line,
+                series,
+                y_scale: YScaleKind::log10(),
+                y_domain: ScaleDomain::fixed(10.0, 1000.0),
+                y_formatter: Some(ValueFormatter::new(|v| format!("RM{v:.0}"))),
+                reference_lines: vec![ReferenceLine::new(200.0).with_label("Target 200")],
+                reference_bands: vec![ReferenceBand::new(100.0, 300.0).with_label("Safe Zone")],
+                chart::Canvas {}
+                chart::Tooltip {}
+            }
+        }
+    }
+}
+
+#[cfg(feature = "world-map")]
+#[component]
+fn WorldMapHarness() -> Element {
+    rsx! {
+        world_map::Root {
+            initial_projection: MapProjection::Flat,
+            initial_theme: MapTheme::AppleDark,
+            world_map::Controls {}
+            world_map::Canvas {}
+            world_map::CountryCard { placement: InspectorPlacement::TopRight }
+            world_map::Legend {}
+            world_map::Tooltip {}
+        }
+    }
+}
+
 #[test]
 fn ssr_renders_all_15_chart_kinds_without_nan() {
     let kinds = [
@@ -72,22 +133,9 @@ fn ssr_renders_all_15_chart_kinds_without_nan() {
     ];
 
     for kind in kinds {
-        let series = sample_series();
-        let candles = sample_candles();
-        let html = dioxus_ssr::render_element(rsx! {
-            chart::Root {
-                kind,
-                series,
-                candles,
-                center_label: "42%".to_string(),
-                chart::Header {
-                    chart::Title { "Test Chart" }
-                    chart::Legend {}
-                }
-                chart::Canvas {}
-                chart::Tooltip {}
-            }
-        });
+        let mut dom = VirtualDom::new_with_props(KindHarness, KindHarnessProps { kind });
+        dom.rebuild_in_place();
+        let html = dioxus_ssr::render(&dom);
 
         assert!(
             html.contains(&format!("data-kind=\"{}\"", kind.as_str())),
@@ -114,22 +162,9 @@ fn ssr_renders_all_15_chart_kinds_without_nan() {
 
 #[test]
 fn ssr_renders_log_scale_reference_overlays_and_custom_formatter() {
-    let series = sample_series();
-    let html = dioxus_ssr::render_element(rsx! {
-        chart::SyncGroup {
-            chart::Root {
-                kind: ChartKind::Line,
-                series,
-                y_scale: YScaleKind::log10(),
-                y_domain: ScaleDomain::fixed(10.0, 1000.0),
-                y_formatter: Some(ValueFormatter::new(|v| format!("RM{v:.0}"))),
-                reference_lines: vec![ReferenceLine::new(200.0).with_label("Target 200")],
-                reference_bands: vec![ReferenceBand::new(100.0, 300.0).with_label("Safe Zone")],
-                chart::Canvas {}
-                chart::Tooltip {}
-            }
-        }
-    });
+    let mut dom = VirtualDom::new(LogOverlayHarness);
+    dom.rebuild_in_place();
+    let html = dioxus_ssr::render(&dom);
 
     assert!(html.contains("data-chart-sync-group"));
     assert!(html.contains("Target 200"));
@@ -141,17 +176,9 @@ fn ssr_renders_log_scale_reference_overlays_and_custom_formatter() {
 #[cfg(feature = "world-map")]
 #[test]
 fn ssr_renders_world_map_v3_headless_parts() {
-    let html = dioxus_ssr::render_element(rsx! {
-        world_map::Root {
-            initial_projection: MapProjection::Flat,
-            initial_theme: MapTheme::AppleDark,
-            world_map::Controls {}
-            world_map::Canvas {}
-            world_map::CountryCard { placement: InspectorPlacement::TopRight }
-            world_map::Legend {}
-            world_map::Tooltip {}
-        }
-    });
+    let mut dom = VirtualDom::new(WorldMapHarness);
+    dom.rebuild_in_place();
+    let html = dioxus_ssr::render(&dom);
 
     assert!(html.contains("data-world-map"));
     assert!(html.contains("data-map-theme=\"apple-dark\""));
