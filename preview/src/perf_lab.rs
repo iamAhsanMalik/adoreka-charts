@@ -1,7 +1,7 @@
 //! Interactive Performance Laboratory for `adoreka-charts` + `dioxus-ui-charts`.
 //! Measures real client-side dataset generation, LTTB downsampling, Scene IR compilation,
-//! throughput (M pts/sec), SVG DOM element count, multi-chart dashboard rendering,
-//! live streaming, and JSON/CSV export up to 5,000,000 data points.
+//! SVG vs HTML5 Canvas2D rendering, throughput (M pts/sec), DOM element count, multi-chart
+//! dashboard rendering, live streaming, and JSON/CSV export up to 5,000,000 data points.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -34,6 +34,7 @@ pub const PERF_LAB_TOC: &[TocEntry] = &[
 struct PerfRunRecord {
     run_id: usize,
     chart_kind: &'static str,
+    renderer: &'static str,
     input_points: usize,
     series_count: usize,
     chart_count: usize,
@@ -62,13 +63,13 @@ fn now_ms() -> f64 {
     }
 }
 
-fn query_svg_node_count() -> Option<u32> {
+fn query_stage_node_count() -> Option<u32> {
     #[cfg(target_arch = "wasm32")]
     {
         web_sys::window()
             .and_then(|w| w.document())
             .and_then(|d| {
-                d.query_selector_all("[data-perf-stage] [data-chart-canvas] *")
+                d.query_selector_all("[data-perf-stage] [data-chart-canvas], [data-perf-stage] [data-chart-canvas] *")
                     .ok()
             })
             .map(|list| list.length())
@@ -104,7 +105,6 @@ fn generate_series(points: usize, series_count: usize, phase: f64) -> Vec<ChartS
                     + (x * 0.017 + offset).sin() * 190.0
                     + (x * 0.004 + offset * 0.5).cos() * 85.0
                     + (s as f64) * 35.0;
-                // Keep labels lightweight on multi-million-point datasets to avoid JS/WASM string OOM
                 let label = if points > 200_000 {
                     String::new()
                 } else {
@@ -135,9 +135,10 @@ fn format_json(records: &[PerfRunRecord], ua: &str) -> String {
         let comma = if idx + 1 < records.len() { "," } else { "" };
         let _ = writeln!(
             out,
-            "    {{\"run_id\": {}, \"chart_kind\": {:?}, \"input_points\": {}, \"series_count\": {}, \"chart_count\": {}, \"max_points\": {}, \"gen_ms\": {:.3}, \"compile_ms\": {:.3}, \"rendered_buckets\": {}, \"scene_ops\": {}, \"svg_dom_nodes\": {}}}{comma}",
+            "    {{\"run_id\": {}, \"chart_kind\": {:?}, \"renderer\": {:?}, \"input_points\": {}, \"series_count\": {}, \"chart_count\": {}, \"max_points\": {}, \"gen_ms\": {:.3}, \"compile_ms\": {:.3}, \"rendered_buckets\": {}, \"scene_ops\": {}, \"stage_dom_nodes\": {}}}{comma}",
             r.run_id,
             r.chart_kind,
+            r.renderer,
             r.input_points,
             r.series_count,
             r.chart_count,
@@ -155,7 +156,7 @@ fn format_json(records: &[PerfRunRecord], ua: &str) -> String {
 
 fn format_csv(records: &[PerfRunRecord]) -> String {
     let mut out = String::from(
-        "run_id,chart_kind,input_points,series_count,chart_count,max_points,gen_ms,compile_ms,rendered_buckets,scene_ops,svg_dom_nodes\n",
+        "run_id,chart_kind,renderer,input_points,series_count,chart_count,max_points,gen_ms,compile_ms,rendered_buckets,scene_ops,stage_dom_nodes\n",
     );
     for r in records {
         let cap = r
@@ -168,9 +169,10 @@ fn format_csv(records: &[PerfRunRecord]) -> String {
             .unwrap_or_else(|| "unavailable".to_string());
         let _ = writeln!(
             out,
-            "{},{},{},{},{},{},{:.3},{:.3},{},{},{}",
+            "{},{},{},{},{},{},{},{:.3},{:.3},{},{},{}",
             r.run_id,
             r.chart_kind,
+            r.renderer,
             r.input_points,
             r.series_count,
             r.chart_count,
@@ -190,6 +192,7 @@ pub fn PerfLabView() -> Element {
     let mut point_count = use_signal(|| 1_000usize);
     let mut lttb_cap = use_signal(|| Some(200usize));
     let mut chart_kind = use_signal(|| ChartKind::Area);
+    let mut renderer_mode = use_signal(|| RendererMode::Auto);
     let mut series_count = use_signal(|| 2usize);
     let mut chart_count = use_signal(|| 1usize);
     let mut remount_tick = use_signal(|| 0u32);
@@ -228,8 +231,10 @@ pub fn PerfLabView() -> Element {
         let sc = *series_count.peek();
         let cc = *chart_count.peek();
         let kind = *chart_kind.peek();
+        let rmode = *renderer_mode.peek();
         let effective_cap = match *lttb_cap.peek() {
-            None if pts > 10_000 => Some(500),
+            None if pts > 10_000 && rmode == RendererMode::Svg => Some(500),
+            None if pts > 50_000 => Some(500),
             other => other,
         };
 
@@ -251,12 +256,18 @@ pub fn PerfLabView() -> Element {
         let buckets = compiled.hit_buckets.len();
         let ops_len = compiled.ops.len();
         active_series.set(generated);
-        let dom_nodes = query_svg_node_count();
+        let dom_nodes = query_stage_node_count();
 
+        let r_label = match rmode {
+            RendererMode::Auto => "auto",
+            RendererMode::Svg => "svg",
+            RendererMode::Canvas => "canvas",
+        };
         let next_id = runs.peek().len() + 1;
         runs.write().push(PerfRunRecord {
             run_id: next_id,
             chart_kind: kind.as_str(),
+            renderer: r_label,
             input_points: pts,
             series_count: sc,
             chart_count: cc,
@@ -272,6 +283,7 @@ pub fn PerfLabView() -> Element {
     let pts_val = *point_count.read();
     let cap_val = *lttb_cap.read();
     let kind_val = *chart_kind.read();
+    let rmode_val = *renderer_mode.read();
     let sc_val = *series_count.read();
     let cc_val = *chart_count.read();
     let is_streaming = *streaming.read();
@@ -283,7 +295,8 @@ pub fn PerfLabView() -> Element {
     let ua_str = ua.read().clone();
 
     let effective_render_cap = match cap_val {
-        None if pts_val > 10_000 => Some(500),
+        None if pts_val > 10_000 && rmode_val == RendererMode::Svg => Some(500),
+        None if pts_val > 50_000 => Some(500),
         other => other,
     };
 
@@ -293,7 +306,7 @@ pub fn PerfLabView() -> Element {
                 span { class: "dx-kicker", "LIVE BROWSER PERFORMANCE LABORATORY" }
                 h1 { class: "dx-h1", "Dioxus Charts Performance Lab" }
                 p { class: "dx-lead",
-                    "Real-time, client-side benchmark laboratory running the actual pure-Rust adoreka-charts engine and dioxus-ui-charts SVG primitives in your browser — up to 5,000,000 points live. Zero simulated numbers."
+                    "Real-time, client-side benchmark laboratory running pure-Rust adoreka-charts + SVG and HTML5 Canvas2D renderers in your browser — up to 5,000,000 points live. Zero simulated numbers."
                 }
             }
 
@@ -313,8 +326,25 @@ pub fn PerfLabView() -> Element {
                         }
                     }
 
+                    span { class: "doc-pill", "Renderer:" }
+                    for &(label, test_id, mode) in &[
+                        ("Auto (≥1.5K)", "perf-renderer-auto", RendererMode::Auto),
+                        ("SVG", "perf-renderer-svg", RendererMode::Svg),
+                        ("Canvas2D", "perf-renderer-canvas", RendererMode::Canvas),
+                    ] {
+                        button {
+                            key: "rnd-{test_id}",
+                            r#type: "button",
+                            class: "btn",
+                            "data-testid": "{test_id}",
+                            "aria-pressed": if rmode_val == mode { "true" } else { "false" },
+                            onclick: move |_| renderer_mode.set(mode),
+                            "{label}"
+                        }
+                    }
+
                     span { class: "doc-pill", "LTTB Cap:" }
-                    for &(label, cap) in &[("200", Some(200usize)), ("500", Some(500)), ("1K", Some(1_000)), ("Off (≤10K)", None)] {
+                    for &(label, cap) in &[("200", Some(200usize)), ("500", Some(500)), ("1K", Some(1_000)), ("Off", None)] {
                         button {
                             key: "cap-{label}",
                             r#type: "button",
@@ -412,6 +442,7 @@ pub fn PerfLabView() -> Element {
                             point_count.set(1_000);
                             lttb_cap.set(Some(200));
                             chart_kind.set(ChartKind::Area);
+                            renderer_mode.set(RendererMode::Auto);
                             series_count.set(2);
                             chart_count.set(1);
                             active_series.set(generate_series(1_000, 2, 0.0));
@@ -435,11 +466,11 @@ pub fn PerfLabView() -> Element {
                                     p { "{r.gen_ms:.2} ms (measured live on your device)" }
                                 }
                                 div { class: "dx-perf-card",
-                                    strong { "LTTB + Scene IR Compile" }
+                                    strong { "LTTB + Scene IR Compile ({r.renderer})" }
                                     p { "{r.compile_ms:.2} ms ({mpts_sec:.1} M pts/s) · {r.rendered_buckets} buckets · {r.scene_ops} ops" }
                                 }
                                 div { class: "dx-perf-card",
-                                    strong { "SVG DOM Nodes (Stage)" }
+                                    strong { "Canvas/SVG DOM Nodes (Stage)" }
                                     p {
                                         if let Some(n) = r.svg_dom_nodes {
                                             "{n} nodes across {r.chart_count} chart(s)"
@@ -468,6 +499,7 @@ pub fn PerfLabView() -> Element {
                         chart::Root {
                             key: "perf-chart-{idx}",
                             kind: kind_val,
+                            renderer: rmode_val,
                             series: active_series,
                             max_points: effective_render_cap,
                             show_values: false,
@@ -502,6 +534,7 @@ pub fn PerfLabView() -> Element {
                                 tr {
                                     th { "RUN" }
                                     th { "KIND" }
+                                    th { "RENDERER" }
                                     th { "POINTS" }
                                     th { "CAP" }
                                     th { "GEN (MS)" }
@@ -514,6 +547,7 @@ pub fn PerfLabView() -> Element {
                                     tr { key: "run-{r.run_id}",
                                         td { "#{r.run_id}" }
                                         td { code { class: "kit-inline-code", "{r.chart_kind}" } }
+                                        td { code { class: "kit-inline-code", "{r.renderer}" } }
                                         td { "{r.input_points}" }
                                         td {
                                             if let Some(c) = r.max_points { "{c}" } else { "none" }

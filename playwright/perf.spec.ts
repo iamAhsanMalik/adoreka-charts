@@ -34,7 +34,6 @@ test.describe("Browser Performance & Interaction Stress", () => {
       };
     });
 
-    // Tag static <g data-chart-scene> DOM node to prove hover never replaces/re-renders it
     await page.evaluate(() => {
       const sceneEl = document.querySelector(
         '[data-chart][data-kind="stacked-area"] [data-chart-scene]'
@@ -114,7 +113,7 @@ test.describe("Browser Performance & Interaction Stress", () => {
     });
   });
 
-  test("runs Perf Lab scenarios (1K, 100K LTTB, 10-chart dashboard, live stream, remount, JSON/CSV)", async ({
+  test("runs Perf Lab scenarios (SVG + Canvas2D, 100K LTTB, 10-chart dashboard, live stream, remount, JSON/CSV)", async ({
     page,
   }) => {
     const consoleErrors: string[] = [];
@@ -129,11 +128,25 @@ test.describe("Browser Performance & Interaction Stress", () => {
     await page.getByTestId("open-perf-lab").click();
     await expect(page.getByTestId("perf-run")).toBeVisible();
 
-    // Scenario A: 1K points
+    // Scenario A: 1K points (SVG)
     await page.getByTestId("perf-run").click();
     await expect(page.getByTestId("perf-results-table")).toBeVisible();
 
+    // Scenario B: Explicit HTML5 Canvas2D renderer with keyboard tooltip check
+    await page.getByTestId("perf-renderer-canvas").click();
+    await page.getByTestId("perf-run").click();
+    const canvasEl = page.locator(
+      '[data-perf-stage] canvas[data-chart-canvas][data-renderer="canvas"]'
+    );
+    await expect(canvasEl).toBeVisible();
+    await canvasEl.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(
+      page.locator('[data-perf-stage] [data-chart-tooltip][data-active="true"]')
+    ).toBeVisible();
+
     // Scenario C + E: 100K points (LTTB 200) + 10 simultaneous charts
+    await page.getByTestId("perf-renderer-auto").click();
     await page.getByTestId("perf-size-100000").click();
     await page.getByTestId("perf-charts-10").click();
     await page.getByTestId("perf-run").click();
@@ -145,7 +158,7 @@ test.describe("Browser Performance & Interaction Stress", () => {
     );
     await page.getByTestId("export-csv-tab").click();
     await expect(page.getByTestId("perf-export-output")).toContainText(
-      "run_id,chart_kind,input_points"
+      "run_id,chart_kind,renderer,input_points"
     );
 
     // Scenario F: Live streaming start/stop cleanly

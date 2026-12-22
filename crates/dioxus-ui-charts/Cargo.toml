@@ -1,6 +1,6 @@
 [package]
 name = "dioxus-ui-charts"
-description = "Headless, accessible SVG charts and 3D WorldMap compound primitives for Dioxus 0.8 (Web, Desktop, Mobile & Blitz)."
+description = "Headless, accessible SVG & HTML5 Canvas2D charts and 3D WorldMap compound primitives for Dioxus 0.8 (Web, Desktop, Mobile & Blitz)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,21 +9,10 @@ homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
-[dependencies]
-dioxus = { workspace = true, features = ["html", "hooks", "signals", "macro"] }
-adoreka-charts = { workspace = true, default-features = false }
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-gloo-timers = { version = "0.4", features = ["futures"] }
-
-[dev-dependencies]
-dioxus-ssr.workspace = true
-
 [features]
 default = ["svg", "area", "bar", "line", "pie", "radar", "radial", "candlestick", "scatter", "sparkline"]
 full = ["default", "world-map", "serde"]
 svg = []
-blitz = ["svg"]
 area = ["adoreka-charts/area"]
 bar = ["adoreka-charts/bar"]
 line = ["adoreka-charts/line"]
@@ -35,3 +24,25 @@ scatter = ["adoreka-charts/scatter"]
 sparkline = ["adoreka-charts/sparkline"]
 world-map = ["adoreka-charts/world-map"]
 serde = ["adoreka-charts/serde"]
+
+[dependencies]
+dioxus = { workspace = true, features = ["html", "hooks", "signals", "macro"] }
+adoreka-charts = { workspace = true, default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+gloo-timers = { version = "0.4", features = ["futures"] }
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = [
+    "CanvasGradient",
+    "CanvasRenderingContext2d",
+    "CssStyleDeclaration",
+    "Document",
+    "Element",
+    "HtmlCanvasElement",
+    "Path2d",
+    "Window",
+] }
+
+[dev-dependencies]
+dioxus-ssr.workspace = true
