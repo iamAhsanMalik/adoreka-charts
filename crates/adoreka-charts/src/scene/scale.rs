@@ -627,7 +627,8 @@ mod tests {
         assert_eq!(format_compact_number(0.0), "0");
         assert_eq!(format_compact_number(-0.0), "0");
         assert_eq!(format_compact_number(0.001), "0.001");
-        assert_eq!(format_compact_number(1_500.0), "1.5k");
+        assert_eq!(format_compact_number(1_500.0), "1500");
+        assert_eq!(format_compact_number(15_000.0), "15.0k");
         assert_eq!(format_compact_number(999_999.0), "1.0M");
         assert_eq!(format_compact_number(2_500_000.0), "2.5M");
         assert_eq!(format_compact_number(999_950_000.0), "1.0B");
