@@ -1,0 +1,340 @@
+//! Horizontal bar scene builder with negative-bar zero anchoring, dynamic right-label padding,
+//! `brush_range` slicing, vertical reference overlays, and accurate series-name CSV headers.
+
+use std::sync::Arc;
+
+use crate::math::{nice_ticks, rect_path, rounded_right_bar_path};
+
+use super::super::overlays::estimate_axis_pad;
+use super::super::{
+    HitBucket, HitMode, Paint, PlotBox, Scale, SceneConfig, SceneIr, SceneOp, SceneStats,
+    TextAlign, TextKind, TooltipRow, VisibleSeries, empty_scene, format_opt,
+};
+
+pub(crate) fn build_horizontal_bar_scene(
+    visible: &[VisibleSeries<'_>],
+    w: f64,
+    h: f64,
+    cfg: &SceneConfig,
+) -> SceneIr {
+    let Some(s) = visible.first() else {
+        return empty_scene(w, h, HitMode::CartesianY);
+    };
+    let raw_n = s.source.len();
+    if raw_n == 0 {
+        return empty_scene(w, h, HitMode::CartesianY);
+    }
+
+    let (base_offset, n, remapped) = if let Some((b_start, b_end)) = cfg.brush_range
+        && raw_n >= 2
+    {
+        let last = raw_n - 1;
+        let lo = b_start.min(b_end).min(last);
+        let hi = b_start.max(b_end).min(last);
+        if hi > lo {
+            (lo, hi - lo + 1, true)
+        } else {
+            (0, raw_n, false)
+        }
+    } else {
+        (0, raw_n, false)
+    };
+    let source_spans: Vec<(usize, usize)> = if remapped {
+        (0..n).map(|k| (base_offset + k, base_offset + k)).collect()
+    } else {
+        Vec::new()
+    };
+
+    let mut max_label_chars = 8usize;
+    let mut data_min = 0.0_f64;
+    let mut data_max = 0.0_f64;
+    let mut any_nonzero = false;
+    let mut sample_vals: Vec<f64> = Vec::with_capacity(n.min(4));
+    for k in 0..n {
+        let i = base_offset + k;
+        let lbl_len = s.source.label_str(i).chars().count();
+        if lbl_len > max_label_chars {
+            max_label_chars = lbl_len;
+        }
+        let v = s.source.value_at(i);
+        if v.is_finite() {
+            data_min = data_min.min(v);
+            data_max = data_max.max(v);
+            if v != 0.0 {
+                any_nonzero = true;
+            }
+            if sample_vals.len() < 4 || v.abs() > sample_vals[0].abs() {
+                if sample_vals.len() < 4 {
+                    sample_vals.push(v);
+                } else {
+                    sample_vals[0] = v;
+                }
+            }
+        }
+    }
+    if !any_nonzero {
+        data_min = 0.0;
+        data_max = 10.0;
+    }
+
+    let y_domain = cfg.y_domain.sanitize();
+    let raw_min = y_domain.min.unwrap_or(data_min);
+    let raw_max = y_domain.max.unwrap_or(data_max);
+    let nice = nice_ticks(raw_min, raw_max, 4);
+    let domain_min = y_domain
+        .min
+        .unwrap_or_else(|| nice.first().copied().unwrap_or(data_min));
+    let domain_max = y_domain
+        .max
+        .unwrap_or_else(|| nice.last().copied().unwrap_or(data_max))
+        .max(domain_min + 1e-9);
+
+    let max_chars = max_label_chars.clamp(8, 18);
+    let max_pad_l = (w * 0.42).clamp(64.0, 138.0);
+    let pad_l = ((max_chars as f64 * 6.8) + 16.0).clamp(64.0_f64.min(max_pad_l), max_pad_l);
+    let pad_r = if cfg.show_labels {
+        let max_pad_r = (w * 0.25).clamp(48.0, 112.0);
+        let mut probe_vals = vec![domain_min, domain_max];
+        probe_vals.extend_from_slice(&sample_vals);
+        estimate_axis_pad(
+            &probe_vals,
+            |v| format_opt(cfg.y_formatter.as_ref(), v),
+            48.0,
+            max_pad_r,
+        )
+    } else {
+        16.0
+    };
+    let pad_t = 14.0;
+    let pad_b = if cfg.show_axes { 28.0 } else { 12.0 };
+    let plot_w = (w - pad_l - pad_r).max(40.0);
+    let plot_h = (h - pad_t - pad_b).max(40.0);
+
+    let x_scale = Scale::Linear {
+        domain_min,
+        domain_max,
+        range_start: pad_l,
+        range_end: pad_l + plot_w,
+    };
+    let ticks = if y_domain.is_constrained() {
+        x_scale.ticks_in_domain(4)
+    } else {
+        nice
+    };
+    let zero_x = x_scale.map(0.0).clamp(pad_l, pad_l + plot_w);
+
+    let mut ops = Vec::with_capacity(
+        n * 3 + ticks.len() * 2 + cfg.reference_bands.len() * 2 + cfg.reference_lines.len() * 2,
+    );
+    let mut hit_buckets = Vec::with_capacity(n);
+
+    for band in &cfg.reference_bands {
+        if !band.from.is_finite() || !band.to.is_finite() {
+            continue;
+        }
+        let xa = x_scale.map(band.from).clamp(pad_l, pad_l + plot_w);
+        let xb = x_scale.map(band.to).clamp(pad_l, pad_l + plot_w);
+        let x_left = xa.min(xb);
+        let bw = (xa - xb).abs();
+        let d = rect_path(x_left, pad_t, bw, pad_t + plot_h);
+        if d.is_empty() {
+            continue;
+        }
+        let col = band.color.clone().unwrap_or_else(|| "#6366f1".to_string());
+        ops.push(SceneOp::Path {
+            d,
+            fill: Paint::Color(col),
+            fill_opacity: band.opacity,
+            stroke: Paint::None,
+            stroke_width: 0.0,
+        });
+        if let Some(ref lbl) = band.label
+            && !lbl.is_empty()
+        {
+            ops.push(SceneOp::Text {
+                x: x_left + bw - 4.0,
+                y: pad_t + 12.0,
+                text: lbl.clone(),
+                align: TextAlign::End,
+                kind: TextKind::Axis,
+            });
+        }
+    }
+
+    for (ti, &t) in ticks.iter().enumerate() {
+        let x = x_scale.map(t);
+        if cfg.show_grid {
+            ops.push(SceneOp::Line {
+                x1: x,
+                y1: pad_t,
+                x2: x,
+                y2: pad_t + plot_h,
+                stroke: if t == 0.0 {
+                    Paint::GridStrong
+                } else {
+                    Paint::Grid
+                },
+                stroke_width: 1.0,
+                dashed: t != 0.0 && ti > 0,
+            });
+        }
+        if cfg.show_axes {
+            ops.push(SceneOp::Text {
+                x,
+                y: h - 8.0,
+                text: format_opt(cfg.y_formatter.as_ref(), t),
+                align: TextAlign::Middle,
+                kind: TextKind::Axis,
+            });
+        }
+    }
+
+    let row_h = plot_h / (n as f64);
+    let bar_h = (row_h * 0.62).min(24.0);
+    for k in 0..n {
+        let i = base_offset + k;
+        let y = pad_t + (k as f64) * row_h + (row_h - bar_h) * 0.5;
+        let raw_v = s.source.value_at(i);
+        let val = if raw_v.is_finite() { raw_v } else { 0.0 };
+        let x_val = x_scale.map(val);
+        let col_arc: Arc<str> = match s.source.point_color(i) {
+            Some(c) => Arc::from(c),
+            None => Arc::clone(&s.color),
+        };
+        let label = s.source.label_str(i).into_owned();
+        let short_lbl = if label.chars().count() > 18 {
+            format!("{}…", label.chars().take(17).collect::<String>())
+        } else {
+            label.clone()
+        };
+        if cfg.show_axes {
+            ops.push(SceneOp::Text {
+                x: pad_l - 10.0,
+                y: y + bar_h * 0.5 + 4.0,
+                text: short_lbl,
+                align: TextAlign::End,
+                kind: TextKind::Axis,
+            });
+        }
+
+        let (bar_d, tip_x) = if val >= 0.0 {
+            let bw = (x_val - zero_x).max(0.0);
+            (
+                rounded_right_bar_path(zero_x, y, bw, bar_h, 5.0),
+                zero_x + bw,
+            )
+        } else {
+            let bw = (zero_x - x_val).max(0.0);
+            (rect_path(x_val, y, bw, y + bar_h), x_val)
+        };
+        if !bar_d.is_empty() {
+            ops.push(SceneOp::Path {
+                d: bar_d,
+                fill: Paint::Color(col_arc.to_string()),
+                fill_opacity: 1.0,
+                stroke: Paint::None,
+                stroke_width: 0.0,
+            });
+        }
+
+        if cfg.show_labels {
+            let formatted = format_opt(cfg.y_formatter.as_ref(), val);
+            if val >= 0.0 {
+                let lx = (tip_x + 7.0).min(w - 8.0);
+                ops.push(SceneOp::Text {
+                    x: lx,
+                    y: y + bar_h * 0.5 + 4.0,
+                    text: formatted,
+                    align: TextAlign::Start,
+                    kind: TextKind::Value,
+                });
+            } else {
+                let lx = (tip_x - 6.0).max(pad_l + 4.0);
+                let align = if tip_x - 6.0 >= pad_l + 4.0 {
+                    TextAlign::End
+                } else {
+                    TextAlign::Start
+                };
+                ops.push(SceneOp::Text {
+                    x: lx,
+                    y: y + bar_h * 0.5 + 4.0,
+                    text: formatted,
+                    align,
+                    kind: TextKind::Value,
+                });
+            }
+        }
+
+        hit_buckets.push(HitBucket {
+            index: k,
+            label,
+            x: Some(tip_x),
+            y: Some(y + bar_h * 0.5),
+            in_r: None,
+            out_r: None,
+            start_deg: None,
+            end_deg: None,
+            primary_value: Some(val),
+            rows: vec![TooltipRow {
+                name: Arc::clone(&s.name),
+                color: col_arc,
+                raw: val,
+                value: cfg.y_formatter.as_ref().map(|f| f.format(val)),
+                px: Some(tip_x),
+                py: Some(y + bar_h * 0.5),
+            }],
+        });
+    }
+
+    for rl in &cfg.reference_lines {
+        if !rl.value.is_finite() {
+            continue;
+        }
+        let rx = x_scale.map(rl.value);
+        if !rx.is_finite() || rx < pad_l - 1.0 || rx > pad_l + plot_w + 1.0 {
+            continue;
+        }
+        let col = rl.color.clone().unwrap_or_else(|| "#f59e0b".to_string());
+        ops.push(SceneOp::Line {
+            x1: rx,
+            y1: pad_t,
+            x2: rx,
+            y2: pad_t + plot_h,
+            stroke: Paint::Color(col),
+            stroke_width: 1.5,
+            dashed: rl.dashed,
+        });
+        if let Some(ref lbl) = rl.label
+            && !lbl.is_empty()
+        {
+            ops.push(SceneOp::Text {
+                x: (rx - 4.0).max(pad_l + 4.0),
+                y: pad_t + 12.0,
+                text: lbl.clone(),
+                align: TextAlign::End,
+                kind: TextKind::Axis,
+            });
+        }
+    }
+
+    SceneIr {
+        width: w,
+        height: h,
+        plot_box: PlotBox {
+            x: pad_l,
+            y: pad_t,
+            w: plot_w,
+            h: plot_h,
+        },
+        ops,
+        gradients: Vec::new(),
+        hit_buckets,
+        hit_mode: HitMode::CartesianY,
+        stats: SceneStats {
+            source_spans,
+            ..SceneStats::default()
+        },
+        formatter: cfg.y_formatter.clone(),
+        clip_marks: y_domain.is_constrained(),
+    }
+}

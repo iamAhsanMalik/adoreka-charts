@@ -7,7 +7,7 @@ pub mod context;
 pub mod legend;
 mod overlay;
 pub mod root;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "canvas"))]
 mod theme_bus;
 pub mod tooltip;
 

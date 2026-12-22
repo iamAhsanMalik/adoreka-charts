@@ -1,14 +1,16 @@
 //! `chart::Root` and `chart::SyncGroup` — owns reactive `use_memo` `Rc<SceneIr>`,
-//! hover state, click-to-highlight selection, dual Y-axis config, and interactive
-//! brush/zoom range selection with zero render-time signal writes.
+//! direct columnar series inputs (`numeric_series`, `categorical_series`), hover state,
+//! click-to-highlight selection, dual Y-axis config, and interactive brush/zoom range
+//! selection with zero render-time signal writes.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use adoreka_charts_core::{
-    Candle, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE, DownsampleMode, ReferenceBand,
-    ReferenceLine, RendererMode, ScaleDomain, SceneConfig, TooltipIndicator, TooltipMode,
-    ValueFormatter, XScaleKind, YScaleKind, build_chart_scene,
+    Candle, CategoricalSeries, ChartData, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE,
+    DownsampleMode, NumericSeries, NumericSeriesRef, ReferenceBand, ReferenceLine, RendererMode,
+    ScaleDomain, SceneConfig, TooltipIndicator, TooltipMode, ValueFormatter, XScaleKind,
+    YScaleKind, build_chart_scene, build_chart_scene_data, build_chart_scene_numeric,
 };
 use dioxus::prelude::*;
 
@@ -42,11 +44,9 @@ pub fn SyncGroup(#[props(default = true)] enabled: ReadSignal<bool>, children: E
 /// directly by `ReadSignal` props (zero render-time `Signal::set` mutations) so pointer hover
 /// and keyboard navigation never recompute or deep-clone chart geometry.
 ///
-/// Supports `RendererMode::Auto` (switches to HTML5 Canvas2D on `wasm32` at `canvas_threshold`),
-/// `RendererMode::Svg`, and `RendererMode::Canvas` (with automatic SVG fallback on SSR/Desktop/Blitz),
-/// plus `x_scale` (`Category` / `Linear` / `Time`), `x_domain`, dual Y-axes (`y_scale`/`y_domain`/
-/// `y_formatter` + `y2_scale`/`y2_domain`/`y2_formatter`), `reference_lines`, `reference_bands`,
-/// `join_by_label`, click-to-highlight `on_select`, and interactive `brush_enabled` + `on_brush`.
+/// Accepts `series` (`ChartSeries`), zero-copy `numeric_series` (`NumericSeries`), or
+/// `categorical_series` (`CategoricalSeries`) — when `numeric_series` is non-empty it takes
+/// precedence without allocating per-point label `String`s.
 #[component]
 pub fn Root(
     #[props(default)] kind: ReadSignal<ChartKind>,
@@ -54,6 +54,8 @@ pub fn Root(
     #[props(default = 1500usize)] canvas_threshold: ReadSignal<usize>,
     #[props(default)] curve: ReadSignal<CurveKind>,
     #[props(default)] series: ReadSignal<Vec<ChartSeries>>,
+    #[props(default)] numeric_series: ReadSignal<Vec<NumericSeries>>,
+    #[props(default)] categorical_series: ReadSignal<Vec<CategoricalSeries>>,
     #[props(default)] candles: ReadSignal<Vec<Candle>>,
     #[props(default)] palette: ReadSignal<Vec<String>>,
     #[props(default = 560.0)] width: ReadSignal<f64>,
@@ -92,9 +94,10 @@ pub fn Root(
 ) -> Element {
     let hidden_series = use_signal(BTreeSet::<String>::new);
     let hover_state = use_signal(|| None::<HoverState>);
-    let selected_bucket = use_signal(|| None::<usize>);
-    let brush_range = use_signal(|| None::<(usize, usize)>);
+    let mut selected_bucket = use_signal(|| None::<usize>);
+    let mut brush_range = use_signal(|| None::<(usize, usize)>);
     let brush_preview = use_signal(|| None::<(f64, f64)>);
+    let mut prev_kind = use_signal(|| *kind.peek());
     let sync = try_use_context::<ChartSyncContext>();
 
     let scene = use_memo(move || {
@@ -107,8 +110,9 @@ pub fn Root(
         } else {
             pal.clone()
         };
+        let chart_kind = *kind.read();
         let cfg = SceneConfig {
-            kind: *kind.read(),
+            kind: chart_kind,
             curve: *curve.read(),
             width: *width.read(),
             height: *height.read(),
@@ -136,12 +140,45 @@ pub fn Root(
             reference_bands: reference_bands.read().clone(),
             join_by_label: *join_by_label.read(),
         };
-        Rc::new(build_chart_scene(
-            &series.read(),
-            &candles.read(),
-            &hidden_series.read(),
-            &cfg,
-        ))
+        let hidden = hidden_series.read();
+        if chart_kind == ChartKind::Candlestick {
+            return Rc::new(build_chart_scene(&[], &candles.read(), &hidden, &cfg));
+        }
+        let num = numeric_series.read();
+        if !num.is_empty() {
+            let refs: Vec<NumericSeriesRef<'_>> = num.iter().map(|s| s.as_ref()).collect();
+            return Rc::new(build_chart_scene_numeric(&refs, &hidden, &cfg));
+        }
+        let cat = categorical_series.read();
+        if !cat.is_empty() {
+            return Rc::new(build_chart_scene_data(
+                ChartData::Categorical(&cat),
+                &hidden,
+                &cfg,
+            ));
+        }
+        Rc::new(build_chart_scene(&series.read(), &[], &hidden, &cfg))
+    });
+
+    // Clear stale brush/selection state when switching chart kind or when data shrinks.
+    use_effect(move || {
+        let cur_kind = *kind.read();
+        if *prev_kind.peek() != cur_kind {
+            prev_kind.set(cur_kind);
+            if brush_range.peek().is_some() {
+                brush_range.set(None);
+            }
+            if selected_bucket.peek().is_some() {
+                selected_bucket.set(None);
+            }
+        }
+        let bucket_count = scene.read().hit_buckets.len();
+        let cur_sel = *selected_bucket.peek();
+        if let Some(sel) = cur_sel
+            && sel >= bucket_count
+        {
+            selected_bucket.set(None);
+        }
     });
 
     let ctx = use_context_provider(|| ChartContext {
@@ -151,6 +188,8 @@ pub fn Root(
         canvas_threshold,
         scene,
         series,
+        numeric_series,
+        categorical_series,
         hidden_series,
         hover_state,
         selected_bucket,
@@ -168,7 +207,7 @@ pub fn Root(
     });
 
     let renderer_label = ctx.active_renderer();
-    let has_selection = selected_bucket.read().is_some();
+    let has_selection = ctx.has_valid_selection();
     let is_zoomed = brush_range.read().is_some();
 
     rsx! {

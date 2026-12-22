@@ -1,4 +1,4 @@
-//! `chart::Header`, `chart::Title`, and accessible `chart::Legend` (`aria-pressed`).
+//! `chart::Header`, `chart::Title`, and accessible zero-clone `chart::Legend` (`aria-pressed`).
 
 use adoreka_charts_core::{ChartKind, DEFAULT_PALETTE};
 use dioxus::prelude::*;
@@ -30,60 +30,159 @@ pub fn Title(
     }
 }
 
-/// Interactive series legend (`aria-pressed`) or point-level slice/ring legend for Pie, Donut, and RadialBar.
+/// Collects lightweight `(name, color)` metadata across whichever series input is active
+/// without cloning any `DataPoint` or numeric slice buffers.
+fn collect_series_meta(ctx: &crate::chart::context::ChartContext) -> Vec<(String, String)> {
+    let num = ctx.numeric_series.read();
+    if !num.is_empty() {
+        return num
+            .iter()
+            .enumerate()
+            .map(|(idx, s)| {
+                let color = s
+                    .color()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| DEFAULT_PALETTE[idx % DEFAULT_PALETTE.len()].to_string());
+                (s.name().to_string(), color)
+            })
+            .collect();
+    }
+    let cat = ctx.categorical_series.read();
+    if !cat.is_empty() {
+        return cat
+            .iter()
+            .enumerate()
+            .map(|(idx, s)| {
+                let color = s
+                    .color()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| DEFAULT_PALETTE[idx % DEFAULT_PALETTE.len()].to_string());
+                (s.name().to_string(), color)
+            })
+            .collect();
+    }
+    ctx.series
+        .read()
+        .iter()
+        .enumerate()
+        .map(|(idx, s)| {
+            let color = s
+                .color
+                .clone()
+                .unwrap_or_else(|| DEFAULT_PALETTE[idx % DEFAULT_PALETTE.len()].to_string());
+            (s.name.clone(), color)
+        })
+        .collect()
+}
+
+/// Interactive series legend (`aria-pressed`) or point-level slice/ring legend for Pie, Donut,
+/// and RadialBar. Reads borrowed metadata with zero `DataPoint` cloning.
 #[component]
 pub fn Legend(#[props(default)] class: String) -> Element {
     let mut ctx = use_chart();
     let kind = *ctx.kind.read();
-    let series = ctx.series.read().clone();
+    if kind == ChartKind::Candlestick {
+        return rsx! {};
+    }
+    let meta = collect_series_meta(&ctx);
 
     // Point-level legend for single-series Pie, Donut, and RadialBar charts
     if matches!(
         kind,
         ChartKind::Pie | ChartKind::Donut | ChartKind::RadialBar
-    ) && series.len() == 1
-        && !series[0].points.is_empty()
+    ) && meta.len() == 1
     {
-        let pts = series[0].points.clone();
-        let scene = ctx.scene.read();
-        return rsx! {
-            div {
-                "data-chart-legend": "",
-                role: "group",
-                "aria-label": "Chart slices legend",
-                class: "{class}",
-                for (idx, pt) in pts.iter().enumerate() {
-                    {
-                        let color = pt
-                            .color
-                            .clone()
-                            .unwrap_or_else(|| DEFAULT_PALETTE[idx % DEFAULT_PALETTE.len()].to_string());
-                        let formatted_val = scene.format_value(pt.value);
-                        let formatted = if kind == ChartKind::RadialBar {
-                            format!("{formatted_val}%")
-                        } else {
-                            formatted_val
+        let items: Vec<(String, String, String)> = {
+            let scene = ctx.scene.read();
+            let series = ctx.series.read();
+            let cat = ctx.categorical_series.read();
+            let num = ctx.numeric_series.read();
+            if !num.is_empty() && !num[0].is_empty() {
+                num[0]
+                    .y()
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, &val)| {
+                        let lbl = match num[0].x() {
+                            Some(xs) => xs[idx].to_string(),
+                            None => idx.to_string(),
                         };
-                        rsx! {
+                        let col = DEFAULT_PALETTE[idx % DEFAULT_PALETTE.len()].to_string();
+                        let fv = scene.format_value(val);
+                        let fmt = if kind == ChartKind::RadialBar {
+                            format!("{fv}%")
+                        } else {
+                            fv
+                        };
+                        (lbl, col, fmt)
+                    })
+                    .collect()
+            } else if !cat.is_empty() && !cat[0].is_empty() {
+                cat[0]
+                    .labels()
+                    .iter()
+                    .zip(cat[0].values().iter().copied())
+                    .enumerate()
+                    .map(|(idx, (lbl, val))| {
+                        let col = DEFAULT_PALETTE[idx % DEFAULT_PALETTE.len()].to_string();
+                        let fv = scene.format_value(val);
+                        let fmt = if kind == ChartKind::RadialBar {
+                            format!("{fv}%")
+                        } else {
+                            fv
+                        };
+                        (lbl.to_string(), col, fmt)
+                    })
+                    .collect()
+            } else if let Some(s) = series.first()
+                && !s.points.is_empty()
+            {
+                s.points
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, pt)| {
+                        let col = pt.color.clone().unwrap_or_else(|| {
+                            DEFAULT_PALETTE[idx % DEFAULT_PALETTE.len()].to_string()
+                        });
+                        let fv = scene.format_value(pt.value);
+                        let fmt = if kind == ChartKind::RadialBar {
+                            format!("{fv}%")
+                        } else {
+                            fv
+                        };
+                        (pt.label.clone(), col, fmt)
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            }
+        };
+        if !items.is_empty() {
+            return rsx! {
+                div {
+                    "data-chart-legend": "",
+                    role: "group",
+                    "aria-label": "Chart slices legend",
+                    class: "{class}",
+                    for (idx, (label, color, formatted)) in items.into_iter().enumerate() {
+                        span {
+                            key: "pt-{idx}-{label}",
+                            "data-chart-legend-item": "{label}",
+                            "data-legend-static": "true",
                             span {
-                                key: "pt-{idx}-{pt.label}",
-                                "data-chart-legend-item": "{pt.label}",
-                                "data-legend-static": "true",
-                                span {
-                                    "data-chart-legend-swatch": "",
-                                    "aria-hidden": "true",
-                                    style: "background:{color}"
-                                }
-                                "{pt.label} · {formatted}"
+                                "data-chart-legend-swatch": "",
+                                "aria-hidden": "true",
+                                style: "background:{color}"
                             }
+                            "{label} · {formatted}"
                         }
                     }
                 }
-            }
-        };
+            };
+        }
     }
 
-    if series.len() < 2 {
+    if meta.len() < 2 {
         return rsx! {};
     }
     let hidden = ctx.hidden_series.read().clone();
@@ -94,14 +193,10 @@ pub fn Legend(#[props(default)] class: String) -> Element {
             role: "group",
             "aria-label": "Chart series legend",
             class: "{class}",
-            for (idx, s) in series.iter().enumerate() {
+            for (idx, (name, color)) in meta.into_iter().enumerate() {
                 {
-                    let is_hidden = hidden.contains(&s.name);
-                    let color = s
-                        .color
-                        .clone()
-                        .unwrap_or_else(|| DEFAULT_PALETTE[idx % DEFAULT_PALETTE.len()].to_string());
-                    let name = s.name.clone();
+                    let is_hidden = hidden.contains(&name);
+                    let click_name = name.clone();
                     rsx! {
                         button {
                             key: "{idx}-{name}",
@@ -109,13 +204,13 @@ pub fn Legend(#[props(default)] class: String) -> Element {
                             "data-chart-legend-item": "{name}",
                             "data-hidden": if is_hidden { "true" } else { "false" },
                             "aria-pressed": if is_hidden { "false" } else { "true" },
-                            onclick: move |_| ctx.toggle_series(&name),
+                            onclick: move |_| ctx.toggle_series(&click_name),
                             span {
                                 "data-chart-legend-swatch": "",
                                 "aria-hidden": "true",
                                 style: "background:{color}"
                             }
-                            "{s.name}"
+                            "{name}"
                         }
                     }
                 }

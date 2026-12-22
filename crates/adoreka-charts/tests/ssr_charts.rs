@@ -276,3 +276,99 @@ fn ssr_renders_world_map_v3_headless_parts() {
     assert!(html.contains("data-mode=\"cursor\""));
     assert!(!html.contains("NaN"));
 }
+
+#[component]
+fn ColumnarNumericHarness() -> Element {
+    let numeric_series = vec![
+        NumericSeries::try_with_x("Revenue", vec![0.0, 10.0, 20.0], vec![100.0, 250.0, 180.0])
+            .unwrap()
+            .with_color("#6366f1"),
+        NumericSeries::try_with_x("Margin", vec![0.0, 10.0, 20.0], vec![12.0, 24.0, 19.0])
+            .unwrap()
+            .with_color("#22c55e")
+            .with_y_axis(YAxisSide::Right),
+    ];
+    rsx! {
+        chart::Root {
+            kind: ChartKind::Line,
+            x_scale: XScaleKind::Linear,
+            numeric_series,
+            chart::Header {
+                chart::Title { "Columnar Dual Axis" }
+                chart::Legend {}
+            }
+            chart::Canvas {}
+            chart::Tooltip {}
+        }
+    }
+}
+
+#[component]
+fn ColumnarCategoricalHarness() -> Element {
+    use std::sync::Arc;
+    let categorical_series = vec![
+        CategoricalSeries::try_new(
+            "Orders",
+            vec![Arc::from("Mon"), Arc::from("Tue"), Arc::from("Wed")],
+            vec![42.0, 88.0, 64.0],
+        )
+        .unwrap()
+        .with_color("#38bdf8"),
+    ];
+    rsx! {
+        chart::Root {
+            kind: ChartKind::Bar,
+            categorical_series,
+            chart::Canvas {}
+            chart::Tooltip {}
+        }
+    }
+}
+
+#[component]
+fn CandlestickBrushHarness() -> Element {
+    let candles: Vec<Candle> = (0..12)
+        .map(|i| {
+            let b = 100.0 + i as f64 * 2.0;
+            Candle::new(format!("D{i}"), b, b + 5.0, b - 4.0, b + 1.5)
+        })
+        .collect();
+    rsx! {
+        chart::Root {
+            kind: ChartKind::Candlestick,
+            candles,
+            brush_enabled: true,
+            chart::Canvas {}
+            chart::Tooltip {}
+        }
+    }
+}
+
+#[test]
+fn ssr_renders_columnar_numeric_and_categorical_series() {
+    let mut num_dom = VirtualDom::new(ColumnarNumericHarness);
+    num_dom.rebuild_in_place();
+    let num_html = dioxus_ssr::render(&num_dom);
+    assert!(num_html.contains("Revenue"));
+    assert!(num_html.contains("Margin"));
+    assert!(num_html.contains("text-anchor=\"start\""));
+    assert!(!num_html.contains("NaN"));
+
+    let mut cat_dom = VirtualDom::new(ColumnarCategoricalHarness);
+    cat_dom.rebuild_in_place();
+    let cat_html = dioxus_ssr::render(&cat_dom);
+    assert!(cat_html.contains("Mon"));
+    assert!(cat_html.contains("Tue"));
+    assert!(!cat_html.contains("NaN"));
+}
+
+#[test]
+fn ssr_renders_candlestick_with_brush_enabled() {
+    let mut dom = VirtualDom::new(CandlestickBrushHarness);
+    dom.rebuild_in_place();
+    let html = dioxus_ssr::render(&dom);
+    assert!(html.contains("data-kind=\"candlestick\""));
+    assert!(html.contains("touch-action:none"));
+    assert!(html.contains("data-zoomed=\"false\""));
+    assert!(!html.contains("NaN"));
+}

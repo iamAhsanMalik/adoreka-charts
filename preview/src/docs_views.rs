@@ -133,10 +133,13 @@ pub fn InstallationView() -> Element {
                 h2 { class: "dx-h2", "Feature Flags" }
                 PartsTable {
                     rows: &[
-                        PartRow { name: "svg (default)", role: "Core", desc: "Enables all 15 ChartKinds with pure-Rust SVG Scene IR, Legend, Tooltip, and SyncGroup." },
-                        PartRow { name: "world-map", role: "Geo", desc: "Enables world_map::Root, Canvas, Tooltip, Equirectangular Flat, and Orthographic 3D Globe." },
+                        PartRow { name: "canvas (default)", role: "Renderer", desc: "Enables HiDPI HTML5 Canvas2D rendering on wasm32 (SVG always remains available on every target)." },
+                        PartRow { name: "cartesian (default)", role: "Charts", desc: "Enables Line, Area, StackedArea, Bar, StackedBar, HorizontalBar, DivergingBar, Scatter, and Sparkline." },
+                        PartRow { name: "polar (default)", role: "Charts", desc: "Enables Pie, Donut, Radar, and RadialBar." },
+                        PartRow { name: "candlestick (default)", role: "Charts", desc: "Enables Candlestick OHLC charts with bucket aggregation and brush/zoom." },
+                        PartRow { name: "world-map", role: "Geo", desc: "Enables world_map::Root, Canvas, CountryCard, Controls, Legend, and Tooltip." },
                         PartRow { name: "serde", role: "Data", desc: "Derives Serialize and Deserialize on core data and scene types." },
-                        PartRow { name: "full", role: "Bundle", desc: "Activates svg, world-map, and serde for complete visualization coverage." },
+                        PartRow { name: "full", role: "Bundle", desc: "Activates all default features plus world-map and serde." },
                     ]
                 }
             }

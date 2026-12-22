@@ -52,24 +52,25 @@ pub mod prelude {
         self, CountryClickEvent, InspectorPlacement, MapClickEvent, WorldMapContext, use_world_map,
     };
     pub use adoreka_charts_core::data::{
-        Candle, CategoricalSeries, ChartKind, ChartSeries, ColumnarError, CurveKind,
-        DEFAULT_PALETTE, DataPoint, DownsampleMode, NumericSeries, NumericSeriesRef, RendererMode,
-        TooltipIndicator, TooltipMode, YAxisSide, format_number,
+        Candle, CategoricalSeries, CategoricalSeriesRef, ChartData, ChartKind, ChartSeries,
+        ColumnarError, CurveKind, DEFAULT_PALETTE, DataPoint, DownsampleMode, NumericSeries,
+        NumericSeriesRef, RendererMode, TooltipIndicator, TooltipMode, YAxisSide, format_number,
     };
     pub use adoreka_charts_core::scene::{
-        HitBucket, HitMode, LinearGradientDef, Paint, PeakCallout, PlotBox, ReferenceBand,
-        ReferenceLine, Scale, ScaleDomain, SceneConfig, SceneIr, SceneOp, SceneStats, TextAlign,
-        TextKind, TooltipAnalytics, TooltipRow, ValueFormatter, XScaleKind, YScaleKind,
-        format_compact_number, format_timestamp_ms, parse_timestamp_ms,
+        ADAPTIVE_AUTO_THRESHOLD, HitBucket, HitMode, LinearGradientDef, Paint, PeakCallout,
+        PlotBox, ReferenceBand, ReferenceLine, Scale, ScaleDomain, SceneConfig, SceneIr, SceneOp,
+        SceneStats, TextAlign, TextKind, TooltipAnalytics, TooltipRow, ValueFormatter, XScaleKind,
+        YScaleKind, format_compact_number, format_timestamp_ms, parse_timestamp_ms,
+        should_use_canvas, to_svg_string_with_prefix,
     };
     #[cfg(feature = "world-map")]
     pub use adoreka_charts_core::world_map::{
         COUNTRIES, Continent, CountryGeometry, CountryInfo, CountryMeta, GeoLocation, MapCamera,
         MapProjection, MapRoute, MapTheme, PinnedCountryCallout, PlacedCallout, ProjectedCountry,
-        ProjectedPoint, ProjectedRoute, ProjectedWorldScene, RouteMode, compass_direction,
-        country_center, country_meta, country_names, distance_km, distance_miles,
-        distance_nautical_miles, estimated_transit_hours, great_circle_arc, infer_continent,
-        initial_bearing_deg, iso2_to_flag, nearest_country, port_presets, resolve_country_info,
-        unproject_point,
+        ProjectedPoint, ProjectedRoute, ProjectedWorldScene, RouteMode, WorldMapConfig,
+        build_world_map_scene_with_config, compass_direction, country_center, country_meta,
+        country_names, distance_km, distance_miles, distance_nautical_miles,
+        estimated_transit_hours, great_circle_arc, infer_continent, initial_bearing_deg,
+        iso2_to_flag, nearest_country, port_presets, resolve_country_info, unproject_point,
     };
 }

@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use adoreka_charts::core::{SceneConfig, build_chart_scene};
+use adoreka_charts::core::{NumericSeriesRef, SceneConfig, build_chart_scene_numeric};
 use adoreka_charts::prelude::*;
 use dioxus::prelude::*;
 use dx_docs_kit::prelude::TocEntry;
@@ -92,26 +92,21 @@ fn browser_user_agent() -> String {
     }
 }
 
-fn generate_series(points: usize, series_count: usize, phase: f64) -> Vec<ChartSeries> {
+fn generate_numeric_series(points: usize, series_count: usize, phase: f64) -> Vec<NumericSeries> {
     let palette = ["#818cf8", "#38bdf8", "#22c55e", "#f59e0b"];
     (0..series_count)
         .map(|s| {
             let offset = (s as f64) * 1.15 + phase;
-            let mut data = Vec::with_capacity(points);
+            let mut y = Vec::with_capacity(points);
             for i in 0..points {
                 let x = i as f64;
                 let v = 420.0
                     + (x * 0.017 + offset).sin() * 190.0
                     + (x * 0.004 + offset * 0.5).cos() * 85.0
                     + (s as f64) * 35.0;
-                let label = if points > 200_000 {
-                    String::new()
-                } else {
-                    format!("T{i}")
-                };
-                data.push(DataPoint::new(label, v));
+                y.push(v);
             }
-            ChartSeries::new(format!("Series {}", s + 1), data)
+            NumericSeries::new(format!("Series {}", s + 1), y)
                 .with_color(palette[s % palette.len()])
         })
         .collect()
@@ -199,7 +194,7 @@ pub fn PerfLabView() -> Element {
     let mut stream_ticks = use_signal(|| 0u32);
     let mut export_tab = use_signal(|| "json");
     let mut runs = use_signal(Vec::<PerfRunRecord>::new);
-    let mut active_series = use_signal(|| generate_series(1_000, 2, 0.0));
+    let mut active_series = use_signal(|| generate_numeric_series(1_000, 2, 0.0));
 
     let ua = use_memo(browser_user_agent);
 
@@ -220,7 +215,7 @@ pub fn PerfLabView() -> Element {
                 ticks_sig.set(next_tick);
                 let pts = (*point_count.peek()).min(2_000);
                 let sc = *series_count.peek();
-                s_sig.set(generate_series(pts, sc, (next_tick as f64) * 0.25));
+                s_sig.set(generate_numeric_series(pts, sc, (next_tick as f64) * 0.25));
             }
         });
     }
@@ -238,7 +233,7 @@ pub fn PerfLabView() -> Element {
         };
 
         let t0 = now_ms();
-        let generated = generate_series(pts, sc, 0.0);
+        let generated = generate_numeric_series(pts, sc, 0.0);
         let t1 = now_ms();
 
         let cfg = SceneConfig {
@@ -248,8 +243,9 @@ pub fn PerfLabView() -> Element {
             ..SceneConfig::default()
         };
         let hidden = BTreeSet::new();
+        let refs: Vec<NumericSeriesRef<'_>> = generated.iter().map(|s| s.as_ref()).collect();
         let c0 = now_ms();
-        let compiled = build_chart_scene(&generated, &[], &hidden, &cfg);
+        let compiled = build_chart_scene_numeric(&refs, &hidden, &cfg);
         let c1 = now_ms();
 
         let buckets = compiled.hit_buckets.len();
@@ -445,7 +441,7 @@ pub fn PerfLabView() -> Element {
                             renderer_mode.set(RendererMode::Auto);
                             series_count.set(2);
                             chart_count.set(1);
-                            active_series.set(generate_series(1_000, 2, 0.0));
+                            active_series.set(generate_numeric_series(1_000, 2, 0.0));
                         },
                         "Reset"
                     }
@@ -500,7 +496,7 @@ pub fn PerfLabView() -> Element {
                             key: "perf-chart-{idx}",
                             kind: kind_val,
                             renderer: rmode_val,
-                            series: active_series,
+                            numeric_series: active_series,
                             max_points: effective_render_cap,
                             show_values: false,
                             show_callouts: false,

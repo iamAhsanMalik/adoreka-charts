@@ -11,11 +11,11 @@
 The repository is organized as a clean 3-member Cargo workspace (Rust edition 2024, resolver 3):
 
 * **`crates/adoreka-charts`** — Framework-agnostic pure-Rust geometry, LTTB downsampling, monotone/linear/step curve synthesis, Scene IR (`SceneIr`), binary-search hit-testing (`hit_test_scene_index`), tooltip analytics, and 3D Orthographic / Equirectangular WorldMap projection math. Zero UI dependencies (`serde` optional).
-* **`crates/dioxus-ui-charts`** — Headless compound primitives (`chart::*`, `world_map::*`) for Dioxus `0.8.0-alpha.4`, consuming `adoreka-charts` and `gloo-timers` (wasm32 only).
+* **`crates/adoreka-charts`** — Headless compound primitives (`chart::*`, `world_map::*`) for Dioxus `0.8.0-alpha.4`, consuming `adoreka-charts` and `gloo-timers` (wasm32 only).
 * **`preview`** — Interactive documentation and 15-chart showcase application deployed to GitHub Pages.
 
 ### Strengths
-* Clean separation between pure-Rust math/geometry (`adoreka-charts`) and reactive Dioxus UI (`dioxus-ui-charts`).
+* Clean separation between pure-Rust math/geometry (`adoreka-charts`) and reactive Dioxus UI (`adoreka-charts`).
 * `Memo<Rc<SceneIr>>` prevents deep cloning of compiled geometry on pointer/keyboard events.
 * `ChartHoverOverlay` is isolated from the static `<g data-chart-scene>` SVG layer so hover updates do not re-render static paths.
 * Zero `document::eval` calls — 100% pure Rust/Dioxus signals and native SVG events.
@@ -45,7 +45,7 @@ opt-level = "z"
 lto = "thin"
 codegen-units = 1
 ```
-`opt-level = "z"` prioritizes minimal WASM binary size over loop vectorization and inlining in hot math loops (`lttb_downsample`, `monotone_cubics`, `project_ring_path`). Once `cargo bench` is executed on a local/CI runner, compare `opt-level = "z"` vs `opt-level = 3` (or `[profile.release.package.adoreka-charts] opt-level = 3` to keep WASM small while optimizing the math crate) using measured Criterion medians and `.wasm` byte sizes.
+`opt-level = "z"` prioritizes minimal WASM binary size over loop vectorization and inlining in hot math loops (`lttb_downsample`, `monotone_cubics`, `project_ring_path`). Once `cargo bench` is executed on a local/CI runner, compare `opt-level = "z"` vs `opt-level = 3` (or `[profile.release.package.adoreka-charts-core] opt-level = 3` to keep WASM small while optimizing the math crate) using measured Criterion medians and `.wasm` byte sizes.
 
 ---
 

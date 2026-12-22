@@ -1,13 +1,19 @@
 //! Static geographic, political, and reference metadata for all 177 Natural Earth 1:110m
 //! countries/territories, zero-KB Unicode flag generation, and Apple Maps–inspired color themes.
 
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-use crate::world_map::{COUNTRIES, distance_km};
+use crate::world_map::COUNTRIES;
+use crate::world_map::geodesy::GeoLocation;
+pub use crate::world_map::geodesy::nearest_country;
 
 /// Major world continent classification used for regional theming and filtering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum Continent {
     Africa,
@@ -47,6 +53,7 @@ impl Continent {
 
 /// Built-in colorful and headless map styling themes (including Apple Maps–inspired palettes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum MapTheme {
     /// Deep ocean navy with lush, muted Apple Maps dark-mode continent colors & globe halo.
@@ -161,7 +168,11 @@ impl MapTheme {
 }
 
 /// Static geographic & political metadata that does not change daily.
+///
+/// Only derives `Serialize` (not `Deserialize`) under the `serde` feature because its fields
+/// borrow static string slices from the bundled table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct CountryMeta {
     pub name: &'static str,
     pub iso2: &'static str,
@@ -236,44 +247,120 @@ pub fn infer_continent(lon: f64, lat: f64) -> Continent {
     }
 }
 
+/// Known Natural Earth `ADMIN` / `NAME` and common-name alias pairs `(alias, canonical)`.
+static COUNTRY_ALIASES: &[(&str, &str)] = &[
+    ("United Republic of Tanzania", "Tanzania"),
+    ("Democratic Republic of the Congo", "Dem. Rep. Congo"),
+    ("Republic of the Congo", "Congo"),
+    ("Republic of Serbia", "Serbia"),
+    ("Czech Republic", "Czechia"),
+    ("eSwatini", "Eswatini"),
+    ("Swaziland", "Eswatini"),
+    ("Macedonia", "North Macedonia"),
+    ("The Bahamas", "Bahamas"),
+    ("Falkland Is.", "Falkland Islands"),
+    ("Falkland Islands / Malvinas", "Falkland Islands"),
+    ("W. Sahara", "Western Sahara"),
+    (
+        "Fr. S. Antarctic Lands",
+        "French Southern and Antarctic Lands",
+    ),
+    ("Bosnia and Herz.", "Bosnia and Herzegovina"),
+    ("Central African Rep.", "Central African Republic"),
+    ("Dominican Rep.", "Dominican Republic"),
+    ("Eq. Guinea", "Equatorial Guinea"),
+    ("Solomon Is.", "Solomon Islands"),
+    ("S. Sudan", "South Sudan"),
+    ("N. Cyprus", "Northern Cyprus"),
+    ("East Timor", "Timor-Leste"),
+    ("Ivory Coast", "Côte d'Ivoire"),
+    ("Dem. Rep. Korea", "North Korea"),
+    ("Korea", "South Korea"),
+    ("Republic of Korea", "South Korea"),
+    ("Lao PDR", "Laos"),
+    ("Brunei Darussalam", "Brunei"),
+    ("Viet Nam", "Vietnam"),
+    ("Russian Federation", "Russia"),
+    ("Syrian Arab Republic", "Syria"),
+    ("Islamic Republic of Iran", "Iran"),
+    ("United States", "United States of America"),
+    ("Guinea Bissau", "Guinea-Bissau"),
+    ("The Gambia", "Gambia"),
+    ("Republic of Moldova", "Moldova"),
+    ("Slovak Republic", "Slovakia"),
+    ("Palestine", "Palestine"),
+    ("West Bank", "Palestine"),
+];
+
+/// Lazy O(1) index mapping lowercased canonical names and alias keys to `COUNTRY_META_TABLE`.
+fn meta_index() -> &'static HashMap<String, usize> {
+    static META_INDEX: OnceLock<HashMap<String, usize>> = OnceLock::new();
+    META_INDEX.get_or_init(|| {
+        let mut map = HashMap::with_capacity(COUNTRY_META_TABLE.len() + COUNTRY_ALIASES.len());
+        for (idx, meta) in COUNTRY_META_TABLE.iter().enumerate() {
+            map.insert(meta.name.to_lowercase(), idx);
+        }
+        for &(alias, canonical) in COUNTRY_ALIASES {
+            if let Some(&idx) = map.get(&canonical.to_lowercase()) {
+                map.insert(alias.to_lowercase(), idx);
+            }
+        }
+        map
+    })
+}
+
+/// Lazy O(1) index mapping lowercased Natural Earth names, canonical names, and aliases to
+/// indices inside [`COUNTRIES`]. Exact dataset names always take precedence.
+fn geom_index() -> &'static HashMap<String, usize> {
+    static GEOM_INDEX: OnceLock<HashMap<String, usize>> = OnceLock::new();
+    GEOM_INDEX.get_or_init(|| {
+        let m_index = meta_index();
+        let mut map = HashMap::with_capacity(COUNTRIES.len() + COUNTRY_ALIASES.len());
+        let mut meta_to_geom: HashMap<usize, usize> = HashMap::with_capacity(COUNTRIES.len());
+
+        // Pass 1: exact Natural Earth names always win.
+        for (idx, c) in COUNTRIES.iter().enumerate() {
+            let lower = c.name.to_lowercase();
+            map.insert(lower.clone(), idx);
+            if let Some(&m_idx) = m_index.get(&lower) {
+                meta_to_geom.entry(m_idx).or_insert(idx);
+            }
+        }
+        // Pass 2: canonical metadata names.
+        for (&m_idx, &g_idx) in &meta_to_geom {
+            let canon_key = COUNTRY_META_TABLE[m_idx].name.to_lowercase();
+            map.entry(canon_key).or_insert(g_idx);
+        }
+        // Pass 3: aliases.
+        for &(alias, canonical) in COUNTRY_ALIASES {
+            if let Some(&m_idx) = m_index.get(&canonical.to_lowercase())
+                && let Some(&g_idx) = meta_to_geom.get(&m_idx)
+            {
+                map.entry(alias.to_lowercase()).or_insert(g_idx);
+            }
+        }
+        map
+    })
+}
+
+/// Lazy O(1) table mapping each `COUNTRIES` index directly to its `COUNTRY_META_TABLE` index.
+fn geom_meta_table() -> &'static [Option<usize>] {
+    static GEOM_META: OnceLock<Vec<Option<usize>>> = OnceLock::new();
+    GEOM_META.get_or_init(|| {
+        let m_index = meta_index();
+        COUNTRIES
+            .iter()
+            .map(|c| m_index.get(&c.name.to_lowercase()).copied())
+            .collect()
+    })
+}
+
 /// Normalizes known Natural Earth `ADMIN` / `NAME` spelling variants to canonical keys in `COUNTRY_META_TABLE`.
+#[cfg(test)]
 fn canonical_country_name(name: &str) -> &str {
-    match name {
-        "United Republic of Tanzania" => "Tanzania",
-        "Democratic Republic of the Congo" => "Dem. Rep. Congo",
-        "Republic of the Congo" => "Congo",
-        "Republic of Serbia" => "Serbia",
-        "Czech Republic" => "Czechia",
-        "eSwatini" | "Swaziland" => "Eswatini",
-        "Macedonia" => "North Macedonia",
-        "The Bahamas" => "Bahamas",
-        "Falkland Is." | "Falkland Islands / Malvinas" => "Falkland Islands",
-        "W. Sahara" => "Western Sahara",
-        "Fr. S. Antarctic Lands" => "French Southern and Antarctic Lands",
-        "Bosnia and Herz." => "Bosnia and Herzegovina",
-        "Central African Rep." => "Central African Republic",
-        "Dominican Rep." => "Dominican Republic",
-        "Eq. Guinea" => "Equatorial Guinea",
-        "Solomon Is." => "Solomon Islands",
-        "S. Sudan" => "South Sudan",
-        "N. Cyprus" => "Northern Cyprus",
-        "East Timor" => "Timor-Leste",
-        "Ivory Coast" => "Côte d'Ivoire",
-        "Dem. Rep. Korea" => "North Korea",
-        "Korea" | "Republic of Korea" => "South Korea",
-        "Lao PDR" => "Laos",
-        "Brunei Darussalam" => "Brunei",
-        "Viet Nam" => "Vietnam",
-        "Russian Federation" => "Russia",
-        "Syrian Arab Republic" => "Syria",
-        "Islamic Republic of Iran" => "Iran",
-        "United States" => "United States of America",
-        "Guinea Bissau" => "Guinea-Bissau",
-        "The Gambia" => "Gambia",
-        "Republic of Moldova" => "Moldova",
-        "Slovak Republic" => "Slovakia",
-        "Palestine" | "West Bank" => "Palestine",
-        _ => name,
+    match meta_index().get(&name.to_lowercase()) {
+        Some(&idx) => COUNTRY_META_TABLE[idx].name,
+        None => name,
     }
 }
 
@@ -473,25 +560,67 @@ static COUNTRY_META_TABLE: &[CountryMeta] = &[
     CountryMeta { name: "French Southern and Antarctic Lands", iso2: "TF", iso3: "ATF", capital: "Port-aux-Français", continent: Continent::Antarctica, subregion: "Subantarctic", currency_code: "EUR", currency_symbol: "€", dial_code: "+262", utc_offset: "UTC+05:00", area_km2: 7_747 },
 ];
 
-/// Looks up curated static metadata for any Natural Earth country name (case-insensitive,
-/// with automatic `ADMIN`/`NAME` alias normalization).
+/// Looks up curated static metadata for any Natural Earth country name in O(1) time
+/// (case-insensitive, with automatic `ADMIN`/`NAME` alias normalization).
 pub fn country_meta(name: &str) -> Option<&'static CountryMeta> {
-    let canonical = canonical_country_name(name);
-    COUNTRY_META_TABLE
-        .iter()
-        .find(|m| m.name.eq_ignore_ascii_case(canonical) || m.name.eq_ignore_ascii_case(name))
+    meta_index()
+        .get(&name.to_lowercase())
+        .map(|&idx| &COUNTRY_META_TABLE[idx])
 }
 
-/// Resolves complete static + extensible [`CountryInfo`] for any of the 177 Natural Earth countries.
+/// O(1) lookup of a [`COUNTRIES`] geometry index by name, canonical name, or alias
+/// (case-insensitive).
+pub(crate) fn country_geom_index(name: &str) -> Option<usize> {
+    geom_index().get(&name.to_lowercase()).copied()
+}
+
+/// O(1) zero-allocation lookup of [`CountryMeta`] by [`COUNTRIES`] slice index.
+#[inline]
+pub(crate) fn country_meta_by_geom_index(index: usize) -> Option<&'static CountryMeta> {
+    geom_meta_table()
+        .get(index)
+        .and_then(|opt| opt.map(|m_idx| &COUNTRY_META_TABLE[m_idx]))
+}
+
+/// Returns the approximate centroid [`GeoLocation`] of a bundled Natural Earth country by name
+/// or alias (case-insensitive, O(1) lookup).
+pub fn country_center(name: &str) -> Option<GeoLocation> {
+    let idx = country_geom_index(name)?;
+    let c = &COUNTRIES[idx];
+    Some(GeoLocation::new(c.name, c.centroid_lon, c.centroid_lat))
+}
+
+/// Returns all 177 bundled Natural Earth country names in dataset order.
+pub fn country_names() -> Vec<&'static str> {
+    COUNTRIES.iter().map(|c| c.name).collect()
+}
+
+/// Built-in major international logistics and maritime/air hub presets.
+pub fn port_presets() -> Vec<GeoLocation> {
+    vec![
+        GeoLocation::new("Port Klang (MY)", 101.3928, 3.0005),
+        GeoLocation::new("Singapore (SG)", 103.8198, 1.2644),
+        GeoLocation::new("Rotterdam (NL)", 4.4777, 51.9244),
+        GeoLocation::new("Shanghai (CN)", 121.4737, 31.2304),
+        GeoLocation::new("Los Angeles (US)", -118.2437, 33.7405),
+        GeoLocation::new("Dubai Jebel Ali (AE)", 55.0273, 24.9857),
+        GeoLocation::new("Karachi (PK)", 67.0011, 24.8607),
+        GeoLocation::new("Mumbai Nhava Sheva (IN)", 72.9492, 18.9499),
+        GeoLocation::new("London (GB)", -0.1276, 51.5072),
+        GeoLocation::new("Tokyo (JP)", 139.6917, 35.6895),
+    ]
+}
+
+/// Resolves complete static + extensible [`CountryInfo`] for any of the 177 Natural Earth
+/// countries (case-insensitive, with automatic alias resolution such as `"United States"`).
 pub fn resolve_country_info(
     name: &str,
     metric_value: Option<f64>,
     custom_fields: Vec<(String, String)>,
 ) -> Option<CountryInfo> {
-    let geom = COUNTRIES
-        .iter()
-        .find(|c| c.name.eq_ignore_ascii_case(name))?;
-    if let Some(m) = country_meta(geom.name) {
+    let idx = country_geom_index(name)?;
+    let geom = &COUNTRIES[idx];
+    if let Some(m) = country_meta_by_geom_index(idx) {
         Some(CountryInfo {
             name: geom.name.to_string(),
             iso2: m.iso2.to_string(),
@@ -533,42 +662,6 @@ pub fn resolve_country_info(
     }
 }
 
-/// Finds the nearest Natural Earth country coastline vertex to any `(lon, lat)` coordinate
-/// and returns its name along with exact Haversine distance in kilometers.
-pub fn nearest_country(lon: f64, lat: f64) -> Option<(&'static str, f64)> {
-    if !lon.is_finite() || !lat.is_finite() {
-        return None;
-    }
-    let cos_lat = lat.clamp(-90.0, 90.0).to_radians().cos();
-    let mut best: Option<(&'static str, f64, f64, f64)> = None;
-
-    for c in COUNTRIES {
-        let mut consider = |vlon: f64, vlat: f64| {
-            let mut dlon = vlon - lon;
-            if dlon > 180.0 {
-                dlon -= 360.0;
-            } else if dlon < -180.0 {
-                dlon += 360.0;
-            }
-            let dx = dlon * cos_lat;
-            let dy = vlat - lat;
-            let score = dx * dx + dy * dy;
-            if score.is_finite() && best.is_none_or(|(_, b_score, _, _)| score < b_score) {
-                best = Some((c.name, score, vlon, vlat));
-            }
-        };
-
-        consider(c.centroid_lon, c.centroid_lat);
-        for ring in c.rings {
-            for &(vlon, vlat) in *ring {
-                consider(vlon as f64, vlat as f64);
-            }
-        }
-    }
-
-    best.map(|(name, _, vlon, vlat)| (name, distance_km(lon, lat, vlon, vlat)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -593,6 +686,27 @@ mod tests {
         assert_eq!(country_meta("Paraguay").unwrap().utc_offset, "UTC-03:00");
         assert_eq!(country_meta("Bulgaria").unwrap().currency_code, "EUR");
         assert_eq!(country_meta("Zimbabwe").unwrap().currency_code, "ZWG");
+    }
+
+    #[test]
+    fn case_insensitive_alias_lookup() {
+        let us_meta = country_meta("united states").expect("lowercase alias must resolve");
+        assert_eq!(us_meta.iso2, "US");
+        assert_eq!(us_meta.name, "United States of America");
+        assert_eq!(
+            canonical_country_name("UNITED STATES"),
+            "United States of America"
+        );
+
+        let us_info =
+            resolve_country_info("United States", Some(123.0), Vec::new()).expect("US alias");
+        assert_eq!(us_info.iso2, "US");
+        assert_eq!(us_info.name, "United States of America");
+
+        assert!(country_center("united states").is_some());
+        assert!(country_center("russian federation").is_some());
+        assert!(country_meta("ivory coast").is_some_and(|m| m.iso2 == "CI"));
+        assert!(country_meta("viet nam").is_some_and(|m| m.iso2 == "VN"));
     }
 
     #[test]

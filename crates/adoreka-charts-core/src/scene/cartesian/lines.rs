@@ -1,13 +1,13 @@
 //! Line, Area, StackedArea, StackedAreaExpanded, Scatter, and Sparkline mark renderers
-//! with Dual Y-Axis scaling and `NaN` gap splitting.
+//! with Dual Y-Axis scaling, `NaN` gap splitting (including stacked bands), and multi-series labels.
 
 use std::sync::Arc;
 
 use crate::data::{ChartKind, YAxisSide};
 use crate::math::{build_area_band_path, build_curve_path};
 
-use super::CartesianCtx;
-use crate::scene::{HitBucket, LinearGradientDef, Paint, SceneOp, TextAlign, TextKind, TooltipRow};
+use super::super::{HitBucket, LinearGradientDef, Paint, SceneOp, TextAlign, TextKind, TooltipRow};
+use super::prepare::CartesianCtx;
 
 pub(super) fn render_lines_areas_scatter(
     ctx: &CartesianCtx<'_>,
@@ -30,24 +30,27 @@ pub(super) fn render_lines_areas_scatter(
     let y_base = ctx.y_at(ctx.y_min);
     let y2_base = ctx.pad_t + ctx.plot_h;
 
-    for (si, (s_name, s_color, _, side)) in ctx.visible.iter().enumerate() {
+    for (si, s) in ctx.visible.iter().enumerate() {
+        let side = s.y_axis;
         let mut top_pts = Vec::with_capacity(ctx.n);
         let mut bot_pts = if has_area {
             Vec::with_capacity(ctx.n)
         } else {
             Vec::new()
         };
+
         for (i, bucket) in hit_buckets.iter_mut().enumerate().take(ctx.n) {
             let raw_in = ctx.value_at(si, i);
             let px = ctx.x_at(i);
+
             if !ctx.is_stacked_area && !raw_in.is_finite() {
                 top_pts.push((px, f64::NAN));
                 if has_area {
                     bot_pts.push((px, f64::NAN));
                 }
                 bucket.rows.push(TooltipRow {
-                    name: Arc::clone(s_name),
-                    color: Arc::clone(s_color),
+                    name: Arc::clone(&s.name),
+                    color: Arc::clone(&s.color),
                     raw: f64::NAN,
                     value: Some("—".into()),
                     px: Some(px),
@@ -55,7 +58,24 @@ pub(super) fn render_lines_areas_scatter(
                 });
                 continue;
             }
-            let raw = if !raw_in.is_finite() {
+
+            if ctx.is_stacked_area && !ctx.any_finite[i] {
+                top_pts.push((px, f64::NAN));
+                if has_area {
+                    bot_pts.push((px, f64::NAN));
+                }
+                bucket.rows.push(TooltipRow {
+                    name: Arc::clone(&s.name),
+                    color: Arc::clone(&s.color),
+                    raw: f64::NAN,
+                    value: Some("—".into()),
+                    px: Some(px),
+                    py: None,
+                });
+                continue;
+            }
+
+            let raw_plot = if !raw_in.is_finite() {
                 0.0
             } else if ctx.is_stacked_area {
                 raw_in.max(0.0)
@@ -64,12 +84,12 @@ pub(super) fn render_lines_areas_scatter(
             };
             let v = if ctx.is_expanded {
                 if ctx.pos_totals[i] > 0.0 {
-                    (raw / ctx.pos_totals[i]) * 100.0
+                    (raw_plot / ctx.pos_totals[i]) * 100.0
                 } else {
                     0.0
                 }
             } else {
-                raw
+                raw_plot
             };
             let (b_y, py) = if ctx.is_stacked_area {
                 let prev = cum[i];
@@ -81,61 +101,80 @@ pub(super) fn render_lines_areas_scatter(
                 };
                 (base, ctx.y_at(prev + v))
             } else {
-                let base = if *side == YAxisSide::Right && ctx.has_right_axis {
+                let base = if side == YAxisSide::Right && ctx.has_right_axis {
                     y2_base
                 } else {
                     y_base
                 };
-                (base, ctx.y_at_side(*side, v))
+                (base, ctx.y_at_side(side, v))
             };
             top_pts.push((px, py));
             if has_area {
                 bot_pts.push((px, b_y));
             }
-            let custom_val = if ctx.is_expanded {
-                let pct = if ctx.pos_totals[i] > 0.0 {
-                    ((raw / ctx.pos_totals[i]) * 100.0).round() as i64
-                } else {
-                    0
-                };
-                Some(format!("{pct}%"))
+
+            // Preserve actual `raw_in` in TooltipRow (never silently clamp negatives to 0.0).
+            if !raw_in.is_finite() {
+                bucket.rows.push(TooltipRow {
+                    name: Arc::clone(&s.name),
+                    color: Arc::clone(&s.color),
+                    raw: f64::NAN,
+                    value: Some("—".into()),
+                    px: Some(px),
+                    py: None,
+                });
             } else {
-                ctx.custom_for_side(*side, raw)
-            };
-            bucket.rows.push(TooltipRow {
-                name: Arc::clone(s_name),
-                color: Arc::clone(s_color),
-                raw,
-                value: custom_val,
-                px: Some(px),
-                py: Some(py),
-            });
+                let custom_val = if ctx.is_expanded {
+                    let pct = if ctx.pos_totals[i] > 0.0 {
+                        ((raw_plot / ctx.pos_totals[i]) * 100.0).round() as i64
+                    } else {
+                        0
+                    };
+                    Some(format!("{pct}%"))
+                } else {
+                    ctx.custom_for_side(side, raw_in)
+                };
+                bucket.rows.push(TooltipRow {
+                    name: Arc::clone(&s.name),
+                    color: Arc::clone(&s.color),
+                    raw: raw_in,
+                    value: custom_val,
+                    px: Some(px),
+                    py: Some(py),
+                });
+            }
         }
 
         if has_area {
-            let gid = format!("dx-grad-{}-{}", ctx.cfg.kind.as_str(), si);
-            gradients.push(LinearGradientDef {
-                id: gid.clone(),
-                color: s_color.to_string(),
-                top_opacity: if ctx.is_stacked_area { 0.5 } else { 0.36 },
-                bot_opacity: 0.02,
-            });
-            ops.push(SceneOp::Path {
-                d: build_area_band_path(&top_pts, &bot_pts, ctx.cfg.curve),
-                fill: Paint::Gradient(gid),
-                fill_opacity: 1.0,
-                stroke: Paint::None,
-                stroke_width: 0.0,
-            });
+            let band_d = build_area_band_path(&top_pts, &bot_pts, ctx.cfg.curve);
+            if !band_d.is_empty() {
+                let gid = format!("dx-grad-{}-{}", ctx.cfg.kind.as_str(), si);
+                gradients.push(LinearGradientDef {
+                    id: gid.clone(),
+                    color: s.color.to_string(),
+                    top_opacity: if ctx.is_stacked_area { 0.5 } else { 0.36 },
+                    bot_opacity: 0.02,
+                });
+                ops.push(SceneOp::Path {
+                    d: band_d,
+                    fill: Paint::Gradient(gid),
+                    fill_opacity: 1.0,
+                    stroke: Paint::None,
+                    stroke_width: 0.0,
+                });
+            }
         }
         if ctx.cfg.kind != ChartKind::Scatter {
-            ops.push(SceneOp::Path {
-                d: build_curve_path(&top_pts, ctx.cfg.curve),
-                fill: Paint::None,
-                fill_opacity: 1.0,
-                stroke: Paint::Color(s_color.to_string()),
-                stroke_width: if ctx.is_spark { 2.0 } else { 2.3 },
-            });
+            let curve_d = build_curve_path(&top_pts, ctx.cfg.curve);
+            if !curve_d.is_empty() {
+                ops.push(SceneOp::Path {
+                    d: curve_d,
+                    fill: Paint::None,
+                    fill_opacity: 1.0,
+                    stroke: Paint::Color(s.color.to_string()),
+                    stroke_width: if ctx.is_spark { 2.0 } else { 2.3 },
+                });
+            }
         }
         if (ctx.cfg.show_dots || ctx.cfg.kind == ChartKind::Scatter) && !ctx.is_spark {
             for &(px, py) in &top_pts {
@@ -150,7 +189,7 @@ pub(super) fn render_lines_areas_scatter(
                     } else {
                         3.8
                     },
-                    fill: Paint::Color(s_color.to_string()),
+                    fill: Paint::Color(s.color.to_string()),
                     fill_opacity: if ctx.cfg.kind == ChartKind::Scatter {
                         0.88
                     } else {
@@ -161,7 +200,12 @@ pub(super) fn render_lines_areas_scatter(
                 });
             }
         }
-        if ctx.cfg.show_labels && !ctx.is_spark && ctx.n <= 12 && si == ctx.visible.len() - 1 {
+
+        let draw_series_labels = ctx.cfg.show_labels
+            && !ctx.is_spark
+            && ctx.n <= 12
+            && (!ctx.is_stacked_area || si == ctx.visible.len() - 1);
+        if draw_series_labels {
             for (i, &(px, py)) in top_pts.iter().enumerate() {
                 if !px.is_finite() || !py.is_finite() {
                     continue;
@@ -171,6 +215,9 @@ pub(super) fn render_lines_areas_scatter(
                 } else {
                     ctx.value_at(si, i)
                 };
+                if !val.is_finite() {
+                    continue;
+                }
                 let (lx, align) = if ctx.n > 1 && i == 0 {
                     (px + 4.0, TextAlign::Start)
                 } else if ctx.n > 1 && i == ctx.n - 1 {
@@ -188,7 +235,7 @@ pub(super) fn render_lines_areas_scatter(
                             "0%".into()
                         }
                     } else {
-                        ctx.fmt_for_side(*side, val)
+                        ctx.fmt_for_side(side, val)
                     },
                     align,
                     kind: TextKind::Value,

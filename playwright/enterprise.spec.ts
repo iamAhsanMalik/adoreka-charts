@@ -69,6 +69,8 @@ test.describe("Click-to-Highlight, WorldMap Callouts & Scales/Export Lab", () =>
     await page.getByTestId("open-enterprise-lab").click();
 
     await expect(page.getByTestId("enterprise-toggle-log")).toBeVisible();
+    await page.getByTestId("enterprise-toggle-log").click();
+    await page.getByTestId("enterprise-toggle-log").click();
     await expect(page.locator("text=SLA 500").first()).toBeVisible();
     await expect(page.locator("text=Target Band").first()).toBeVisible();
     await expect(page.locator("clipPath").first()).toBeAttached();

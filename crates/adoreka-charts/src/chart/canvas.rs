@@ -52,7 +52,7 @@ pub fn Canvas(
     let mut ctx = use_chart();
     let scene = Rc::clone(&ctx.scene.read());
     let is_canvas = ctx.active_renderer() == "canvas";
-    let has_selection = ctx.selected_bucket.read().is_some();
+    let has_selection = ctx.has_valid_selection();
     let is_brushable = *ctx.brush_enabled.read() && scene.hit_mode == HitMode::CartesianX;
     let surface_id = use_signal(next_surface_id);
     let mut surface_rect = use_signal(|| None::<(f64, f64, f64, f64)>);
@@ -60,20 +60,52 @@ pub fn Canvas(
     let mut brush_anchor = use_signal(|| None::<(f64, usize)>);
     let mut did_brush_drag = use_signal(|| false);
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
+    let path_cache = use_hook(|| {
+        Rc::new(std::cell::RefCell::new(
+            crate::chart::canvas2d::Path2dCache::default(),
+        ))
+    });
+    #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
+    let last_draw = use_hook(|| {
+        Rc::new(std::cell::RefCell::new(
+            None::<(std::rc::Weak<adoreka_charts_core::SceneIr>, bool, u32)>,
+        ))
+    });
+    #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
+    let theme_tick = use_signal(|| 0u32);
+    #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
+    let _theme_guard = use_hook(move || Rc::new(crate::chart::theme_bus::subscribe(theme_tick)));
+    #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
     {
-        let theme_tick = use_signal(|| 0u32);
-        let _theme_guard =
-            use_hook(move || Rc::new(crate::chart::theme_bus::subscribe(theme_tick)));
-
         let sid = surface_id;
+        let cache = Rc::clone(&path_cache);
+        let draw_key = Rc::clone(&last_draw);
         use_effect(move || {
-            let _tick = *theme_tick.read();
-            let dim_marks = ctx.selected_bucket.read().is_some();
+            let tick = *theme_tick.read();
+            let dim_marks = ctx.has_valid_selection();
             if ctx.active_renderer() == "canvas" {
                 let sc = Rc::clone(&ctx.scene.read());
+                let weak = Rc::downgrade(&sc);
+                let already = draw_key.borrow().as_ref().is_some_and(|(w, d, t)| {
+                    std::rc::Weak::ptr_eq(w, &weak) && *d == dim_marks && *t == tick
+                });
+                if already {
+                    return;
+                }
                 let id = format!("dx-chart-canvas-{}", *sid.read());
-                crate::chart::canvas2d::draw_scene_to_canvas2d(&id, &sc, dim_marks);
+                let mut cache_mut = cache.borrow_mut();
+                if crate::chart::canvas2d::draw_scene_to_canvas2d(
+                    &id,
+                    &sc,
+                    dim_marks,
+                    &mut cache_mut,
+                ) {
+                    *draw_key.borrow_mut() = Some((weak, dim_marks, tick));
+                }
+            } else {
+                // Reset cached draw state when leaving Canvas mode so switching back redraws.
+                *draw_key.borrow_mut() = None;
             }
         });
     }
@@ -365,23 +397,44 @@ pub fn Canvas(
                     "aria-roledescription": "interactive chart",
                     "aria-label": "{resolved_label}",
                     style: "{canvas_style}",
-                    onmounted: move |evt| async move {
-                        let data = evt.data();
-                        mounted_surface.set(Some(data.clone()));
-                        if let Ok(rect) = data.get_client_rect().await {
-                            surface_rect.set(Some((
-                                rect.origin.x,
-                                rect.origin.y,
-                                rect.size.width,
-                                rect.size.height,
-                            )));
-                        }
-                        #[cfg(target_arch = "wasm32")]
-                        {
-                            let sc = Rc::clone(&ctx.scene.peek());
-                            let id = format!("dx-chart-canvas-{}", *surface_id.peek());
-                            let dim = ctx.selected_bucket.peek().is_some();
-                            crate::chart::canvas2d::draw_scene_to_canvas2d(&id, &sc, dim);
+                    onmounted: move |evt| {
+                        #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
+                        let mount_cache = Rc::clone(&path_cache);
+                        #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
+                        let mount_draw_key = Rc::clone(&last_draw);
+                        async move {
+                            let data = evt.data();
+                            mounted_surface.set(Some(data.clone()));
+                            if let Ok(rect) = data.get_client_rect().await {
+                                surface_rect.set(Some((
+                                    rect.origin.x,
+                                    rect.origin.y,
+                                    rect.size.width,
+                                    rect.size.height,
+                                )));
+                            }
+                            #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
+                            {
+                                let sc = Rc::clone(&ctx.scene.peek());
+                                let weak = Rc::downgrade(&sc);
+                                let id = format!("dx-chart-canvas-{}", *surface_id.peek());
+                                let dim = ctx.has_valid_selection();
+                                let tick = *theme_tick.peek();
+                                let already = mount_draw_key.borrow().as_ref().is_some_and(
+                                    |(w, d, t)| std::rc::Weak::ptr_eq(w, &weak) && *d == dim && *t == tick,
+                                );
+                                if !already {
+                                    let mut cache_mut = mount_cache.borrow_mut();
+                                    if crate::chart::canvas2d::draw_scene_to_canvas2d(
+                                        &id,
+                                        &sc,
+                                        dim,
+                                        &mut cache_mut,
+                                    ) {
+                                        *mount_draw_key.borrow_mut() = Some((weak, dim, tick));
+                                    }
+                                }
+                            }
                         }
                     },
                     onpointerenter: on_pointer_enter,

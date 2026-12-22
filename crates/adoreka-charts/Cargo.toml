@@ -11,9 +11,9 @@ keywords.workspace = true
 categories.workspace = true
 
 [features]
-default = ["svg", "cartesian", "polar", "candlestick"]
+default = ["canvas", "cartesian", "polar", "candlestick"]
 full = ["default", "world-map", "serde"]
-svg = []
+canvas = []
 cartesian = ["adoreka-charts-core/cartesian"]
 polar = ["adoreka-charts-core/polar"]
 candlestick = ["adoreka-charts-core/candlestick"]
