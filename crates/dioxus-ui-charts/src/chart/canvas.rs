@@ -1,11 +1,11 @@
 //! `chart::Canvas` — renders `Rc<SceneIr>` to pure SVG (universal: Web/Desktop/Mobile/SSR/Blitz)
 //! or HiDPI HTML5 Canvas2D (`wasm32`, 1 DOM node for 50K+ raw marks, zero `document::eval`)
-//! with reactive dark/light theme & OS color-scheme redraws (`MutationObserver` + `matchMedia`),
-//! inherited typography, full CSS `var(--*)` / `#RGB` / `#RRGGBB` / `rgb()` / `hsl()` resolution,
-//! viewBox-scaled `O(log N)` binary-search hit-testing, zero-clone `HoverState`, an isolated
-//! `ChartHoverOverlay` component so pointer moves never re-render static chart geometry,
-//! `data-part` theming hooks, a visually-hidden accessible data table fallback, and Dioxus 0.8
-//! `NamedKey` navigation.
+//! with a single shared dark/light theme & DPR observer (`MutationObserver` + `matchMedia` +
+//! `resize`), inherited typography, full CSS `var(--*)` / `#RGB` / `#RRGGBB` / `oklch()` /
+//! `color-mix()` resolution, viewBox-scaled `O(log N)` binary-search hit-testing, zero-clone
+//! `HoverState`, an isolated `ChartHoverOverlay` component so pointer moves never re-render static
+//! chart geometry, `data-part` theming hooks, a visually-hidden accessible data table fallback,
+//! and Dioxus 0.8 `NamedKey` navigation.
 
 use std::rc::Rc;
 #[cfg(target_arch = "wasm32")]
@@ -30,6 +30,74 @@ fn next_canvas_id() -> String {
 #[cfg(not(target_arch = "wasm32"))]
 fn next_canvas_id() -> String {
     String::new()
+}
+
+/// Applies an opacity factor `[0.0, 1.0]` to any resolved CSS color string for Canvas2D gradients.
+/// Uses fast `rgba(...)` for `#RGB`, `#RRGGBB`, and legacy comma-separated `rgb()`/`rgba()`, and
+/// falls back to standard CSS `color-mix(in srgb, <color> <pct>%, transparent)` for `oklch()`,
+/// `lab()`, space-syntax `rgb()`, `hsl()`, and named colors (Tailwind v4 / shadcn compatible).
+#[cfg(any(target_arch = "wasm32", test))]
+fn mix_color_with_alpha(color: &str, alpha: f64) -> String {
+    let trimmed = color.trim();
+    if trimmed.is_empty() {
+        return "transparent".to_string();
+    }
+    let a = alpha.clamp(0.0, 1.0);
+    if (a - 1.0).abs() < 1e-6 {
+        return trimmed.to_string();
+    }
+
+    if let Some(hex) = trimmed.strip_prefix('#') {
+        if hex.len() == 6
+            && let (Ok(r), Ok(g), Ok(b)) = (
+                u8::from_str_radix(&hex[0..2], 16),
+                u8::from_str_radix(&hex[2..4], 16),
+                u8::from_str_radix(&hex[4..6], 16),
+            )
+        {
+            return format!("rgba({r}, {g}, {b}, {a:.3})");
+        }
+        if hex.len() == 3
+            && let (Ok(r), Ok(g), Ok(b)) = (
+                u8::from_str_radix(&hex[0..1], 16),
+                u8::from_str_radix(&hex[1..2], 16),
+                u8::from_str_radix(&hex[2..3], 16),
+            )
+        {
+            return format!("rgba({}, {}, {}, {a:.3})", r * 17, g * 17, b * 17);
+        }
+    }
+
+    if let Some(inner) = trimmed
+        .strip_prefix("rgb(")
+        .and_then(|s| s.strip_suffix(')'))
+        && inner.contains(',')
+    {
+        return format!("rgba({inner}, {a:.3})");
+    }
+
+    if let Some(inner) = trimmed
+        .strip_prefix("rgba(")
+        .and_then(|s| s.strip_suffix(')'))
+        && inner.contains(',')
+    {
+        let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+        if parts.len() == 4 {
+            let base_a = parts[3].parse::<f64>().unwrap_or(1.0);
+            return format!(
+                "rgba({}, {}, {}, {:.3})",
+                parts[0],
+                parts[1],
+                parts[2],
+                (base_a * a).clamp(0.0, 1.0)
+            );
+        }
+    }
+
+    format!(
+        "color-mix(in srgb, {trimmed} {:.1}%, transparent)",
+        a * 100.0
+    )
 }
 
 /// Resolves CSS `var(--token, fallback)` strings using computed styles on the target canvas.
@@ -58,8 +126,6 @@ fn resolve_css_color(raw: &str, style: Option<&web_sys::CssStyleDeclaration>) ->
     trimmed.to_string()
 }
 
-/// Converts `#RGB`, `#RRGGBB`, `rgb(...)`, `rgba(...)`, `hsl(...)`, or `hsla(...)` into an
-/// alpha-modulated CSS color string for `CanvasGradient` color stops.
 #[cfg(target_arch = "wasm32")]
 fn color_with_alpha(
     color: &str,
@@ -67,76 +133,7 @@ fn color_with_alpha(
     style: Option<&web_sys::CssStyleDeclaration>,
 ) -> String {
     let resolved = resolve_css_color(color, style);
-    let trimmed = resolved.trim();
-    let a = alpha.clamp(0.0, 1.0);
-
-    if let Some(hex) = trimmed.strip_prefix('#') {
-        if hex.len() == 6
-            && let (Ok(r), Ok(g), Ok(b)) = (
-                u8::from_str_radix(&hex[0..2], 16),
-                u8::from_str_radix(&hex[2..4], 16),
-                u8::from_str_radix(&hex[4..6], 16),
-            )
-        {
-            return format!("rgba({r}, {g}, {b}, {a:.3})");
-        }
-        if hex.len() == 3
-            && let (Ok(r), Ok(g), Ok(b)) = (
-                u8::from_str_radix(&hex[0..1], 16),
-                u8::from_str_radix(&hex[1..2], 16),
-                u8::from_str_radix(&hex[2..3], 16),
-            )
-        {
-            return format!("rgba({}, {}, {}, {a:.3})", r * 17, g * 17, b * 17);
-        }
-    }
-
-    if let Some(inner) = trimmed
-        .strip_prefix("rgb(")
-        .and_then(|s| s.strip_suffix(')'))
-    {
-        return format!("rgba({inner}, {a:.3})");
-    }
-    if let Some(inner) = trimmed
-        .strip_prefix("rgba(")
-        .and_then(|s| s.strip_suffix(')'))
-    {
-        let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
-        if parts.len() == 4 {
-            let base_a = parts[3].parse::<f64>().unwrap_or(1.0);
-            return format!(
-                "rgba({}, {}, {}, {:.3})",
-                parts[0],
-                parts[1],
-                parts[2],
-                (base_a * a).clamp(0.0, 1.0)
-            );
-        }
-    }
-    if let Some(inner) = trimmed
-        .strip_prefix("hsl(")
-        .and_then(|s| s.strip_suffix(')'))
-    {
-        return format!("hsla({inner}, {a:.3})");
-    }
-    if let Some(inner) = trimmed
-        .strip_prefix("hsla(")
-        .and_then(|s| s.strip_suffix(')'))
-    {
-        let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
-        if parts.len() == 4 {
-            let base_a = parts[3].parse::<f64>().unwrap_or(1.0);
-            return format!(
-                "hsla({}, {}, {}, {:.3})",
-                parts[0],
-                parts[1],
-                parts[2],
-                (base_a * a).clamp(0.0, 1.0)
-            );
-        }
-    }
-
-    trimmed.to_string()
+    mix_color_with_alpha(&resolved, alpha)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -161,9 +158,9 @@ fn resolve_canvas_paint(
 }
 
 /// Pure-Rust `web-sys` HTML5 Canvas2D renderer for `SceneIr` (zero `document::eval`).
-/// Supports HiDPI `devicePixelRatio` scaling, inherited CSS typography, full CSS variable
-/// resolution, `CanvasGradient` area fills, `Path2d` vector curves, circles, dashed gridlines,
-/// and crisp axis/value labels.
+/// Supports HiDPI `devicePixelRatio` scaling, inherited CSS typography, full CSS variable &
+/// `oklch()`/`color-mix()` resolution, `CanvasGradient` area fills, `Path2d` vector curves,
+/// circles, dashed gridlines, and crisp axis/value labels.
 #[cfg(target_arch = "wasm32")]
 fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
     use adoreka_charts::{Paint, TextAlign};
@@ -391,30 +388,117 @@ fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
     ctx.set_global_alpha(1.0);
 }
 
+/// Shared single-instance browser theme & DPR observer bus across all mounted `chart::Canvas`
+/// components (prevents creating N duplicate `MutationObserver`s on N-chart dashboards).
 #[cfg(target_arch = "wasm32")]
-struct ThemeObserverGuard {
-    observer: Option<web_sys::MutationObserver>,
-    _mut_cb: Option<wasm_bindgen::closure::Closure<dyn FnMut(js_sys::Array)>>,
-    mql: Option<web_sys::MediaQueryList>,
-    mql_cb: Option<wasm_bindgen::closure::Closure<dyn FnMut()>>,
-}
+mod shared_theme_bus {
+    use std::cell::RefCell;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
-#[cfg(target_arch = "wasm32")]
-impl Drop for ThemeObserverGuard {
-    fn drop(&mut self) {
-        if let Some(obs) = self.observer.take() {
-            obs.disconnect();
+    use dioxus::prelude::*;
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen::closure::Closure;
+
+    static NEXT_SUB_ID: AtomicU64 = AtomicU64::new(1);
+
+    #[derive(Default)]
+    struct ThemeBus {
+        initialized: bool,
+        subscribers: Vec<(u64, Signal<u32>)>,
+        _observer: Option<web_sys::MutationObserver>,
+        _mut_cb: Option<Closure<dyn FnMut(js_sys::Array)>>,
+        _mql: Option<web_sys::MediaQueryList>,
+        _mql_cb: Option<Closure<dyn FnMut()>>,
+        _resize_cb: Option<Closure<dyn FnMut()>>,
+    }
+
+    thread_local! {
+        static BUS: RefCell<ThemeBus> = RefCell::new(ThemeBus::default());
+    }
+
+    fn notify_all() {
+        let targets: Vec<Signal<u32>> =
+            BUS.with(|cell| cell.borrow().subscribers.iter().map(|(_, s)| *s).collect());
+        for mut sig in targets {
+            if let Ok(mut w) = sig.try_write() {
+                *w = w.wrapping_add(1);
+            }
         }
-        if let (Some(mql), Some(cb)) = (self.mql.take(), self.mql_cb.take()) {
-            use wasm_bindgen::JsCast;
-            let _ = mql.remove_event_listener_with_callback("change", cb.as_ref().unchecked_ref());
+    }
+
+    fn ensure_initialized(bus: &mut ThemeBus) {
+        if bus.initialized {
+            return;
         }
+        bus.initialized = true;
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+
+        if let Some(doc) = window.document()
+            && let Some(root_el) = doc.document_element()
+        {
+            let cb = Closure::<dyn FnMut(js_sys::Array)>::new(move |_records: js_sys::Array| {
+                notify_all();
+            });
+            if let Ok(obs) = web_sys::MutationObserver::new(cb.as_ref().unchecked_ref()) {
+                let opts = web_sys::MutationObserverInit::new();
+                opts.set_attributes(true);
+                let filter =
+                    js_sys::Array::of3(&"data-theme".into(), &"class".into(), &"style".into());
+                opts.set_attribute_filter(&filter);
+                let _ = obs.observe_with_options(&root_el, &opts);
+                bus._observer = Some(obs);
+                bus._mut_cb = Some(cb);
+            }
+        }
+
+        if let Ok(Some(mql)) = window.match_media("(prefers-color-scheme: dark)") {
+            let cb = Closure::<dyn FnMut()>::new(move || {
+                notify_all();
+            });
+            let _ = mql.add_event_listener_with_callback("change", cb.as_ref().unchecked_ref());
+            bus._mql = Some(mql);
+            bus._mql_cb = Some(cb);
+        }
+
+        let resize_cb = Closure::<dyn FnMut()>::new(move || {
+            notify_all();
+        });
+        let _ =
+            window.add_event_listener_with_callback("resize", resize_cb.as_ref().unchecked_ref());
+        bus._resize_cb = Some(resize_cb);
+    }
+
+    pub struct ThemeSubscriptionGuard {
+        id: u64,
+    }
+
+    impl Drop for ThemeSubscriptionGuard {
+        fn drop(&mut self) {
+            let id = self.id;
+            let _ = BUS.try_with(|cell| {
+                if let Ok(mut bus) = cell.try_borrow_mut() {
+                    bus.subscribers.retain(|(sid, _)| *sid != id);
+                }
+            });
+        }
+    }
+
+    pub fn subscribe(sig: Signal<u32>) -> ThemeSubscriptionGuard {
+        let id = NEXT_SUB_ID.fetch_add(1, Ordering::Relaxed);
+        BUS.with(|cell| {
+            let mut bus = cell.borrow_mut();
+            ensure_initialized(&mut bus);
+            bus.subscribers.push((id, sig));
+        });
+        ThemeSubscriptionGuard { id }
     }
 }
 
 /// Headless chart surface supporting both pure SVG and HiDPI HTML5 Canvas2D (`wasm32`)
-/// with reactive dark/light theme redraws, an isolated hover overlay, `data-part` styling hooks,
-/// keyboard navigation, and screen-reader data table fallback.
+/// with a shared dark/light theme & DPR redraw observer, an isolated hover overlay, `data-part`
+/// styling hooks, keyboard navigation, and screen-reader data table fallback.
 #[component]
 pub fn Canvas(
     #[props(default)] class: String,
@@ -429,58 +513,8 @@ pub fn Canvas(
 
     #[cfg(target_arch = "wasm32")]
     {
-        let mut theme_tick = use_signal(|| 0u32);
-        let _theme_guard = use_hook(move || {
-            use wasm_bindgen::JsCast;
-            let mut observer = None;
-            let mut mut_cb = None;
-            let mut mql_out = None;
-            let mut mql_cb_out = None;
-
-            if let Some(window) = web_sys::window() {
-                if let Some(doc) = window.document()
-                    && let Some(root_el) = doc.document_element()
-                {
-                    let cb = wasm_bindgen::closure::Closure::<dyn FnMut(js_sys::Array)>::new(
-                        move |_records: js_sys::Array| {
-                            let next = theme_tick.peek().wrapping_add(1);
-                            theme_tick.set(next);
-                        },
-                    );
-                    if let Ok(obs) = web_sys::MutationObserver::new(cb.as_ref().unchecked_ref()) {
-                        let opts = web_sys::MutationObserverInit::new();
-                        opts.set_attributes(true);
-                        let filter = js_sys::Array::of3(
-                            &"data-theme".into(),
-                            &"class".into(),
-                            &"style".into(),
-                        );
-                        opts.set_attribute_filter(&filter);
-                        let _ = obs.observe_with_options(&root_el, &opts);
-                        observer = Some(obs);
-                        mut_cb = Some(cb);
-                    }
-                }
-
-                if let Ok(Some(mql)) = window.match_media("(prefers-color-scheme: dark)") {
-                    let cb = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
-                        let next = theme_tick.peek().wrapping_add(1);
-                        theme_tick.set(next);
-                    });
-                    let _ =
-                        mql.add_event_listener_with_callback("change", cb.as_ref().unchecked_ref());
-                    mql_out = Some(mql);
-                    mql_cb_out = Some(cb);
-                }
-            }
-
-            Rc::new(ThemeObserverGuard {
-                observer,
-                _mut_cb: mut_cb,
-                mql: mql_out,
-                mql_cb: mql_cb_out,
-            })
-        });
+        let theme_tick = use_signal(|| 0u32);
+        let _theme_guard = use_hook(move || Rc::new(shared_theme_bus::subscribe(theme_tick)));
 
         let cid = canvas_id;
         use_effect(move || {
@@ -619,7 +653,7 @@ pub fn Canvas(
                     "data-chart-canvas": "",
                     "data-renderer": "canvas",
                     tabindex: "0",
-                    role: "img",
+                    role: "group",
                     "aria-roledescription": "interactive chart",
                     "aria-label": "{resolved_label}",
                     style: "{canvas_style}",
@@ -675,7 +709,7 @@ pub fn Canvas(
                     "data-chart-canvas": "",
                     "data-renderer": "svg",
                     tabindex: "0",
-                    role: "img",
+                    role: "group",
                     "aria-roledescription": "interactive chart",
                     "aria-label": "{resolved_label}",
                     view_box: "{view_box}",
@@ -967,5 +1001,46 @@ fn ChartHoverOverlay() -> Element {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mix_color_with_alpha;
+
+    #[test]
+    fn color_alpha_mixing_handles_hex_rgb_oklch_lab_and_named() {
+        assert_eq!(
+            mix_color_with_alpha("#6366f1", 0.36),
+            "rgba(99, 102, 241, 0.360)"
+        );
+        assert_eq!(
+            mix_color_with_alpha("#f0a", 0.5),
+            "rgba(255, 0, 170, 0.500)"
+        );
+        assert_eq!(
+            mix_color_with_alpha("rgb(10, 20, 30)", 0.25),
+            "rgba(10, 20, 30, 0.250)"
+        );
+        assert_eq!(
+            mix_color_with_alpha("rgba(10, 20, 30, 0.5)", 0.5),
+            "rgba(10, 20, 30, 0.250)"
+        );
+        assert_eq!(
+            mix_color_with_alpha("rgb(99 102 241)", 0.3),
+            "color-mix(in srgb, rgb(99 102 241) 30.0%, transparent)"
+        );
+        assert_eq!(
+            mix_color_with_alpha("oklch(0.65 0.2 260)", 0.36),
+            "color-mix(in srgb, oklch(0.65 0.2 260) 36.0%, transparent)"
+        );
+        assert_eq!(
+            mix_color_with_alpha("red", 0.4),
+            "color-mix(in srgb, red 40.0%, transparent)"
+        );
+        assert_eq!(
+            mix_color_with_alpha("oklch(0.65 0.2 260)", 1.0),
+            "oklch(0.65 0.2 260)"
+        );
     }
 }
