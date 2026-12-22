@@ -2,11 +2,12 @@
 //! with automatic Rank/Peak badge, % vs previous, % share, persistent ARIA live region,
 //! and SyncGroup support.
 
-use adoreka_charts::{HitMode, TooltipMode, format_number};
+use adoreka_charts::{HitMode, TooltipMode, compute_tooltip_analytics, format_number};
 use dioxus::prelude::*;
 
 use crate::chart::context::use_chart;
 
+/// Headless rich analytics tooltip rendered inside `chart::Root`.
 #[component]
 pub fn Tooltip(#[props(default)] class: String) -> Element {
     let ctx = use_chart();
@@ -16,8 +17,8 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
     }
 
     let hover = ctx.effective_hover();
-    let analytics = ctx.tooltip_analytics();
-    let is_sequential = ctx.scene.read().hit_mode == HitMode::CartesianX;
+    let scene = ctx.scene.read();
+    let is_sequential = scene.hit_mode == HitMode::CartesianX;
     let hide_label = *ctx.hide_tooltip_label.read();
     let show_total = *ctx.show_tooltip_total.read();
     let indicator = *ctx.tooltip_indicator.read();
@@ -52,8 +53,11 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
     }
 
     // For Cursor mode, ignore synced hover from sibling charts (client_x/y belong to the sibling)
-    let active_pair = match (hover, analytics) {
-        (Some(h), Some(meta)) if !(mode == TooltipMode::Cursor && h.is_synced) => Some((h, meta)),
+    let active_pair = match hover {
+        Some(h) if !(mode == TooltipMode::Cursor && h.is_synced) => {
+            let meta = compute_tooltip_analytics(scene.as_ref(), &h.bucket);
+            Some((h, meta))
+        }
         _ => None,
     };
 

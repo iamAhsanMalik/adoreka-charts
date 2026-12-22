@@ -1,5 +1,5 @@
 //! Pure-Rust numerical algorithms: Heckbert nice ticks, LTTB downsampling,
-//! Fritsch–Butland monotone cubic Hermite splines, and SVG path geometry builders.
+//! zero-allocation Fritsch–Butland monotone cubic Hermite splines, and SVG path geometry builders.
 
 use std::fmt::Write as _;
 
@@ -151,58 +151,45 @@ pub fn lttb_downsample(points: &[DataPoint], threshold: usize) -> Vec<DataPoint>
     out
 }
 
-type CubicSegment = ((f64, f64), (f64, f64), (f64, f64), (f64, f64));
+#[inline]
+fn segment_slope(p0: (f64, f64), p1: (f64, f64)) -> (f64, f64) {
+    let dx = p1.0 - p0.0;
+    if dx > 1e-9 {
+        let s = (p1.1 - p0.1) / dx;
+        (dx, if s.is_finite() { s } else { 0.0 })
+    } else {
+        (dx, 0.0)
+    }
+}
 
-/// Computes Fritsch-Butland monotone cubic Hermite control points for a finite,
-/// non-decreasing-X run of points.
-fn monotone_cubics(clean: &[(f64, f64)]) -> Vec<CubicSegment> {
-    let n = clean.len();
+/// Computes the Fritsch–Butland monotone Hermite tangent at vertex `i` in `O(1)` time
+/// with zero intermediate heap allocations.
+#[inline]
+fn monotone_tangent(pts: &[(f64, f64)], i: usize) -> f64 {
+    let n = pts.len();
     if n < 2 {
-        return Vec::new();
+        return 0.0;
     }
-    let mut dx = vec![0.0; n - 1];
-    let mut m = vec![0.0; n - 1];
-    for i in 0..(n - 1) {
-        let step = clean[i + 1].0 - clean[i].0;
-        dx[i] = step;
-        if step > 1e-9 {
-            let slope = (clean[i + 1].1 - clean[i].1) / step;
-            m[i] = if slope.is_finite() { slope } else { 0.0 };
+    if i == 0 {
+        return segment_slope(pts[0], pts[1]).1;
+    }
+    if i + 1 >= n {
+        return segment_slope(pts[n - 2], pts[n - 1]).1;
+    }
+    let (dx0, m0) = segment_slope(pts[i - 1], pts[i]);
+    let (dx1, m1) = segment_slope(pts[i], pts[i + 1]);
+    if dx0 <= 1e-9 || dx1 <= 1e-9 || m0 * m1 <= 0.0 {
+        0.0
+    } else {
+        let w1 = dx0 + 2.0 * dx1;
+        let w2 = 2.0 * dx0 + dx1;
+        let denom = (w1 / m0) + (w2 / m1);
+        if denom.is_finite() && denom.abs() > 1e-12 {
+            (w1 + w2) / denom
         } else {
-            m[i] = 0.0;
+            0.0
         }
     }
-    let mut t = vec![0.0; n];
-    t[0] = m[0];
-    t[n - 1] = m[n - 2];
-    for i in 1..(n - 1) {
-        if dx[i - 1] <= 1e-9 || dx[i] <= 1e-9 || m[i - 1] * m[i] <= 0.0 {
-            t[i] = 0.0;
-        } else {
-            let w1 = dx[i - 1] + 2.0 * dx[i];
-            let w2 = 2.0 * dx[i - 1] + dx[i];
-            let denom = (w1 / m[i - 1]) + (w2 / m[i]);
-            t[i] = if denom.is_finite() && denom.abs() > 1e-12 {
-                (w1 + w2) / denom
-            } else {
-                0.0
-            };
-        }
-    }
-    let mut out = Vec::with_capacity(n - 1);
-    for i in 0..(n - 1) {
-        let p0 = clean[i];
-        let p1 = clean[i + 1];
-        if dx[i] <= 1e-9 {
-            out.push((p0, p0, p1, p1));
-        } else {
-            let h = dx[i] / 3.0;
-            let cp1 = (p0.0 + h, p0.1 + t[i] * h);
-            let cp2 = (p1.0 - h, p1.1 - t[i + 1] * h);
-            out.push((p0, cp1, cp2, p1));
-        }
-    }
-    out
 }
 
 fn append_run_forward(d: &mut String, run: &[(f64, f64)], curve: CurveKind) {
@@ -237,16 +224,27 @@ fn append_run_forward(d: &mut String, run: &[(f64, f64)], curve: CurveKind) {
             }
         }
         CurveKind::Monotone => {
-            for (p0, cp1, cp2, p1) in monotone_cubics(run) {
-                if (p1.0 - p0.0).abs() <= 1e-9 {
+            let mut t0 = monotone_tangent(run, 0);
+            for i in 0..(run.len() - 1) {
+                let p0 = run[i];
+                let p1 = run[i + 1];
+                let t1 = monotone_tangent(run, i + 1);
+                let dx = p1.0 - p0.0;
+                if dx <= 1e-9 {
                     let _ = write!(d, " L{:.2} {:.2}", p1.0, p1.1);
                 } else {
+                    let h = dx / 3.0;
+                    let cp1x = p0.0 + h;
+                    let cp1y = p0.1 + t0 * h;
+                    let cp2x = p1.0 - h;
+                    let cp2y = p1.1 - t1 * h;
                     let _ = write!(
                         d,
-                        " C{:.2} {:.2},{:.2} {:.2},{:.2} {:.2}",
-                        cp1.0, cp1.1, cp2.0, cp2.1, p1.0, p1.1
+                        " C{cp1x:.2} {cp1y:.2},{cp2x:.2} {cp2y:.2},{:.2} {:.2}",
+                        p1.0, p1.1
                     );
                 }
+                t0 = t1;
             }
         }
     }
@@ -305,16 +303,27 @@ fn append_area_band_run(
                 }
             }
             CurveKind::Monotone => {
-                for (p0, cp1, cp2, p1) in monotone_cubics(clean_bot).into_iter().rev() {
-                    if (p1.0 - p0.0).abs() <= 1e-9 {
+                let mut t1 = monotone_tangent(clean_bot, clean_bot.len() - 1);
+                for i in (0..(clean_bot.len() - 1)).rev() {
+                    let p0 = clean_bot[i];
+                    let p1 = clean_bot[i + 1];
+                    let t0 = monotone_tangent(clean_bot, i);
+                    let dx = p1.0 - p0.0;
+                    if dx <= 1e-9 {
                         let _ = write!(d, " L{:.2} {:.2}", p0.0, p0.1);
                     } else {
+                        let h = dx / 3.0;
+                        let cp1x = p0.0 + h;
+                        let cp1y = p0.1 + t0 * h;
+                        let cp2x = p1.0 - h;
+                        let cp2y = p1.1 - t1 * h;
                         let _ = write!(
                             d,
-                            " C{:.2} {:.2},{:.2} {:.2},{:.2} {:.2}",
-                            cp2.0, cp2.1, cp1.0, cp1.1, p0.0, p0.1
+                            " C{cp2x:.2} {cp2y:.2},{cp1x:.2} {cp1y:.2},{:.2} {:.2}",
+                            p0.0, p0.1
                         );
                     }
+                    t1 = t0;
                 }
             }
         }

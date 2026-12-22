@@ -1,4 +1,5 @@
-//! `O(log N)` hit-testing, tooltip analytics, and idle peak callout geometry.
+//! `O(log N)` hit-testing, zero-allocation `O(N)` tooltip analytics,
+//! and idle peak callout geometry.
 
 use crate::data::format_number;
 
@@ -150,40 +151,49 @@ pub fn hit_test_scene(scene: &SceneIr, rel_x: f64, rel_y: f64) -> Option<HitBuck
     }
 }
 
-/// Computes rich tooltip analytics (rank, % delta vs prev, % share, vs average) for any hovered bucket.
-pub fn compute_tooltip_analytics(scene: &SceneIr, bucket: &HitBucket) -> TooltipAnalytics {
-    let bucket_total = |b: &HitBucket| -> f64 {
-        b.rows
-            .iter()
-            .map(|r| if r.raw.is_finite() { r.raw } else { 0.0 })
-            .sum()
-    };
-    let totals: Vec<f64> = scene.hit_buckets.iter().map(bucket_total).collect();
-    let cur_idx = scene
-        .hit_buckets
+#[inline]
+fn bucket_total(b: &HitBucket) -> f64 {
+    b.rows
         .iter()
-        .position(|b| b.index == bucket.index);
-    let cur_total = cur_idx
-        .map(|i| totals[i])
-        .unwrap_or_else(|| bucket_total(bucket));
-    let sum_all: f64 = totals.iter().map(|v| v.abs()).sum();
-    let avg_all = if totals.is_empty() {
+        .map(|r| if r.raw.is_finite() { r.raw } else { 0.0 })
+        .sum()
+}
+
+/// Computes rich tooltip analytics (rank, % delta vs prev, % share, vs average) for any hovered
+/// bucket in `O(N)` time with zero heap allocations.
+pub fn compute_tooltip_analytics(scene: &SceneIr, bucket: &HitBucket) -> TooltipAnalytics {
+    let cur_total = bucket_total(bucket);
+    let count = scene.hit_buckets.len();
+
+    let mut sum_abs = 0.0_f64;
+    let mut sum_signed = 0.0_f64;
+    let mut higher_count = 0usize;
+    let mut prev_total: Option<f64> = None;
+    let mut last_total: Option<f64> = None;
+
+    for b in &scene.hit_buckets {
+        let t = bucket_total(b);
+        if b.index == bucket.index {
+            prev_total = last_total;
+        }
+        sum_abs += t.abs();
+        sum_signed += t;
+        if t > cur_total && (t - cur_total).abs() >= 1e-9 {
+            higher_count += 1;
+        }
+        last_total = Some(t);
+    }
+
+    let avg_all = if count == 0 {
         0.0
     } else {
-        totals.iter().sum::<f64>() / totals.len() as f64
+        sum_signed / count as f64
     };
+    let rank = higher_count + 1;
 
-    let mut sorted_desc = totals.clone();
-    sorted_desc.sort_by(|a, b| b.total_cmp(a));
-    let rank = sorted_desc
-        .iter()
-        .position(|v| (v - cur_total).abs() < 1e-9)
-        .map(|i| i + 1)
-        .unwrap_or(1);
-
-    let prev_pct = cur_idx.and_then(|i| {
-        if i > 0 && totals[i - 1].abs() > 1e-9 {
-            Some(((cur_total - totals[i - 1]) / totals[i - 1].abs()) * 100.0)
+    let prev_pct = prev_total.and_then(|prev| {
+        if prev.abs() > 1e-9 {
+            Some(((cur_total - prev) / prev.abs()) * 100.0)
         } else {
             None
         }
@@ -193,8 +203,8 @@ pub fn compute_tooltip_analytics(scene: &SceneIr, bucket: &HitBucket) -> Tooltip
     } else {
         None
     };
-    let share_of_all = if sum_all > 1e-9 {
-        Some((cur_total.abs() / sum_all) * 100.0)
+    let share_of_all = if sum_abs > 1e-9 {
+        Some((cur_total.abs() / sum_abs) * 100.0)
     } else {
         None
     };
@@ -212,7 +222,7 @@ pub fn compute_tooltip_analytics(scene: &SceneIr, bucket: &HitBucket) -> Tooltip
     TooltipAnalytics {
         cur_total,
         rank,
-        count: scene.hit_buckets.len(),
+        count,
         prev_pct,
         vs_avg_pct,
         share_of_all,
@@ -226,18 +236,16 @@ pub fn compute_peak_callout(scene: &SceneIr) -> Option<PeakCallout> {
     if scene.hit_buckets.is_empty() {
         return None;
     }
-    let sum_b = |b: &HitBucket| -> f64 {
-        b.rows
-            .iter()
-            .map(|r| if r.raw.is_finite() { r.raw } else { 0.0 })
-            .sum()
-    };
-    let total_all: f64 = scene.hit_buckets.iter().map(|b| sum_b(b).abs()).sum();
+    let total_all: f64 = scene
+        .hit_buckets
+        .iter()
+        .map(|b| bucket_total(b).abs())
+        .sum();
     let best = scene
         .hit_buckets
         .iter()
-        .max_by(|a, b| sum_b(a).total_cmp(&sum_b(b)))?;
-    let best_val = sum_b(best);
+        .max_by(|a, b| bucket_total(a).total_cmp(&bucket_total(b)))?;
+    let best_val = bucket_total(best);
     let color = best
         .rows
         .first()
