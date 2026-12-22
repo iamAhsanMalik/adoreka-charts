@@ -1,0 +1,40 @@
+[package]
+name = "adoreka-charts-core"
+description = "Framework-agnostic pure-Rust Scene IR, LTTB downsampling, monotone spline math, and 3D orthographic WorldMap engine."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+serde = { workspace = true, optional = true }
+
+[dev-dependencies]
+criterion = "0.5"
+proptest = "1"
+
+[[bench]]
+name = "chart_benchmarks"
+harness = false
+
+[features]
+default = ["cartesian", "polar", "candlestick"]
+full = ["default", "world-map", "serde"]
+cartesian = []
+polar = []
+candlestick = []
+world-map = []
+serde = ["dep:serde"]
+# Backwards-compatible aliases for fine-grained chart flags
+area = ["cartesian"]
+bar = ["cartesian"]
+line = ["cartesian"]
+scatter = ["cartesian"]
+sparkline = ["cartesian"]
+pie = ["polar"]
+radar = ["polar"]
+radial = ["polar"]

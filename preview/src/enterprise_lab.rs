@@ -1,4 +1,4 @@
-//! Interactive Scales, Dual Axis, Brush/Zoom, Selection & Export Laboratory for `dioxus-ui-charts`.
+//! Interactive Scales, Dual Axis, Brush/Zoom, Selection & Export Laboratory for `adoreka-charts`.
 //! Live browser demos of `YScaleKind::log10`, `XScaleKind::Time` (with automatic sorting),
 //! exact `ScaleDomain::fixed` plot-box clipping, dual Y-axes (`YAxisSide::Left/Right`),
 //! interactive drag-to-zoom / brush range selection, `ReferenceLine`/`ReferenceBand`, custom
@@ -7,9 +7,9 @@
 
 use std::collections::BTreeSet;
 
+use adoreka_charts::core::build_chart_scene;
+use adoreka_charts::prelude::*;
 use dioxus::prelude::*;
-use dioxus_ui_charts::core::build_chart_scene;
-use dioxus_ui_charts::prelude::*;
 use dx_docs_kit::prelude::TocEntry;
 
 pub const ENTERPRISE_LAB_TOC: &[TocEntry] = &[

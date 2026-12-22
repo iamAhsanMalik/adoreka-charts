@@ -1,4 +1,4 @@
-//! Interactive Performance Laboratory for `adoreka-charts` + `dioxus-ui-charts`.
+//! Interactive Performance Laboratory for `adoreka-charts-core` + `adoreka-charts`.
 //! Measures real client-side dataset generation, LTTB downsampling, Scene IR compilation,
 //! SVG vs HTML5 Canvas2D rendering, throughput (M pts/sec), DOM element count, multi-chart
 //! dashboard rendering, live streaming, and JSON/CSV export up to 5,000,000 data points.
@@ -6,9 +6,9 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
+use adoreka_charts::core::{SceneConfig, build_chart_scene};
+use adoreka_charts::prelude::*;
 use dioxus::prelude::*;
-use dioxus_ui_charts::core::{SceneConfig, build_chart_scene};
-use dioxus_ui_charts::prelude::*;
 use dx_docs_kit::prelude::TocEntry;
 
 pub const PERF_LAB_TOC: &[TocEntry] = &[
@@ -306,7 +306,7 @@ pub fn PerfLabView() -> Element {
                 span { class: "dx-kicker", "LIVE BROWSER PERFORMANCE LABORATORY" }
                 h1 { class: "dx-h1", "Dioxus Charts Performance Lab" }
                 p { class: "dx-lead",
-                    "Real-time, client-side benchmark laboratory running pure-Rust adoreka-charts + SVG and HTML5 Canvas2D renderers in your browser — up to 5,000,000 points live. Zero simulated numbers."
+                    "Real-time, client-side benchmark laboratory running pure-Rust adoreka-charts-core + SVG and HTML5 Canvas2D renderers in your browser — up to 5,000,000 points live. Zero simulated numbers."
                 }
             }
 

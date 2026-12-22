@@ -1,8 +1,8 @@
 //! Base UI-inspired documentation pages powered by `dx-docs-kit`'s shared
 //! `PreviewWindow`, `CodeBlock`, `PropsTable`, and `PartsTable`.
 
+use adoreka_charts::prelude::*;
 use dioxus::prelude::*;
-use dioxus_ui_charts::prelude::*;
 use dx_docs_kit::prelude::{CodeBlock, PartRow, PartsTable, PreviewWindow, PropsTable};
 
 use crate::docs_data::*;
@@ -20,7 +20,7 @@ pub fn DocHeader(eyebrow: &'static str, title: &'static str, lead: &'static str)
                     span { class: "dx-kicker", "{eyebrow}" }
                     h1 { class: "dx-h1", "{title}" }
                 }
-                code { class: "dx-cli-pill", "cargo add dioxus-ui-charts --features full" }
+                code { class: "dx-cli-pill", "cargo add adoreka-charts --features full" }
             }
             p { class: "dx-lead", "{lead}" }
         }
@@ -122,11 +122,11 @@ pub fn InstallationView() -> Element {
             DocHeader {
                 eyebrow: "GETTING STARTED",
                 title: "Installation & Setup",
-                lead: "Two-crate architecture: pure-Rust adoreka-charts core + strictly headless dioxus-ui-charts primitives for Dioxus 0.8 (zero document::eval)."
+                lead: "Two-crate architecture: pure-Rust adoreka-charts-core core + strictly headless adoreka-charts primitives for Dioxus 0.8 (zero document::eval)."
             }
             section { id: "install-crates", class: "dx-doc-section",
                 h2 { class: "dx-h2", "Crate Setup" }
-                p { class: "dx-p", "Add dioxus-ui-charts to your Cargo.toml. Enable the full feature to include all 15 ChartKinds alongside Flat and 3D Globe WorldMap primitives." }
+                p { class: "dx-p", "Add adoreka-charts to your Cargo.toml. Enable the full feature to include all 15 ChartKinds alongside Flat and 3D Globe WorldMap primitives." }
                 CodeBlock { title: "Cargo.toml", code: CODE_INSTALL }
             }
             section { id: "feature-flags", class: "dx-doc-section",

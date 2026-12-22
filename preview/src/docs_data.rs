@@ -828,7 +828,7 @@ pub const KEYBOARD_ROWS: &[KeyRow] = &[
 
 pub const CODE_INSTALL: &str = r##"[dependencies]
 dioxus = { version = "0.8.0-alpha.4", features = ["web"] }
-dioxus-ui-charts = { version = "0.1.0", features = ["full"] }
+adoreka-charts = { version = "0.1.0", features = ["full"] }
 
 # Feature flags:
 # - default = ["svg", "area", "bar", "line", "pie", "radar", "radial", "candlestick", "scatter", "sparkline"]
@@ -837,7 +837,7 @@ dioxus-ui-charts = { version = "0.1.0", features = ["full"] }
 # - "full"      (all 15 ChartKinds + WorldMap + serde)"##;
 
 pub const CODE_QUICKSTART: &str = r##"use dioxus::prelude::*;
-use dioxus_ui_charts::prelude::*;
+use adoreka_charts::prelude::*;
 
 #[component]
 fn RevenueChart() -> Element {

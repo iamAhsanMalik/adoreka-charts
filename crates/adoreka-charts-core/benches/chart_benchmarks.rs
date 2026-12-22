@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::hint::black_box;
 
-use adoreka_charts::{
+use adoreka_charts_core::{
     Candle, ChartKind, ChartSeries, CurveKind, DataPoint, SceneConfig, build_area_band_path,
     build_chart_scene, build_curve_path, compute_tooltip_analytics, hit_test_scene_index,
     lttb_downsample,
@@ -153,7 +153,7 @@ fn bench_hit_test_and_analytics(c: &mut Criterion) {
 fn bench_world_map_projection(c: &mut Criterion) {
     use std::collections::HashMap;
 
-    use adoreka_charts::world_map::{
+    use adoreka_charts_core::world_map::{
         GeoLocation, MapCamera, MapProjection, MapRoute, RouteMode, build_world_map_scene,
         nearest_country, unproject_point,
     };

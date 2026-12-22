@@ -189,14 +189,14 @@ fn color_with_alpha(
 
 #[cfg(target_arch = "wasm32")]
 fn resolve_canvas_paint(
-    paint: &adoreka_charts::Paint,
+    paint: &adoreka_charts_core::Paint,
     fg_color: &str,
     surface_color: &str,
     candle_up: &str,
     candle_down: &str,
     style: Option<&web_sys::CssStyleDeclaration>,
 ) -> Option<(String, f64)> {
-    use adoreka_charts::Paint;
+    use adoreka_charts_core::Paint;
     match paint {
         Paint::None | Paint::Gradient(_) => None,
         Paint::Grid => Some((fg_color.to_string(), 0.14)),
@@ -218,12 +218,12 @@ fn draw_scene_to_canvas_el(
     window: &web_sys::Window,
     canvas: &web_sys::HtmlCanvasElement,
     style_el: &web_sys::Element,
-    scene: &adoreka_charts::SceneIr,
+    scene: &adoreka_charts_core::SceneIr,
     dpr: f64,
     fill_background: bool,
     dim_marks: bool,
 ) {
-    use adoreka_charts::{Paint, SceneOp, TextAlign, TextKind};
+    use adoreka_charts_core::{Paint, SceneOp, TextAlign, TextKind};
     use std::collections::HashMap;
     use wasm_bindgen::{JsCast, JsValue};
 
@@ -470,7 +470,7 @@ fn draw_scene_to_canvas_el(
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn draw_scene_to_canvas2d(
     canvas_id: &str,
-    scene: &adoreka_charts::SceneIr,
+    scene: &adoreka_charts_core::SceneIr,
     dim_marks: bool,
 ) {
     use wasm_bindgen::JsCast;
@@ -490,11 +490,14 @@ pub(crate) fn draw_scene_to_canvas2d(
     draw_scene_to_canvas_el(&window, &canvas, &el, scene, dpr, false, dim_marks);
 }
 
-/// Renders any compiled [`adoreka_charts::SceneIr`] onto an offscreen HiDPI HTML5 `<canvas>`
+/// Renders any compiled [`adoreka_charts_core::SceneIr`] onto an offscreen HiDPI HTML5 `<canvas>`
 /// on `wasm32` and returns a `data:image/png;base64,...` data URL suitable for `<img>` preview
 /// or `<a download="chart.png">` downloads. Automatically resolves readable light/dark surfaces
 /// even when `--dx-chart-surface` is not defined on the root element. Returns `None` on non-wasm.
-pub fn export_scene_to_png_data_url(scene: &adoreka_charts::SceneIr, scale: f64) -> Option<String> {
+pub fn export_scene_to_png_data_url(
+    scene: &adoreka_charts_core::SceneIr,
+    scale: f64,
+) -> Option<String> {
     #[cfg(target_arch = "wasm32")]
     {
         use wasm_bindgen::JsCast;

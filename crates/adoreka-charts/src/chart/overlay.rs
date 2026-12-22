@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use adoreka_charts::{HitMode, compute_peak_callout, donut_arc_path};
+use adoreka_charts_core::{HitMode, compute_peak_callout, donut_arc_path};
 use dioxus::prelude::*;
 
 use crate::chart::context::use_chart;

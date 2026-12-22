@@ -5,7 +5,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
     paths:
-      - crates/adoreka-charts/**
+      - crates/adoreka-charts-core/**
       - Cargo.toml
       - Cargo.lock
       - .github/workflows/benchmarks.yml
@@ -39,7 +39,7 @@ jobs:
           cache-on-failure: "true"
       - name: Run Criterion benchmarks
         run: |
-          cargo bench -p adoreka-charts --all-features --bench chart_benchmarks -- \
+          cargo bench -p adoreka-charts-core --all-features --bench chart_benchmarks -- \
             --warm-up-time 1 --measurement-time 3 --sample-size 20
       - name: Format benchmark summary & post to PR
         if: always()
@@ -51,7 +51,7 @@ jobs:
           python3 - <<'EOF' > criterion-summary.md
           import glob, json, os, platform
           sha = os.environ.get("COMMIT_SHA", "")[:7]
-          print(f"### Criterion Core Benchmarks (`adoreka-charts`, commit `{sha}`)\n")
+          print(f"### Criterion Core Benchmarks (`adoreka-charts-core`, commit `{sha}`)\n")
           print(f"Runner: `{platform.system()} {platform.machine()}` | Rust `1.98.1` | `opt-level = 3`\n")
           print("| Benchmark | Median | Mean | Std Dev |")
           print("|---|---:|---:|---:|")
