@@ -47,13 +47,7 @@ pub(super) fn render_bars(
                     Arc::clone(&neg_col)
                 };
                 ops.push(SceneOp::Path {
-                    d: rounded_bar_path(
-                        x,
-                        if v >= 0.0 { y_val } else { zero_y },
-                        bar_w,
-                        bh,
-                        5.0,
-                    ),
+                    d: rounded_bar_path(x, if v >= 0.0 { y_val } else { zero_y }, bar_w, bh, 5.0),
                     fill: Paint::Color(col_arc.to_string()),
                     fill_opacity: 1.0,
                     stroke: Paint::None,
