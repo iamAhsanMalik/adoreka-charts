@@ -1,0 +1,30 @@
+#![allow(clippy::approx_constant)]
+//! Public-domain Natural Earth 1:110m country boundaries.
+//! Source: Natural Earth Admin 0 Countries (1:110m).
+
+/// Static polygon rings for a single country in `(lon, lat)` WGS84 degrees.
+pub struct CountryGeometry {
+    /// Official Natural Earth country name.
+    pub name: &'static str,
+    /// Approximate label centroid longitude in degrees.
+    pub centroid_lon: f64,
+    /// Approximate label centroid latitude in degrees.
+    pub centroid_lat: f64,
+    /// Closed polygon exterior rings as `(longitude, latitude)` coordinate slices.
+    pub rings: &'static [&'static [(f32, f32)]],
+}
+
+/// Static Natural Earth 1:110m country geometry dataset (177 countries).
+pub static COUNTRIES: &[CountryGeometry] = &[
+    CountryGeometry {
+        name: "Fiji",
+        centroid_lon: 1.78e+02,
+        centroid_lat: -17.7,
+        rings: &[
+            &[
+                (180.00f32, -16.07f32),
+                (180.00f32, -16.56f32),
+                (179.36f32, -16.80f32),
+                (178.73f32, -17.01f32),
+                (178.60f32, -16.64f32),
+                (179.10f32, -16.43f32),
