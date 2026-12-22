@@ -36,7 +36,10 @@ fn next_canvas_id() -> String {
 #[cfg(target_arch = "wasm32")]
 fn resolve_css_color(raw: &str, style: Option<&web_sys::CssStyleDeclaration>) -> String {
     let trimmed = raw.trim();
-    if let Some(inner) = trimmed.strip_prefix("var(").and_then(|s| s.strip_suffix(')')) {
+    if let Some(inner) = trimmed
+        .strip_prefix("var(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
         let mut parts = inner.splitn(2, ',');
         let var_name = parts.next().unwrap_or("").trim();
         let fallback = parts.next().map(str::trim).unwrap_or("");
@@ -444,9 +447,7 @@ pub fn Canvas(
                             theme_tick.set(next);
                         },
                     );
-                    if let Ok(obs) =
-                        web_sys::MutationObserver::new(cb.as_ref().unchecked_ref())
-                    {
+                    if let Ok(obs) = web_sys::MutationObserver::new(cb.as_ref().unchecked_ref()) {
                         let opts = web_sys::MutationObserverInit::new();
                         opts.set_attributes(true);
                         let filter = js_sys::Array::of3(
@@ -466,19 +467,19 @@ pub fn Canvas(
                         let next = theme_tick.peek().wrapping_add(1);
                         theme_tick.set(next);
                     });
-                    let _ = mql
-                        .add_event_listener_with_callback("change", cb.as_ref().unchecked_ref());
+                    let _ =
+                        mql.add_event_listener_with_callback("change", cb.as_ref().unchecked_ref());
                     mql_out = Some(mql);
                     mql_cb_out = Some(cb);
                 }
             }
 
-            ThemeObserverGuard {
+            Rc::new(ThemeObserverGuard {
                 observer,
                 _mut_cb: mut_cb,
                 mql: mql_out,
                 mql_cb: mql_cb_out,
-            }
+            })
         });
 
         let cid = canvas_id;
