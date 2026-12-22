@@ -235,7 +235,7 @@ fn wrap_dlon(raw: f64) -> f64 {
         raw
     } else if raw > 180.0 && raw <= 540.0 {
         raw - 360.0
-    } else if raw < -180.0 && raw >= -540.0 {
+    } else if (-540.0..-180.0).contains(&raw) {
         raw + 360.0
     } else {
         (raw + 180.0).rem_euclid(360.0) - 180.0

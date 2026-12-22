@@ -227,9 +227,9 @@ pub fn infer_continent(lon: f64, lat: f64) -> Continent {
         }
     } else if lon >= 112.0 && lat < -10.0 {
         Continent::Oceania
-    } else if lon >= -25.0 && lon <= 52.0 && lat < 35.0 {
+    } else if (-25.0..=52.0).contains(&lon) && lat < 35.0 {
         Continent::Africa
-    } else if lon >= -25.0 && lon <= 45.0 && lat >= 35.0 {
+    } else if (-25.0..=45.0).contains(&lon) && lat >= 35.0 {
         Continent::Europe
     } else {
         Continent::Asia
