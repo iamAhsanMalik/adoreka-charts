@@ -78,9 +78,7 @@ fn bench_scene_compilation(c: &mut Criterion) {
         };
         group.throughput(Throughput::Elements(size as u64));
         group.bench_with_input(BenchmarkId::new("area_lttb_200", size), &series, |b, s| {
-            b.iter(|| {
-                build_chart_scene(black_box(s), black_box(empty), black_box(&hidden), &cfg)
-            });
+            b.iter(|| build_chart_scene(black_box(s), black_box(empty), black_box(&hidden), &cfg));
         });
     }
 

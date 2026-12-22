@@ -37,7 +37,30 @@ jobs:
           cache-all-crates: "true"
           cache-on-failure: "true"
       - name: Run Criterion benchmarks
-        run: cargo bench -p adoreka-charts -- --warm-up-time 1 --measurement-time 3 --sample-size 20
+        run: |
+          cargo bench -p adoreka-charts --bench chart_benchmarks -- \
+            --warm-up-time 1 --measurement-time 3 --sample-size 20
+      - name: Write benchmark summary
+        if: always()
+        run: |
+          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import glob, json, os
+          print("## Criterion Core Benchmarks (`adoreka-charts`)\n")
+          print("| Benchmark | Median | Mean | Std Dev |")
+          print("|---|---:|---:|---:|")
+          for path in sorted(glob.glob("target/criterion/**/new/estimates.json", recursive=True)):
+              rel = os.path.relpath(os.path.dirname(os.path.dirname(path)), "target/criterion")
+              with open(path) as f:
+                  d = json.load(f)
+              def fmt(ns):
+                  if ns >= 1e6: return f"{ns/1e6:.2f} ms"
+                  if ns >= 1e3: return f"{ns/1e3:.2f} µs"
+                  return f"{ns:.1f} ns"
+              med = fmt(d["median"]["point_estimate"])
+              mean = fmt(d["mean"]["point_estimate"])
+              std = fmt(d["std_dev"]["point_estimate"])
+              print(f"| `{rel}` | {med} | {mean} | {std} |")
+          EOF
       - name: Upload Criterion results
         uses: actions/upload-artifact@v4
         with:
