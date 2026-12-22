@@ -642,9 +642,9 @@ pub const WORLD_MAP_DATA_ATTRS: &[DataAttrRow] = &[
     },
     DataAttrRow {
         attr: "data-world-map-land",
-        values: "child path[data-part=\"continent\"]",
+        values: "child path[data-part=\"country\"]",
         target: "world_map::Canvas (<g>)",
-        desc: "Targets projected continent landmass polygons for fill, stroke, and hover transitions.",
+        desc: "Targets projected country landmass polygons (177 Natural Earth countries) for fill, stroke, and hover transitions.",
     },
     DataAttrRow {
         attr: "data-world-map-callout",
@@ -832,9 +832,11 @@ adoreka-charts = { version = "0.1.0", features = ["full"] }
 
 # Feature flags:
 # - default = ["svg", "area", "bar", "line", "pie", "radar", "radial", "candlestick", "scatter", "sparkline"]
+# - "canvas"    (HiDPI HTML5 Canvas2D backend on wasm32; SVG always available)
+# - "cartesian" / "polar" / "candlestick" (default chart families)
 # - "world-map" (Flat & 3D Globe WorldMap primitives)
 # - "serde"     (Serialize/Deserialize on core data & scene structs)
-# - "full"      (all 15 ChartKinds + WorldMap + serde)"##;
+# - "full"      (all 15 ChartKinds + Canvas2D + WorldMap + serde)"##;
 
 pub const CODE_QUICKSTART: &str = r##"use dioxus::prelude::*;
 use adoreka_charts::prelude::*;

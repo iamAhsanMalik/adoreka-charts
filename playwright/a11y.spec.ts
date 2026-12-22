@@ -48,5 +48,19 @@ test.describe("WCAG 2.1 AA Accessibility (Axe-core)", () => {
       blockingViolations,
       JSON.stringify(blockingViolations, null, 2)
     ).toEqual([]);
+
+    // Also audit Light theme contrast and interactive semantics
+    await page.getByTestId("toggle-theme").click();
+    await page.waitForTimeout(100);
+    const lightResults = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+    const lightBlocking = lightResults.violations.filter(
+      (v) => v.impact === "critical" || v.impact === "serious"
+    );
+    expect(
+      lightBlocking,
+      JSON.stringify(lightBlocking, null, 2)
+    ).toEqual([]);
   });
 });

@@ -6,8 +6,9 @@
 use std::collections::BTreeSet;
 
 use adoreka_charts_core::{
-    ChartKind, ChartSeries, DataPoint, Scale, SceneConfig, SceneOp, XScaleKind, YScaleKind,
-    build_chart_scene, hit_test_scene_index,
+    Candle, ChartKind, ChartSeries, DataPoint, NumericSeriesRef, Scale, SceneConfig, SceneOp,
+    XScaleKind, YScaleKind, build_chart_scene, build_chart_scene_numeric, hit_test_scene_index,
+    lttb_downsample_multi,
 };
 use proptest::prelude::*;
 
@@ -228,4 +229,99 @@ fn stacked_bar_preserves_negative_values_below_zero() {
         py_neg > py_pos,
         "negative stack must extend below positive stack"
     );
+}
+
+proptest! {
+    #[test]
+    fn lttb_multi_preserves_length_endpoints_and_monotonic_indices(
+        len in 10_usize..250,
+        target in 3_usize..30,
+        s1 in prop::collection::vec(-500.0_f64..500.0_f64, 250),
+        s2 in prop::collection::vec(-5.0_f64..5.0_f64, 250),
+    ) {
+        let cap = target.min(len);
+        let idxs = lttb_downsample_multi(
+            len,
+            2,
+            |si, i| if si == 0 { s1[i] } else { s2[i] },
+            cap,
+        );
+        prop_assert_eq!(idxs.len(), cap);
+        prop_assert_eq!(idxs[0], 0);
+        prop_assert_eq!(idxs[cap - 1], len - 1);
+        for w in idxs.windows(2) {
+            prop_assert!(w[0] < w[1], "indices must be strictly increasing: {:?}", w);
+        }
+    }
+
+    #[test]
+    fn candlestick_brush_and_ohlc_invariants(
+        raw in prop::collection::vec((50.0_f64..200.0_f64, -10.0_f64..10.0_f64, 0.0_f64..15.0_f64, 0.0_f64..15.0_f64), 10..80),
+        b_a in 0_usize..80,
+        b_b in 0_usize..80,
+        max_pts in 3_usize..20,
+    ) {
+        let candles: Vec<Candle> = raw
+            .into_iter()
+            .enumerate()
+            .map(|(i, (open, delta, up, dn))| {
+                let close = open + delta;
+                let high = open.max(close) + up;
+                let low = open.min(close) - dn;
+                Candle::new(format!("C{i}"), open, high, low, close)
+            })
+            .collect();
+        let n = candles.len();
+        let lo = b_a.min(n - 1);
+        let hi = b_b.min(n - 1);
+        let sc = build_chart_scene(
+            &[],
+            &candles,
+            &BTreeSet::new(),
+            &SceneConfig::default()
+                .with_kind(ChartKind::Candlestick)
+                .with_brush_range(Some((lo, hi)))
+                .with_max_points(Some(max_pts)),
+        );
+        let expected_lo = if lo != hi { lo.min(hi) } else { 0 };
+        let expected_hi = if lo != hi { lo.max(hi) } else { n - 1 };
+        let (src_lo, src_hi) = sc.source_range_for(0, sc.hit_buckets.len() - 1);
+        prop_assert_eq!(src_lo, expected_lo);
+        prop_assert_eq!(src_hi, expected_hi);
+        for b in &sc.hit_buckets {
+            let open = b.rows[0].raw;
+            let high = b.rows[1].raw;
+            let low = b.rows[2].raw;
+            let close = b.rows[3].raw;
+            prop_assert!(high + 1e-9 >= open.max(close));
+            prop_assert!(low - 1e-9 <= open.min(close));
+            prop_assert_eq!(b.primary_value, Some(close));
+        }
+    }
+
+    #[test]
+    fn numeric_series_ref_matches_chart_series_positions(
+        vals in prop::collection::vec(-1000.0_f64..1000.0_f64, 3..30),
+    ) {
+        let xs: Vec<f64> = (0..vals.len()).map(|i| i as f64 * 2.5).collect();
+        let owned = [ChartSeries::new(
+            "S",
+            xs.iter()
+                .zip(vals.iter().copied())
+                .map(|(&x, y)| DataPoint::new(format!("{x}"), y))
+                .collect(),
+        )];
+        let nref = [NumericSeriesRef::try_new("S", &xs, &vals).unwrap()];
+        let cfg = SceneConfig::default()
+            .with_kind(ChartKind::Line)
+            .with_x_scale(XScaleKind::Linear);
+        let hidden = BTreeSet::new();
+        let a = build_chart_scene(&owned, &[], &hidden, &cfg);
+        let b = build_chart_scene_numeric(&nref, &hidden, &cfg);
+        prop_assert_eq!(a.hit_buckets.len(), b.hit_buckets.len());
+        for (ba, bb) in a.hit_buckets.iter().zip(b.hit_buckets.iter()) {
+            prop_assert!((ba.x.unwrap() - bb.x.unwrap()).abs() < 1e-6);
+            prop_assert!((ba.rows[0].py.unwrap() - bb.rows[0].py.unwrap()).abs() < 1e-6);
+        }
+    }
 }

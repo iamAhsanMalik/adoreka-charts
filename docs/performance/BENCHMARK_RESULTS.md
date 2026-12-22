@@ -4,7 +4,7 @@ All numbers below are **real, reproducible measurements** executed on GitHub Act
 
 ---
 
-## 1. Rust Core Benchmarks (`adoreka-charts`, Criterion, `opt-level = 3`)
+## 1. Rust Core Benchmarks (`adoreka-charts-core`, Criterion, `opt-level = 3`)
 
 Source: [PR #5 Criterion Run](https://github.com/iamAhsanMalik/dioxus-charts/pull/5#issuecomment-7937957310)
 
@@ -42,7 +42,7 @@ Source: [PR #5 Criterion Run](https://github.com/iamAhsanMalik/dioxus-charts/pul
 ## 2. Preview WebAssembly & Asset Bundle Sizes (`dx bundle --web --release`)
 
 Source: [PR #5 Bundle Size Run](https://github.com/iamAhsanMalik/dioxus-charts/pull/5#issuecomment-7937896878)
-Profile: Workspace `opt-level = "z"`, `lto = "thin"`, `codegen-units = 1`, `strip = true`, `panic = "abort"`, `[profile.release.package.adoreka-charts] opt-level = 3`.
+Profile: Workspace `opt-level = "z"`, `lto = "thin"`, `codegen-units = 1`, `strip = true`, `panic = "abort"`, `[profile.release.package.adoreka-charts-core] opt-level = 3`.
 
 | Asset | Raw (KB) | Gzip (KB) | Delta vs PR #4 |
 |---|---:|---:|---:|

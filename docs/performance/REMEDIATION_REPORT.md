@@ -20,7 +20,7 @@
 
 ## 2. Implemented Fixes & Independent Verification
 
-1. **`PERF-001` (Critical) — 3D Globe Auto-Rotate Lifecycle (`crates/dioxus-ui-charts/src/world_map/mod.rs`)**
+1. **`PERF-001` (Critical) — 3D Globe Auto-Rotate Lifecycle (`crates/adoreka-charts/src/world_map/mod.rs`)**
    * Replaced one-shot `use_future` with reactive `use_resource` subscribing to `rotate`, `is_dragging`, and `projection`.
    * Verified: compiles cleanly for `wasm32-unknown-unknown` and `Web Build` CI.
 2. **`PERF-002` (High) — End-to-End `NaN` Gap Splitting (`crates/adoreka-charts/src/scene.rs`, `math.rs`)**
@@ -45,5 +45,5 @@
 
 ## 3. Documented External Blockers (Zero Fabricated Results)
 
-* **Local/CI Criterion Numerical Output (`PERF-008` / `PERF-010`):** The automated agent environment does not include a local Rust/Chromium execution shell, and the GitHub integration API exposes check-run pass/fail status rather than raw Criterion stdout. No synthetic numbers have been invented. Run `cargo bench -p adoreka-charts` locally or via GitHub Actions to populate `docs/performance/BENCHMARK_RESULTS.md`.
+* **Local/CI Criterion Numerical Output (`PERF-008` / `PERF-010`):** The automated agent environment does not include a local Rust/Chromium execution shell, and the GitHub integration API exposes check-run pass/fail status rather than raw Criterion stdout. No synthetic numbers have been invented. Run `cargo bench -p adoreka-charts-core` locally or via GitHub Actions to populate `docs/performance/BENCHMARK_RESULTS.md`.
 * **GitHub Workflows Push (`PERF-010`):** GitHub returned `HTTP 403 Forbidden` for writes under `.github/workflows/` because the integration token does not include the `workflow` OAuth scope. Apply workflow updates locally using standard Git credentials.

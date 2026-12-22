@@ -6,7 +6,7 @@ Location: `crates/adoreka-charts/benches/chart_benchmarks.rs`
 
 ### Execution Command
 ```bash
-cargo bench -p adoreka-charts
+cargo bench -p adoreka-charts-core
 ```
 
 ### Scenarios Covered
@@ -18,10 +18,10 @@ cargo bench -p adoreka-charts
 | `hit_test_scene_index` | `1,000`, `10,000`, `100,000` | Verifies `O(log N)` binary-search hit-testing latency |
 
 ### Profile Comparison Protocol (`opt-level = "z"` vs `opt-level = 3`)
-1. Run `cargo bench -p adoreka-charts -- --save-baseline opt-z` with current `Cargo.toml`.
+1. Run `cargo bench -p adoreka-charts-core -- --save-baseline opt-z` with current `Cargo.toml`.
 2. Measure `.wasm` bundle size: `cd preview && dx bundle --web --release` and record `*.wasm` bytes.
-3. Temporarily set `[profile.release.package.adoreka-charts] opt-level = 3` (or workspace `opt-level = 3`).
-4. Run `cargo bench -p adoreka-charts -- --baseline opt-z` and compare median latency deltas vs `.wasm` size delta.
+3. Temporarily set `[profile.release.package.adoreka-charts-core] opt-level = 3` (or workspace `opt-level = 3`).
+4. Run `cargo bench -p adoreka-charts-core -- --baseline opt-z` and compare median latency deltas vs `.wasm` size delta.
 
 ---
 

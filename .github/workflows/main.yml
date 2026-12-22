@@ -53,11 +53,14 @@ jobs:
           cargo check -p adoreka-charts-core --no-default-features --features polar
           cargo check -p adoreka-charts-core --no-default-features --features candlestick
           cargo check -p adoreka-charts-core --no-default-features --features world-map
+          cargo check -p adoreka-charts-core --no-default-features --features serde
           cargo check -p adoreka-charts --no-default-features
+          cargo check -p adoreka-charts --no-default-features --features canvas
           cargo check -p adoreka-charts --no-default-features --features cartesian
           cargo check -p adoreka-charts --no-default-features --features polar
           cargo check -p adoreka-charts --no-default-features --features candlestick
           cargo check -p adoreka-charts-core --target wasm32-unknown-unknown --all-features
+          cargo check -p adoreka-charts --target wasm32-unknown-unknown --no-default-features
           cargo check -p adoreka-charts --target wasm32-unknown-unknown --all-features
       - name: Clippy
         run: cargo clippy --workspace --all-features --all-targets -- -D warnings

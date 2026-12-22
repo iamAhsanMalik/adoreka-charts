@@ -98,6 +98,12 @@ test.describe("Browser Performance & Interaction Stress", () => {
     expect(rafStats.sameSceneNode).toBe(true);
     expect(metrics.chartCount).toBeGreaterThanOrEqual(15);
     expect(metrics.svgDomNodes).toBeGreaterThan(0);
+    // Flake-resistant ceiling guardrails (fail only on severe regressions)
+    expect(firstChartMs).toBeLessThan(15_000);
+    expect(hoverSweepMs).toBeLessThan(10_000);
+    if (rafStats.p95FrameMs !== null) {
+      expect(rafStats.p95FrameMs).toBeLessThan(250);
+    }
 
     test.info().annotations.push({
       type: "perf-desktop",
@@ -164,6 +170,12 @@ test.describe("Browser Performance & Interaction Stress", () => {
       root.setAttribute("data-theme", cur === "light" ? "dark" : "light");
       root.style.color = "";
     });
+
+    // Verify explicit Canvas2D keeps DOM nodes tiny (1 <canvas> + minimal overlay)
+    const canvasStageNodes = await page
+      .locator("[data-perf-stage] [data-chart-canvas] *")
+      .count();
+    expect(canvasStageNodes).toBe(0);
 
     await canvasEl.focus();
     await page.keyboard.press("ArrowRight");
