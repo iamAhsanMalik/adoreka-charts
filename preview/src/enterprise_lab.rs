@@ -1,8 +1,9 @@
-//! Interactive Scales, Selection & Export Laboratory for `dioxus-ui-charts`.
+//! Interactive Scales, Dual Axis, Brush/Zoom, Selection & Export Laboratory for `dioxus-ui-charts`.
 //! Live browser demos of `YScaleKind::log10`, `XScaleKind::Time` (with automatic sorting),
-//! exact `ScaleDomain::fixed` plot-box clipping, `ReferenceLine`/`ReferenceBand`, custom
+//! exact `ScaleDomain::fixed` plot-box clipping, dual Y-axes (`YAxisSide::Left/Right`),
+//! interactive drag-to-zoom / brush range selection, `ReferenceLine`/`ReferenceBand`, custom
 //! `ValueFormatter`, negative `StackedBar`, click-to-highlight selection, and pure-Rust
-//! `SceneIr::to_svg_string()` / `to_csv_string()` export.
+//! SVG / CSV / HiDPI Canvas2D PNG export.
 
 use std::collections::BTreeSet;
 
@@ -21,6 +22,10 @@ pub const ENTERPRISE_LAB_TOC: &[TocEntry] = &[
         label: "Log Scale & Overlays",
     },
     TocEntry {
+        id: "ent-dual-brush",
+        label: "Dual Y-Axis & Brush Zoom",
+    },
+    TocEntry {
         id: "ent-time-clip",
         label: "Time X-Axis & Clipping",
     },
@@ -30,7 +35,7 @@ pub const ENTERPRISE_LAB_TOC: &[TocEntry] = &[
     },
     TocEntry {
         id: "ent-export",
-        label: "Pure-Rust SVG / CSV",
+        label: "SVG / CSV / PNG Export",
     },
 ];
 
@@ -46,6 +51,41 @@ fn log_latency_series() -> Vec<ChartSeries> {
             ],
         )
         .with_color("#818cf8"),
+    ]
+}
+
+fn dual_axis_series() -> Vec<ChartSeries> {
+    vec![
+        ChartSeries::new(
+            "GMV ($)",
+            vec![
+                DataPoint::new("Jan", 120_000.0),
+                DataPoint::new("Feb", 165_000.0),
+                DataPoint::new("Mar", 210_000.0),
+                DataPoint::new("Apr", 195_000.0),
+                DataPoint::new("May", 280_000.0),
+                DataPoint::new("Jun", 345_000.0),
+                DataPoint::new("Jul", 390_000.0),
+                DataPoint::new("Aug", 440_000.0),
+            ],
+        )
+        .with_color("#6366f1")
+        .with_y_axis(YAxisSide::Left),
+        ChartSeries::new(
+            "Net Margin (%)",
+            vec![
+                DataPoint::new("Jan", 14.0),
+                DataPoint::new("Feb", 16.5),
+                DataPoint::new("Mar", 19.0),
+                DataPoint::new("Apr", 17.5),
+                DataPoint::new("May", 22.0),
+                DataPoint::new("Jun", 24.5),
+                DataPoint::new("Jul", 26.0),
+                DataPoint::new("Aug", 28.5),
+            ],
+        )
+        .with_color("#22c55e")
+        .with_y_axis(YAxisSide::Right),
     ]
 }
 
@@ -100,13 +140,41 @@ fn diverging_stack_series() -> Vec<ChartSeries> {
 }
 
 #[component]
+fn BrushResetToolbar() -> Element {
+    let mut chart = use_chart();
+    let is_zoomed = chart.brush_range.read().is_some();
+    rsx! {
+        div { class: "toolbar",
+            span { class: "doc-pill", "data-testid": "dual-brush-status",
+                if is_zoomed {
+                    "Zoomed (double-click or Reset)"
+                } else {
+                    "Drag horizontally to zoom"
+                }
+            }
+            if is_zoomed {
+                button {
+                    r#type: "button",
+                    class: "btn",
+                    "data-testid": "dual-brush-reset",
+                    onclick: move |_| chart.reset_zoom(),
+                    "Reset Zoom"
+                }
+            }
+        }
+    }
+}
+
+#[component]
 pub fn EnterpriseLabView() -> Element {
     let mut use_log = use_signal(|| true);
     let mut use_fixed_clip = use_signal(|| true);
     let mut selected_label = use_signal(|| None::<String>);
     let mut export_tab = use_signal(|| "svg");
+    let mut png_data_url = use_signal(|| None::<String>);
 
     let log_series = use_signal(log_latency_series);
+    let dual_series = use_signal(dual_axis_series);
     let time_series = use_signal(unsorted_time_series);
     let stack_series = use_signal(diverging_stack_series);
 
@@ -114,6 +182,7 @@ pub fn EnterpriseLabView() -> Element {
     let is_clipped = *use_fixed_clip.read();
     let active_export = *export_tab.read();
     let cur_selected = selected_label.read().clone();
+    let cur_png = png_data_url.read().clone();
 
     let y_scale = if is_log {
         YScaleKind::log10()
@@ -127,6 +196,11 @@ pub fn EnterpriseLabView() -> Element {
     };
 
     let rm_formatter = Some(ValueFormatter::new(|v| format!("RM{v:.0}")));
+    let usd_formatter = Some(ValueFormatter::new(|v| {
+        format!("${}", format_compact_number(v))
+    }));
+    let pct_formatter = Some(ValueFormatter::new(|v| format!("{v:.0}%")));
+
     let ref_lines = vec![
         ReferenceLine::new(500.0)
             .with_label("SLA 500")
@@ -166,10 +240,10 @@ pub fn EnterpriseLabView() -> Element {
     rsx! {
         article { class: "dx-doc-article",
             section { id: "ent-overview", class: "dx-component-header",
-                span { class: "dx-kicker", "ENTERPRISE SCALES, SELECTION & EXPORT" }
-                h1 { class: "dx-h1", "Scales, Overlays & Pure-Rust Export Lab" }
+                span { class: "dx-kicker", "ENTERPRISE SCALES, DUAL AXIS, BRUSH & EXPORT" }
+                h1 { class: "dx-h1", "Scales, Dual Y-Axis, Brush Zoom & Export Lab" }
                 p { class: "dx-lead",
-                    "Interactive browser showcase for logarithmic bars, monotonically sorted ISO-8601 Time X-axes, exact ScaleDomain::fixed clipping, diverging negative StackedBars, click-to-highlight selection, and standalone SVG/CSV export."
+                    "Interactive browser showcase for logarithmic bars, dual Left/Right Y-axes, drag-to-zoom brush windows, monotonically sorted ISO-8601 Time X-axes, exact ScaleDomain::fixed clipping, diverging negative StackedBars, click-to-highlight, and pure-Rust SVG/CSV/PNG export."
                 }
             }
 
@@ -216,6 +290,29 @@ pub fn EnterpriseLabView() -> Element {
                         chart::Legend {}
                     }
                     chart::Canvas { aria_label: Some("Log scale revenue bar chart".to_string()) }
+                    chart::Tooltip {}
+                }
+            }
+
+            section { id: "ent-dual-brush", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Dual Y-Axis (Left $ / Right %) & Interactive Brush Zoom" }
+                chart::Root {
+                    kind: ChartKind::Line,
+                    series: dual_series,
+                    brush_enabled: true,
+                    show_dots: true,
+                    y_formatter: usd_formatter,
+                    y2_formatter: pct_formatter,
+                    tooltip_mode: TooltipMode::Pinned,
+                    chart::Header {
+                        chart::Title {
+                            description: Some("GMV scales on the left ($) axis while Net Margin scales independently on the right (%) axis. Drag horizontally to zoom.".to_string()),
+                            "GMV ($) vs Net Margin (%) — Dual Axis + Brush"
+                        }
+                        chart::Legend {}
+                    }
+                    BrushResetToolbar {}
+                    chart::Canvas { aria_label: Some("Dual Y-axis line chart with interactive brush zoom".to_string()) }
                     chart::Tooltip {}
                 }
             }
@@ -276,7 +373,7 @@ pub fn EnterpriseLabView() -> Element {
             }
 
             section { id: "ent-export", class: "dx-doc-section",
-                h2 { class: "dx-h2", "Standalone Pure-Rust SVG & CSV Export" }
+                h2 { class: "dx-h2", "Standalone Pure-Rust SVG, CSV & HiDPI PNG Export" }
                 div { class: "toolbar",
                     button {
                         r#type: "button",
@@ -293,6 +390,33 @@ pub fn EnterpriseLabView() -> Element {
                         "aria-pressed": if active_export == "csv" { "true" } else { "false" },
                         onclick: move |_| export_tab.set("csv"),
                         "CSV Output"
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn",
+                        "data-testid": "enterprise-export-png",
+                        onclick: move |_| {
+                            let sc = export_scene.read();
+                            png_data_url.set(export_scene_to_png_data_url(&sc, 2.0));
+                        },
+                        "Generate 2x PNG"
+                    }
+                    if let Some(ref url) = cur_png {
+                        a {
+                            class: "btn btn--primary",
+                            href: "{url}",
+                            download: "dioxus-chart.png",
+                            "data-testid": "enterprise-download-png",
+                            "Download PNG"
+                        }
+                    }
+                }
+                if let Some(ref url) = cur_png {
+                    img {
+                        src: "{url}",
+                        alt: "Exported HiDPI PNG chart preview",
+                        "data-testid": "enterprise-png-preview",
+                        style: "max-width:100%;border:1px solid var(--dx-border);border-radius:10px;",
                     }
                 }
                 pre { class: "code-block", "data-testid": "enterprise-export-output",

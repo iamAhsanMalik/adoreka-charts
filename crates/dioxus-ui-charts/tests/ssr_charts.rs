@@ -1,8 +1,9 @@
 //! SSR integration tests for `dioxus-ui-charts` covering all 15 `ChartKind`s,
 //! `prelude` exports (matching README quick-start), `SyncGroup`, `XScaleKind::Time`,
-//! logarithmic scales, exact `ScaleDomain::fixed` `<clipPath>`, reference lines/bands,
-//! custom `ValueFormatter`, click-to-highlight selection hooks, and (when `world-map`
-//! is enabled) `world_map::Root` + `Controls` + `Legend` + `CountryCard` + `Tooltip`.
+//! logarithmic scales, exact `ScaleDomain::fixed` `<clipPath>`, dual Y-axis (`YAxisSide::Right`),
+//! brush/zoom props, reference lines/bands, custom `ValueFormatter`, click-to-highlight
+//! selection hooks, and (when `world-map` is enabled) `world_map::Root` + `Controls` +
+//! `Legend` + `CountryCard` + `Tooltip`.
 
 use dioxus::prelude::*;
 use dioxus_ui_charts::prelude::*;
@@ -116,6 +117,40 @@ fn TimeSeriesHarness() -> Element {
     }
 }
 
+#[component]
+fn DualAxisBrushHarness() -> Element {
+    let series = vec![
+        ChartSeries::new(
+            "Revenue",
+            vec![
+                DataPoint::new("Q1", 100_000.0),
+                DataPoint::new("Q2", 240_000.0),
+                DataPoint::new("Q3", 390_000.0),
+            ],
+        ),
+        ChartSeries::new(
+            "Margin %",
+            vec![
+                DataPoint::new("Q1", 14.0),
+                DataPoint::new("Q2", 21.0),
+                DataPoint::new("Q3", 28.0),
+            ],
+        )
+        .with_y_axis(YAxisSide::Right),
+    ];
+    rsx! {
+        chart::Root {
+            kind: ChartKind::Line,
+            series,
+            brush_enabled: true,
+            y_formatter: Some(ValueFormatter::new(|v| format!("${v:.0}"))),
+            y2_formatter: Some(ValueFormatter::new(|v| format!("{v:.0}%"))),
+            chart::Canvas {}
+            chart::Tooltip {}
+        }
+    }
+}
+
 #[cfg(feature = "world-map")]
 #[component]
 fn WorldMapHarness() -> Element {
@@ -170,6 +205,10 @@ fn ssr_renders_all_15_chart_kinds_without_nan() {
             "missing selection attribute for {kind:?}"
         );
         assert!(
+            html.contains("data-zoomed=\"false\""),
+            "missing zoom attribute for {kind:?}"
+        );
+        assert!(
             html.contains("data-chart-a11y-table"),
             "missing accessible table for {kind:?}"
         );
@@ -206,6 +245,18 @@ fn ssr_renders_time_series_x_scale_with_plot_clipping() {
 
     assert!(html.contains("Jan "));
     assert!(html.contains("<clipPath"));
+    assert!(!html.contains("NaN"));
+}
+
+#[test]
+fn ssr_renders_dual_y_axis_and_brush_hooks() {
+    let mut dom = VirtualDom::new(DualAxisBrushHarness);
+    dom.rebuild_in_place();
+    let html = dioxus_ssr::render(&dom);
+
+    assert!(html.contains("data-zoomed=\"false\""));
+    assert!(html.contains("text-anchor=\"start\""));
+    assert!(html.contains('%'));
     assert!(!html.contains("NaN"));
 }
 
