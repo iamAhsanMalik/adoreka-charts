@@ -45,6 +45,7 @@ pub(crate) fn push_f64_2(out: &mut String, val: f64) {
 }
 
 /// Fast zero-allocation fixed-point formatter (`1` decimal place, e.g. `123.4`) for WorldMap paths.
+#[cfg(feature = "world-map")]
 #[inline]
 pub(crate) fn push_f64_1(out: &mut String, val: f64) {
     if !val.is_finite() || val.abs() > 1e14 {
@@ -581,12 +582,15 @@ mod tests {
         for &v in &[0.0, -0.0, 0.05, -0.05, 12.345, -987.654, 123456.78] {
             let mut s2 = String::new();
             push_f64_2(&mut s2, v);
-            let mut s1 = String::new();
-            push_f64_1(&mut s1, v);
             let parsed2: f64 = s2.parse().unwrap();
-            let parsed1: f64 = s1.parse().unwrap();
             assert!((parsed2 - v).abs() <= 0.011, "s2={s2} v={v}");
-            assert!((parsed1 - v).abs() <= 0.11, "s1={s1} v={v}");
+            #[cfg(feature = "world-map")]
+            {
+                let mut s1 = String::new();
+                push_f64_1(&mut s1, v);
+                let parsed1: f64 = s1.parse().unwrap();
+                assert!((parsed1 - v).abs() <= 0.11, "s1={s1} v={v}");
+            }
         }
     }
 

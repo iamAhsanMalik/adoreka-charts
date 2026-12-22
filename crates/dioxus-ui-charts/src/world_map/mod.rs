@@ -956,12 +956,10 @@ pub fn CountryCard(
                             dd { "{info.utc_offset}" }
                         }
                     }
-                    if show_area {
-                        if let Some(area) = info.area_km2 {
-                            div { "data-card-row": "",
-                                dt { "Area" }
-                                dd { "{format_number(area as f64)} km²" }
-                            }
+                    if let Some(area) = info.area_km2.filter(|_| show_area) {
+                        div { "data-card-row": "",
+                            dt { "Area" }
+                            dd { "{format_number(area as f64)} km²" }
                         }
                     }
                     if show_coordinates {
@@ -970,12 +968,10 @@ pub fn CountryCard(
                             dd { "{info.centroid_lat:.2}°, {info.centroid_lon:.2}°" }
                         }
                     }
-                    if show_metric {
-                        if let Some(val) = info.metric_value {
-                            div { "data-card-row": "",
-                                dt { "Metric" }
-                                dd { "{format_number(val)}" }
-                            }
+                    if let Some(val) = info.metric_value.filter(|_| show_metric) {
+                        div { "data-card-row": "",
+                            dt { "Metric" }
+                            dd { "{format_number(val)}" }
                         }
                     }
                     if show_custom_fields {
