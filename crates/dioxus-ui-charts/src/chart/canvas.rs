@@ -237,13 +237,9 @@ fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
             } => {
                 ctx.begin_path();
                 let _ = ctx.arc(*cx, *cy, *r, 0.0, std::f64::consts::TAU);
-                if let Some((col, alpha)) = resolve_canvas_paint(
-                    fill,
-                    &fg_color,
-                    &surface_color,
-                    &candle_up,
-                    &candle_down,
-                ) {
+                if let Some((col, alpha)) =
+                    resolve_canvas_paint(fill, &fg_color, &surface_color, &candle_up, &candle_down)
+                {
                     ctx.set_global_alpha(alpha * *fill_opacity);
                     ctx.set_fill_style_str(col);
                     ctx.fill();
