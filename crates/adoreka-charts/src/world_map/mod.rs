@@ -1,6 +1,7 @@
 //! Pure-Rust 177-country Natural Earth 1:110m geospatial engine:
 //! - Exact orthographic 3D Globe horizon clipping (`cos_c = 0` limb intersection)
-//! - Equirectangular Flat projection with antimeridian wrap splitting
+//! - Equirectangular Flat projection with fast-path antimeridian wrap splitting
+//! - Fast fixed-point SVG coordinate formatting & reusable scratch clip buffer
 //! - Spherical SLERP great-circle routes, Haversine distance (`km` / `nm` / `mi`),
 //!   forward compass bearing, and freight transit-time estimation
 //! - Pre-compiled [`ProjectedWorldScene`] for zero-reprojection hover in Dioxus (`Memo<Rc<_>>`)
@@ -9,11 +10,11 @@
 pub mod data;
 
 use std::collections::HashMap;
-use std::fmt::Write as _;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
+use crate::math::push_f64_1;
 pub use data::{COUNTRIES, CountryGeometry};
 
 const EARTH_RADIUS_KM: f64 = 6371.0088;
@@ -218,6 +219,28 @@ pub fn port_presets() -> Vec<GeoLocation> {
     ]
 }
 
+#[inline]
+fn wrap_dlon(raw: f64) -> f64 {
+    if (-180.0..=180.0).contains(&raw) {
+        raw
+    } else if raw > 180.0 && raw <= 540.0 {
+        raw - 360.0
+    } else if raw < -180.0 && raw >= -540.0 {
+        raw + 360.0
+    } else {
+        (raw + 180.0).rem_euclid(360.0) - 180.0
+    }
+}
+
+#[inline]
+fn push_cmd_1(d: &mut String, cmd: u8, x: f64, y: f64) {
+    d.push(cmd as char);
+    push_f64_1(d, x);
+    d.push(' ');
+    push_f64_1(d, y);
+    d.push(' ');
+}
+
 /// Projects `(lon, lat)` in degrees to 2D SVG coordinates with hemisphere visibility.
 pub fn project_point(
     lon: f64,
@@ -253,7 +276,7 @@ pub fn project_point(
     match projection {
         MapProjection::Flat => {
             let scale = (width / 360.0).min(height / 180.0) * zoom;
-            let dlon = (lon - cam.lon + 180.0).rem_euclid(360.0) - 180.0;
+            let dlon = wrap_dlon(lon - cam.lon);
             let x = width * 0.5 + dlon * scale;
             let y = height * 0.5 - (lat - cam_lat) * scale;
             ProjectedPoint {
@@ -264,15 +287,12 @@ pub fn project_point(
         }
         MapProjection::Globe => {
             let r = (width.min(height) * 0.44) * zoom;
-            let lam = lon.to_radians();
-            let phi = lat.to_radians();
-            let lam0 = cam.lon.to_radians();
-            let phi0 = cam_lat.to_radians();
-            let dlam = lam - lam0;
-            let cos_c = phi0.sin() * phi.sin() + phi0.cos() * phi.cos() * dlam.cos();
-            let x = width * 0.5 + r * phi.cos() * dlam.sin();
-            let y =
-                height * 0.5 - r * (phi0.cos() * phi.sin() - phi0.sin() * phi.cos() * dlam.cos());
+            let (sin_phi, cos_phi) = lat.to_radians().sin_cos();
+            let (sin_p0, cos_p0) = cam_lat.to_radians().sin_cos();
+            let (sin_d, cos_d) = (lon - cam.lon).to_radians().sin_cos();
+            let cos_c = sin_p0 * sin_phi + cos_p0 * cos_phi * cos_d;
+            let x = width * 0.5 + r * cos_phi * sin_d;
+            let y = height * 0.5 - r * (cos_p0 * sin_phi - sin_p0 * cos_phi * cos_d);
             ProjectedPoint {
                 x,
                 y,
@@ -292,13 +312,9 @@ fn globe_cam_xyz(
     sin_p0: f64,
     cos_p0: f64,
 ) -> (f64, f64, f64) {
-    let lam = lon_deg.to_radians();
-    let phi = lat_deg.clamp(-90.0, 90.0).to_radians();
-    let dlam = lam - lam0;
-    let cos_phi = phi.cos();
-    let sin_phi = phi.sin();
-    let cos_d = dlam.cos();
-    let rx = cos_phi * dlam.sin();
+    let (sin_d, cos_d) = (lon_deg.to_radians() - lam0).sin_cos();
+    let (sin_phi, cos_phi) = lat_deg.clamp(-90.0, 90.0).to_radians().sin_cos();
+    let rx = cos_phi * sin_d;
     let ry = cos_p0 * sin_phi - sin_p0 * cos_phi * cos_d;
     let rz = sin_p0 * sin_phi + cos_p0 * cos_phi * cos_d;
     (rx, ry, rz)
@@ -325,15 +341,14 @@ fn horizon_clip_point(
     (cx + r * (ix / len), cy - r * (iy / len))
 }
 
-/// Appends a single closed polygon ring `(lon, lat)` to `d` with exact 3D orthographic
-/// horizon clipping (`rz = 0`) on Globe and antimeridian jump splitting on Flat.
-pub fn append_projected_ring(
+fn append_projected_ring_with_scratch(
     d: &mut String,
     ring: &[(f32, f32)],
     projection: MapProjection,
     cam: MapCamera,
     width: f64,
     height: f64,
+    scratch: &mut Vec<(f64, f64)>,
 ) {
     if ring.len() < 3 {
         return;
@@ -357,7 +372,7 @@ pub fn append_projected_ring(
             let mut prev_pt: Option<(f64, f64)> = None;
 
             for &(lon, lat) in ring {
-                let dlon = (lon as f64 - cam.lon + 180.0).rem_euclid(360.0) - 180.0;
+                let dlon = wrap_dlon(lon as f64 - cam.lon);
                 let x = cx + dlon * scale;
                 let y = cy - (lat as f64 - cam_lat) * scale;
                 let jump = prev_pt.is_some_and(|(px, _)| (x - px).abs() > jump_thresh);
@@ -365,13 +380,13 @@ pub fn append_projected_ring(
                     any_jump = true;
                 }
                 if !started || jump {
-                    let _ = write!(d, "M{x:.1} {y:.1} ");
+                    push_cmd_1(d, b'M', x, y);
                     started = true;
                     if first_pt.is_none() {
                         first_pt = Some((x, y));
                     }
                 } else {
-                    let _ = write!(d, "L{x:.1} {y:.1} ");
+                    push_cmd_1(d, b'L', x, y);
                 }
                 prev_pt = Some((x, y));
             }
@@ -387,12 +402,9 @@ pub fn append_projected_ring(
             let cx = width * 0.5;
             let cy = height * 0.5;
             let lam0 = cam.lon.to_radians();
-            let phi0 = cam_lat.to_radians();
-            let sin_p0 = phi0.sin();
-            let cos_p0 = phi0.cos();
+            let (sin_p0, cos_p0) = cam_lat.to_radians().sin_cos();
 
-            // Exact Sutherland-Hodgman style clipping against the `rz >= 0` front hemisphere
-            let mut clipped: Vec<(f64, f64)> = Vec::with_capacity(ring.len() + 2);
+            scratch.clear();
             let n = ring.len();
             let mut prev_v = globe_cam_xyz(
                 ring[n - 1].0 as f64,
@@ -408,25 +420,39 @@ pub fn append_projected_ring(
                 let cur_vis = cur_v.2 >= 0.0;
                 if cur_vis {
                     if !prev_vis {
-                        clipped.push(horizon_clip_point(prev_v, cur_v, cx, cy, r));
+                        scratch.push(horizon_clip_point(prev_v, cur_v, cx, cy, r));
                     }
-                    clipped.push((cx + r * cur_v.0, cy - r * cur_v.1));
+                    scratch.push((cx + r * cur_v.0, cy - r * cur_v.1));
                 } else if prev_vis {
-                    clipped.push(horizon_clip_point(prev_v, cur_v, cx, cy, r));
+                    scratch.push(horizon_clip_point(prev_v, cur_v, cx, cy, r));
                 }
                 prev_v = cur_v;
                 prev_vis = cur_vis;
             }
 
-            if clipped.len() >= 3 {
-                let _ = write!(d, "M{:.1} {:.1} ", clipped[0].0, clipped[0].1);
-                for &(x, y) in &clipped[1..] {
-                    let _ = write!(d, "L{x:.1} {y:.1} ");
+            if scratch.len() >= 3 {
+                push_cmd_1(d, b'M', scratch[0].0, scratch[0].1);
+                for &(x, y) in &scratch[1..] {
+                    push_cmd_1(d, b'L', x, y);
                 }
                 d.push_str("Z ");
             }
         }
     }
+}
+
+/// Appends a single closed polygon ring `(lon, lat)` to `d` with exact 3D orthographic
+/// horizon clipping (`rz = 0`) on Globe and antimeridian jump splitting on Flat.
+pub fn append_projected_ring(
+    d: &mut String,
+    ring: &[(f32, f32)],
+    projection: MapProjection,
+    cam: MapCamera,
+    width: f64,
+    height: f64,
+) {
+    let mut scratch = Vec::with_capacity(ring.len() + 2);
+    append_projected_ring_with_scratch(d, ring, projection, cam, width, height, &mut scratch);
 }
 
 /// Projects an open polyline (such as a graticule parallel or SLERP route) into an SVG path.
@@ -452,10 +478,10 @@ pub fn project_polyline_path(
         }
         let jump = prev.is_some_and(|pr| (p.x - pr.x).abs() > width * 0.45);
         if !started || jump {
-            let _ = write!(d, "M{:.1} {:.1} ", p.x, p.y);
+            push_cmd_1(&mut d, b'M', p.x, p.y);
             started = true;
         } else {
-            let _ = write!(d, "L{:.1} {:.1} ", p.x, p.y);
+            push_cmd_1(&mut d, b'L', p.x, p.y);
         }
         prev = Some(p);
     }
@@ -489,11 +515,11 @@ pub fn initial_bearing_deg(lon1: f64, lat1: f64, lon2: f64, lat2: f64) -> f64 {
     if !lon1.is_finite() || !lat1.is_finite() || !lon2.is_finite() || !lat2.is_finite() {
         return f64::NAN;
     }
-    let phi1 = lat1.to_radians();
-    let phi2 = lat2.to_radians();
-    let dlam = (lon2 - lon1).to_radians();
-    let y = dlam.sin() * phi2.cos();
-    let x = phi1.cos() * phi2.sin() - phi1.sin() * phi2.cos() * dlam.cos();
+    let (s1, c1) = lat1.to_radians().sin_cos();
+    let (s2, c2) = lat2.to_radians().sin_cos();
+    let (sd, cd) = (lon2 - lon1).to_radians().sin_cos();
+    let y = sd * c2;
+    let x = c1 * s2 - s1 * c2 * cd;
     (y.atan2(x).to_degrees() + 360.0).rem_euclid(360.0)
 }
 
@@ -513,11 +539,8 @@ pub fn estimated_transit_hours(dist_km: f64, mode: RouteMode) -> f64 {
         return 0.0;
     }
     match mode {
-        // ~20 knots (~37 km/h) with 1.18 maritime routing factor + 24h port handling
         RouteMode::Sea => (dist_km * 1.18) / 37.0 + 24.0,
-        // ~820 km/h cruise + 6h cargo handling
         RouteMode::Air => dist_km / 820.0 + 6.0,
-        // ~880 km/h priority air + 3h tarmac turnaround
         RouteMode::Express => dist_km / 880.0 + 3.0,
     }
 }
@@ -535,9 +558,9 @@ pub fn great_circle_arc(
         return Vec::new();
     }
     let to_xyz = |lon: f64, lat: f64| -> (f64, f64, f64) {
-        let la = lon.to_radians();
-        let ph = lat.clamp(-90.0, 90.0).to_radians();
-        (ph.cos() * la.cos(), ph.cos() * la.sin(), ph.sin())
+        let (sla, cla) = lon.to_radians().sin_cos();
+        let (sph, cph) = lat.clamp(-90.0, 90.0).to_radians().sin_cos();
+        (cph * cla, cph * sla, sph)
     };
     let (x1, y1, z1) = to_xyz(lon1, lat1);
     let (x2, y2, z2) = to_xyz(lon2, lat2);
@@ -563,9 +586,7 @@ pub fn great_circle_arc(
         let plen = (px * px + py * py + pz * pz).sqrt().max(1e-12);
         let (ux, uy, uz) = (px / plen, py / plen, pz / plen);
         for i in 0..=steps {
-            let theta = std::f64::consts::PI * (i as f64 / steps as f64);
-            let c = theta.cos();
-            let s = theta.sin();
+            let (s, c) = (std::f64::consts::PI * (i as f64 / steps as f64)).sin_cos();
             let x = c * x1 + s * ux;
             let y = c * y1 + s * uy;
             let z = c * z1 + s * uz;
@@ -578,17 +599,17 @@ pub fn great_circle_arc(
     }
 
     let omega = dot.acos();
-    let sin_o = omega.sin();
+    let inv_sin_o = 1.0 / omega.sin();
     for i in 0..=steps {
         let t = i as f64 / steps as f64;
-        let a = ((1.0 - t) * omega).sin() / sin_o;
-        let b = (t * omega).sin() / sin_o;
+        let a = ((1.0 - t) * omega).sin() * inv_sin_o;
+        let b = (t * omega).sin() * inv_sin_o;
         let x = a * x1 + b * x2;
         let y = a * y1 + b * y2;
         let z = a * z1 + b * z2;
-        let len = (x * x + y * y + z * z).sqrt().max(1e-12);
-        let lat = (z / len).clamp(-1.0, 1.0).asin().to_degrees();
-        let lon = (y / len).atan2(x / len).to_degrees();
+        let inv_len = 1.0 / (x * x + y * y + z * z).sqrt().max(1e-12);
+        let lat = (z * inv_len).clamp(-1.0, 1.0).asin().to_degrees();
+        let lon = (y * inv_len).atan2(x * inv_len).to_degrees();
         out.push((lon, lat));
     }
     out
@@ -693,6 +714,7 @@ pub fn layout_callouts(
 
 /// Compiles the full 177-country Natural Earth scene, graticule, SLERP routes, choropleth
 /// intensities, and collision-free callouts into a single cacheable [`ProjectedWorldScene`].
+/// Reuses a single scratch clip buffer across all 177 countries and rings.
 pub fn build_world_map_scene(
     projection: MapProjection,
     cam: MapCamera,
@@ -712,23 +734,24 @@ pub fn build_world_map_scene(
     let globe_radius = (w.min(h) * 0.44) * zoom;
 
     // 1. Graticule parallels & meridians
-    let mut graticule = Vec::with_capacity(11);
+    let mut graticule = Vec::with_capacity(10);
+    let mut grat_pts = Vec::with_capacity(37);
     for lat in [-60.0_f64, -30.0, 0.0, 30.0, 60.0] {
-        let ring: Vec<(f64, f64)> = (-180..=180)
-            .step_by(10)
-            .map(|lon| (lon as f64, lat))
-            .collect();
-        let d = project_polyline_path(&ring, projection, cam, w, h);
+        grat_pts.clear();
+        for lon in (-180..=180).step_by(10) {
+            grat_pts.push((lon as f64, lat));
+        }
+        let d = project_polyline_path(&grat_pts, projection, cam, w, h);
         if !d.is_empty() {
             graticule.push(d);
         }
     }
     for lon in [-120.0_f64, -60.0, 0.0, 60.0, 120.0] {
-        let meridian: Vec<(f64, f64)> = (-80..=80)
-            .step_by(10)
-            .map(|lat| (lon, lat as f64))
-            .collect();
-        let d = project_polyline_path(&meridian, projection, cam, w, h);
+        grat_pts.clear();
+        for lat in (-80..=80).step_by(10) {
+            grat_pts.push((lon, lat as f64));
+        }
+        let d = project_polyline_path(&grat_pts, projection, cam, w, h);
         if !d.is_empty() {
             graticule.push(d);
         }
@@ -741,13 +764,22 @@ pub fn build_world_map_scene(
         .filter(|v| v.is_finite() && *v > 0.0)
         .fold(0.0_f64, f64::max);
 
-    // 3. Project all 177 Natural Earth countries
+    // 3. Project all 177 Natural Earth countries reusing one scratch clip buffer
     let mut countries = Vec::with_capacity(COUNTRIES.len());
+    let mut clip_scratch: Vec<(f64, f64)> = Vec::with_capacity(256);
     for country in COUNTRIES {
         let est_verts: usize = country.rings.iter().map(|r| r.len()).sum();
         let mut d = String::with_capacity(est_verts * 13);
         for ring in country.rings {
-            append_projected_ring(&mut d, ring, projection, cam, w, h);
+            append_projected_ring_with_scratch(
+                &mut d,
+                ring,
+                projection,
+                cam,
+                w,
+                h,
+                &mut clip_scratch,
+            );
         }
         if d.is_empty() {
             continue;

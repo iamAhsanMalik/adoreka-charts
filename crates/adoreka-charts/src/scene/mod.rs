@@ -258,7 +258,7 @@ pub struct PeakCallout {
     pub color: String,
 }
 
-pub(crate) type VisibleSeries = (String, String, Vec<DataPoint>);
+pub(crate) type VisibleSeries<'a> = (&'a str, String, Cow<'a, [DataPoint]>);
 
 pub(crate) fn palette_color(palette: &[String], idx: usize) -> String {
     if palette.is_empty() {
@@ -286,6 +286,8 @@ pub(crate) fn empty_scene(w: f64, h: f64, hit_mode: HitMode) -> SceneIr {
 }
 
 /// Compiles chart data and options into a renderer-agnostic [`SceneIr`].
+/// Borrows input series slices via `Cow::Borrowed` when LTTB downsampling is not triggered,
+/// avoiding unnecessary `Vec<DataPoint>` and `String` clones.
 pub fn build_chart_scene(
     series: &[ChartSeries],
     candles: &[Candle],
@@ -299,7 +301,7 @@ pub fn build_chart_scene(
         return candlestick::build_candlestick_scene(candles, w, h, cfg);
     }
 
-    let visible: Vec<VisibleSeries> = series
+    let visible: Vec<VisibleSeries<'_>> = series
         .iter()
         .enumerate()
         .filter(|(_, s)| !hidden_series.contains(&s.name))
@@ -309,10 +311,12 @@ pub fn build_chart_scene(
                 .clone()
                 .unwrap_or_else(|| palette_color(&cfg.palette, idx));
             let pts = match cfg.max_points {
-                Some(cap) if cap >= 3 && s.points.len() > cap => lttb_downsample(&s.points, cap),
-                _ => s.points.clone(),
+                Some(cap) if cap >= 3 && s.points.len() > cap => {
+                    Cow::Owned(lttb_downsample(&s.points, cap))
+                }
+                _ => Cow::Borrowed(s.points.as_slice()),
             };
-            (s.name.clone(), color, pts)
+            (s.name.as_str(), color, pts)
         })
         .collect();
 
