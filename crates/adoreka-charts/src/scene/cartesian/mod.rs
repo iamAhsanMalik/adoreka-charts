@@ -1,31 +1,29 @@
 //! Cartesian scene builders: HorizontalBar, Bar, StackedBar, DivergingBar,
 //! Area, StackedArea, StackedAreaExpanded, Line, Scatter, and Sparkline.
-//! Supports Category/Linear/Time X-scales (with automatic monotonic X sorting,
-//! graceful invalid-date fallback, interactive brush/zoom range slicing, and
-//! edge-padded continuous bars), dual Left/Right Y-axes (`YAxisSide`), Linear/Log
-//! Y-scales (with one-decade baseline floor for log bars), diverging negative
-//! stacking in `StackedBar`, exact `ScaleDomain::fixed` bounds with plot-box
-//! clipping, custom `ValueFormatter`, `ReferenceLine`/`ReferenceBand` overlays,
-//! and label-based series joining (`join_by_label`).
+//!
+//! Modularized into:
+//! - `cartesian/mod.rs`: X/Y scale setup, zero-loss continuous X fallback, brush-before-LTTB
+//!   slicing, dynamic axis padding, gridlines, reference overlays, and HorizontalBar.
+//! - `cartesian/bars.rs`: Grouped, Stacked (with negative stacking), and Diverging bar marks.
+//! - `cartesian/lines.rs`: Line, Area, StackedArea, StackedAreaExpanded, Scatter, and Sparkline.
+
+mod bars;
+mod lines;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::data::{ChartKind, YAxisSide};
-use crate::math::{
-    build_area_band_path, build_curve_path, nice_ticks, push_f64_2, rounded_bar_path,
-    rounded_right_bar_path,
-};
+use crate::math::{nice_ticks, push_f64_2, rounded_right_bar_path};
 
 use super::{
-    HitBucket, HitMode, LinearGradientDef, Paint, PlotBox, Scale, ScaleDomain, SceneConfig,
-    SceneIr, SceneOp, SceneStats, TextAlign, TextKind, TooltipRow, ValueFormatter, VisibleSeries,
-    XScaleKind, YScaleKind, empty_scene, format_compact_number, format_timestamp_ms, palette_color,
-    parse_timestamp_ms,
+    HitBucket, HitMode, Paint, PlotBox, Scale, ScaleDomain, SceneConfig, SceneIr, SceneOp,
+    SceneStats, TextAlign, TextKind, TooltipRow, ValueFormatter, VisibleSeries, XScaleKind,
+    YScaleKind, empty_scene, format_compact_number, format_timestamp_ms, parse_timestamp_ms,
 };
 
 #[inline]
-fn fmt_with(formatter: Option<&ValueFormatter>, v: f64) -> String {
+pub(super) fn fmt_with(formatter: Option<&ValueFormatter>, v: f64) -> String {
     match formatter {
         Some(f) => f.format(v),
         None => format_compact_number(v),
@@ -33,8 +31,83 @@ fn fmt_with(formatter: Option<&ValueFormatter>, v: f64) -> String {
 }
 
 #[inline]
-fn fmt_val(cfg: &SceneConfig, v: f64) -> String {
+pub(super) fn fmt_val(cfg: &SceneConfig, v: f64) -> String {
     fmt_with(cfg.y_formatter.as_ref(), v)
+}
+
+/// Zero-allocation Largest-Triangle-Three-Buckets (LTTB) downsampling over an arbitrary indexed
+/// series `y_at(idx)` returning kept local indices in `0..n`.
+fn lttb_downsample_by(n: usize, y_at: impl Fn(usize) -> f64, threshold: usize) -> Vec<usize> {
+    if threshold == 0 || n == 0 {
+        return Vec::new();
+    }
+    if threshold >= n || n <= 2 {
+        return (0..n).collect();
+    }
+    if threshold == 1 {
+        return vec![0];
+    }
+    if threshold == 2 {
+        return vec![0, n - 1];
+    }
+    let mut out = Vec::with_capacity(threshold);
+    out.push(0);
+
+    let bucket_size = (n - 2) as f64 / (threshold - 2) as f64;
+    let mut a = 0usize;
+
+    for i in 0..(threshold - 2) {
+        let avg_start = (((i + 1) as f64) * bucket_size).floor() as usize + 1;
+        let avg_end = ((((i + 2) as f64) * bucket_size).floor() as usize + 1).min(n);
+
+        let mut avg_x = 0.0;
+        let mut avg_y = 0.0;
+        let mut finite_cnt = 0usize;
+        for idx in avg_start..avg_end {
+            let v = y_at(idx);
+            if v.is_finite() {
+                avg_x += idx as f64;
+                avg_y += v;
+                finite_cnt += 1;
+            }
+        }
+        if finite_cnt > 0 {
+            let inv = 1.0 / (finite_cnt as f64);
+            avg_x *= inv;
+            avg_y *= inv;
+        } else {
+            avg_x = avg_start as f64;
+            avg_y = 0.0;
+        }
+
+        let range_start = ((i as f64) * bucket_size).floor() as usize + 1;
+        let range_end = ((((i + 1) as f64) * bucket_size).floor() as usize + 1).min(n - 1);
+
+        let ax = a as f64;
+        let a_val = y_at(a);
+        let ay = if a_val.is_finite() { a_val } else { 0.0 };
+        let dx_a_avg = ax - avg_x;
+        let dy_avg_a = avg_y - ay;
+        let mut max_area = -1.0_f64;
+        let mut best_idx = range_start;
+
+        for idx in range_start..range_end {
+            let v = y_at(idx);
+            if !v.is_finite() {
+                continue;
+            }
+            let area = (dx_a_avg * (v - ay) - (ax - idx as f64) * dy_avg_a).abs();
+            if area > max_area {
+                max_area = area;
+                best_idx = idx;
+            }
+        }
+        out.push(best_idx);
+        a = best_idx;
+    }
+
+    out.push(n - 1);
+    out
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -112,6 +185,111 @@ fn build_y_scale(
         scale.ticks(4)
     };
     (scale, ticks)
+}
+
+/// Estimates dynamic horizontal axis gutter width from formatted tick labels so long formatted
+/// values (e.g. `RM 1,250,000`) do not clip at the SVG/Canvas edges.
+fn estimate_axis_pad(
+    ticks: &[f64],
+    fmt: impl Fn(f64) -> String,
+    min_pad: f64,
+    max_pad: f64,
+) -> f64 {
+    let max_chars = ticks
+        .iter()
+        .map(|&t| fmt(t).chars().count())
+        .max()
+        .unwrap_or(4);
+    ((max_chars as f64) * 6.4 + 16.0).clamp(min_pad, max_pad)
+}
+
+/// Shared computed geometry and scales passed into `bars::render_bars` and
+/// `lines::render_lines_areas_scatter`.
+pub(super) struct CartesianCtx<'a> {
+    pub cfg: &'a SceneConfig,
+    pub visible: &'a [VisibleSeries<'a>],
+    pub n: usize,
+    pub pad_t: f64,
+    pub plot_h: f64,
+    pub bar_slot_w: f64,
+    pub is_spark: bool,
+    pub is_expanded: bool,
+    pub is_stacked_area: bool,
+    pub is_stacked_bar: bool,
+    pub is_diverging: bool,
+    pub is_log_y: bool,
+    pub is_log_y2: bool,
+    pub has_right_axis: bool,
+    pub y_scale: Scale,
+    pub y_min: f64,
+    pub y2_scale: Option<Scale>,
+    pub x_scale: Scale,
+    pub sorted_x: Option<Vec<f64>>,
+    pub pos_totals: Vec<f64>,
+    pub order: Vec<usize>,
+    pub joined_labels: Vec<String>,
+    pub joined_maps: Vec<HashMap<&'a str, f64>>,
+}
+
+impl<'a> CartesianCtx<'a> {
+    #[inline]
+    pub fn value_at(&self, si: usize, pos: usize) -> f64 {
+        let raw_i = self.order[pos];
+        if self.cfg.join_by_label && !self.joined_labels.is_empty() {
+            self.joined_maps[si]
+                .get(self.joined_labels[raw_i].as_str())
+                .copied()
+                .unwrap_or(f64::NAN)
+        } else {
+            self.visible[si]
+                .2
+                .get(raw_i)
+                .map(|p| p.value)
+                .unwrap_or(f64::NAN)
+        }
+    }
+
+    #[inline]
+    pub fn x_at(&self, pos: usize) -> f64 {
+        match &self.sorted_x {
+            Some(xs) => self.x_scale.map(xs[pos]),
+            None => self.x_scale.map(pos as f64),
+        }
+    }
+
+    #[inline]
+    pub fn y_at(&self, v: f64) -> f64 {
+        self.y_scale.map(v)
+    }
+
+    #[inline]
+    pub fn y_at_side(&self, side: YAxisSide, v: f64) -> f64 {
+        if side == YAxisSide::Right
+            && let Some(ref y2s) = self.y2_scale
+        {
+            y2s.map(v)
+        } else {
+            self.y_scale.map(v)
+        }
+    }
+
+    #[inline]
+    pub fn fmt_for_side(&self, side: YAxisSide, v: f64) -> String {
+        if side == YAxisSide::Right && self.has_right_axis {
+            fmt_with(self.cfg.y2_formatter.as_ref(), v)
+        } else {
+            fmt_val(self.cfg, v)
+        }
+    }
+
+    #[inline]
+    pub fn custom_for_side(&self, side: YAxisSide, v: f64) -> Option<String> {
+        if side == YAxisSide::Right && self.has_right_axis {
+            self.cfg.y2_formatter.as_ref().map(|f| f.format(v))
+        } else {
+            self.cfg.y_formatter.as_ref().map(|f| f.format(v))
+        }
+    }
 }
 
 pub(crate) fn build_horizontal_bar_scene(
@@ -271,11 +449,11 @@ pub(crate) fn build_horizontal_bar_scene(
     }
 }
 
-pub(crate) fn build_cartesian_scene(
-    visible: &[VisibleSeries<'_>],
+pub(crate) fn build_cartesian_scene<'a>(
+    visible: &'a [VisibleSeries<'a>],
     w: f64,
     h: f64,
-    cfg: &SceneConfig,
+    cfg: &'a SceneConfig,
 ) -> SceneIr {
     let is_spark = cfg.kind == ChartKind::Sparkline;
     let is_expanded = cfg.kind == ChartKind::StackedAreaExpanded;
@@ -302,10 +480,10 @@ pub(crate) fn build_cartesian_scene(
 
     // Optional label-based series alignment (`join_by_label = true`)
     let joined_labels: Vec<String>;
-    let joined_maps: Vec<HashMap<&str, f64>>;
+    let joined_maps: Vec<HashMap<&'a str, f64>>;
     let raw_n = if cfg.join_by_label && visible.len() > 1 {
         let mut labels = Vec::new();
-        let mut seen = HashMap::<&str, usize>::new();
+        let mut seen = HashMap::<&'a str, usize>::new();
         let mut maps = Vec::with_capacity(visible.len());
         for (_, _, pts, _) in visible {
             let mut m = HashMap::with_capacity(pts.len());
@@ -335,31 +513,6 @@ pub(crate) fn build_cartesian_scene(
         return empty_scene(w, h, HitMode::CartesianX);
     }
 
-    let pad_l = if is_spark {
-        4.0
-    } else if cfg.show_axes {
-        48.0
-    } else {
-        14.0
-    };
-    let pad_r = if is_spark {
-        4.0
-    } else if has_right_axis && cfg.show_axes {
-        52.0
-    } else {
-        16.0
-    };
-    let pad_t = if is_spark { 4.0 } else { 20.0 };
-    let pad_b = if is_spark {
-        4.0
-    } else if cfg.show_axes {
-        28.0
-    } else {
-        10.0
-    };
-    let plot_w = (w - pad_l - pad_r).max(40.0);
-    let plot_h = (h - pad_t - pad_b).max(30.0);
-
     let use_join = cfg.join_by_label && !joined_labels.is_empty();
     let first_pts = visible.first().map(|(_, _, pts, _)| pts.as_ref());
     let raw_label_at = |i: usize| -> String {
@@ -384,6 +537,8 @@ pub(crate) fn build_cartesian_scene(
     };
 
     // Parse and monotonically sort continuous X-scales (`Linear` / `Time`).
+    // Requires ALL labels to parse cleanly (`pairs.len() == raw_n`); if any label fails to parse,
+    // falls back to `Scale::Category` so zero data points are ever silently dropped.
     let mut order: Vec<usize> = (0..raw_n).collect();
     let mut sorted_x: Option<Vec<f64>> = None;
     let mut continuous_x_kind: Option<XScaleKind> = None;
@@ -391,17 +546,22 @@ pub(crate) fn build_cartesian_scene(
     match cfg.x_scale {
         XScaleKind::Category => {}
         XScaleKind::Linear => {
-            let mut pairs: Vec<(usize, f64)> = (0..raw_n)
-                .filter_map(|i| {
-                    raw_label_at(i)
-                        .trim()
-                        .parse::<f64>()
-                        .ok()
-                        .filter(|v| v.is_finite())
-                        .map(|v| (i, v))
-                })
-                .collect();
-            if !pairs.is_empty() {
+            let mut pairs: Vec<(usize, f64)> = Vec::with_capacity(raw_n);
+            let mut all_valid = true;
+            for i in 0..raw_n {
+                if let Some(v) = raw_label_at(i)
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite())
+                {
+                    pairs.push((i, v));
+                } else {
+                    all_valid = false;
+                    break;
+                }
+            }
+            if all_valid && !pairs.is_empty() {
                 pairs.sort_by(|a, b| a.1.total_cmp(&b.1));
                 order = pairs.iter().map(|&(i, _)| i).collect();
                 sorted_x = Some(pairs.into_iter().map(|(_, x)| x).collect());
@@ -409,10 +569,17 @@ pub(crate) fn build_cartesian_scene(
             }
         }
         XScaleKind::Time => {
-            let mut pairs: Vec<(usize, f64)> = (0..raw_n)
-                .filter_map(|i| parse_timestamp_ms(&raw_label_at(i)).map(|ms| (i, ms)))
-                .collect();
-            if !pairs.is_empty() {
+            let mut pairs: Vec<(usize, f64)> = Vec::with_capacity(raw_n);
+            let mut all_valid = true;
+            for i in 0..raw_n {
+                if let Some(ms) = parse_timestamp_ms(&raw_label_at(i)) {
+                    pairs.push((i, ms));
+                } else {
+                    all_valid = false;
+                    break;
+                }
+            }
+            if all_valid && !pairs.is_empty() {
                 pairs.sort_by(|a, b| a.1.total_cmp(&b.1));
                 order = pairs.iter().map(|&(i, _)| i).collect();
                 sorted_x = Some(pairs.into_iter().map(|(_, x)| x).collect());
@@ -421,7 +588,9 @@ pub(crate) fn build_cartesian_scene(
         }
     }
 
-    // Apply optional interactive brush/zoom inclusive bucket window
+    // Step 1: Apply optional interactive brush/zoom inclusive bucket window on FULL raw data
+    let mut base_offset = 0usize;
+    let mut remapped = false;
     if let Some((b_start, b_end)) = cfg.brush_range
         && order.len() >= 2
     {
@@ -429,11 +598,29 @@ pub(crate) fn build_cartesian_scene(
         let lo = b_start.min(b_end).min(last);
         let hi = b_start.max(b_end).min(last);
         if hi > lo {
+            base_offset = lo;
+            remapped = true;
             order = order[lo..=hi].to_vec();
             if let Some(ref xs) = sorted_x {
                 sorted_x = Some(xs[lo..=hi].to_vec());
             }
         }
+    }
+
+    // Step 2: Apply LTTB downsampling AFTER brush slicing so zoomed views show full detail
+    let mut source_indices: Vec<usize> = Vec::new();
+    if let Some(cap) = cfg.max_points
+        && cap >= 3
+        && order.len() > cap
+    {
+        let kept_local = lttb_downsample_by(order.len(), |pos| raw_value_at(0, order[pos]), cap);
+        source_indices = kept_local.iter().map(|&k| base_offset + k).collect();
+        order = kept_local.iter().map(|&k| order[k]).collect();
+        if let Some(ref xs) = sorted_x {
+            sorted_x = Some(kept_local.iter().map(|&k| xs[k]).collect());
+        }
+    } else if remapped {
+        source_indices = (0..order.len()).map(|k| base_offset + k).collect();
     }
 
     let n = order.len();
@@ -531,6 +718,16 @@ pub(crate) fn build_cartesian_scene(
         compute_side_minmax(None, is_log_y)
     };
 
+    let pad_t = if is_spark { 4.0 } else { 20.0 };
+    let pad_b = if is_spark {
+        4.0
+    } else if cfg.show_axes {
+        28.0
+    } else {
+        10.0
+    };
+    let plot_h = (h - pad_t - pad_b).max(30.0);
+
     let (y_scale, ticks) = build_y_scale(
         cfg.y_scale,
         cfg.y_domain,
@@ -561,6 +758,42 @@ pub(crate) fn build_cartesian_scene(
     } else {
         None
     };
+
+    // Dynamic left/right axis padding sized from formatted tick widths
+    let max_gutter = (w * 0.22).clamp(48.0, 88.0);
+    let pad_l = if is_spark {
+        4.0
+    } else if cfg.show_axes {
+        estimate_axis_pad(
+            &ticks,
+            |t| {
+                if is_expanded {
+                    format!("{}%", t.round() as i64)
+                } else {
+                    fmt_val(cfg, t)
+                }
+            },
+            48.0,
+            max_gutter,
+        )
+    } else {
+        14.0
+    };
+    let pad_r = if is_spark {
+        4.0
+    } else if cfg.show_axes
+        && let Some((_, ref r_ticks)) = y2_pair
+    {
+        estimate_axis_pad(
+            r_ticks,
+            |t| fmt_with(cfg.y2_formatter.as_ref(), t),
+            52.0,
+            max_gutter,
+        )
+    } else {
+        16.0
+    };
+    let plot_w = (w - pad_l - pad_r).max(40.0);
 
     // Build X scale (Category, Linear, or Time) with bar edge-padding for continuous bars
     let mut bar_slot_w = plot_w / (n as f64);
@@ -649,37 +882,6 @@ pub(crate) fn build_cartesian_scene(
         },
     };
 
-    let x_at = |pos: usize| -> f64 {
-        match &sorted_x {
-            Some(xs) => x_scale.map(xs[pos]),
-            None => x_scale.map(pos as f64),
-        }
-    };
-    let y_at = |v: f64| -> f64 { y_scale.map(v) };
-    let y_at_side = |side: YAxisSide, v: f64| -> f64 {
-        if side == YAxisSide::Right
-            && let Some((ref y2s, _)) = y2_pair
-        {
-            y2s.map(v)
-        } else {
-            y_scale.map(v)
-        }
-    };
-    let fmt_for_side = |side: YAxisSide, v: f64| -> String {
-        if side == YAxisSide::Right && has_right_axis {
-            fmt_with(cfg.y2_formatter.as_ref(), v)
-        } else {
-            fmt_val(cfg, v)
-        }
-    };
-    let custom_for_side = |side: YAxisSide, v: f64| -> Option<String> {
-        if side == YAxisSide::Right && has_right_axis {
-            cfg.y2_formatter.as_ref().map(|f| f.format(v))
-        } else {
-            cfg.y_formatter.as_ref().map(|f| f.format(v))
-        }
-    };
-
     let mut ops = Vec::with_capacity(
         ticks.len() * 3
             + visible.len() * 4
@@ -695,8 +897,8 @@ pub(crate) fn build_cartesian_scene(
             if !band.from.is_finite() || !band.to.is_finite() {
                 continue;
             }
-            let y1 = y_at(band.from).clamp(pad_t, pad_t + plot_h);
-            let y2 = y_at(band.to).clamp(pad_t, pad_t + plot_h);
+            let y1 = y_scale.map(band.from).clamp(pad_t, pad_t + plot_h);
+            let y2 = y_scale.map(band.to).clamp(pad_t, pad_t + plot_h);
             let top = y1.min(y2);
             let bot = y1.max(y2);
             if (bot - top).abs() < 0.5 {
@@ -736,7 +938,7 @@ pub(crate) fn build_cartesian_scene(
 
     if !is_spark && (cfg.show_grid || cfg.show_axes) {
         for (ti, &t) in ticks.iter().enumerate() {
-            let y = y_at(t);
+            let y = y_scale.map(t);
             if cfg.show_grid {
                 ops.push(SceneOp::Line {
                     x1: pad_l,
@@ -784,6 +986,13 @@ pub(crate) fn build_cartesian_scene(
             });
         }
     }
+
+    let x_at = |pos: usize| -> f64 {
+        match &sorted_x {
+            Some(xs) => x_scale.map(xs[pos]),
+            None => x_scale.map(pos as f64),
+        }
+    };
 
     if !is_spark && cfg.show_axes {
         let max_labels = ((plot_w / 68.0).floor() as usize).max(2);
@@ -854,420 +1063,36 @@ pub(crate) fn build_cartesian_scene(
         });
     }
 
+    let ctx = CartesianCtx {
+        cfg,
+        visible,
+        n,
+        pad_t,
+        plot_h,
+        bar_slot_w,
+        is_spark,
+        is_expanded,
+        is_stacked_area,
+        is_stacked_bar,
+        is_diverging,
+        is_log_y,
+        is_log_y2,
+        has_right_axis,
+        y_scale,
+        y_min,
+        y2_scale: y2_pair.map(|(s, _)| s),
+        x_scale,
+        sorted_x,
+        pos_totals,
+        order,
+        joined_labels,
+        joined_maps,
+    };
+
     if is_bar {
-        let slot_w = bar_slot_w;
-        let zero_y = if is_log_y { pad_t + plot_h } else { y_at(0.0) };
-        let zero_y2 = if let Some((ref y2s, _)) = y2_pair {
-            if is_log_y2 {
-                pad_t + plot_h
-            } else {
-                y2s.map(0.0)
-            }
-        } else {
-            zero_y
-        };
-        if is_diverging {
-            if let Some((s_name, _, _, _)) = visible.first() {
-                let bar_w = (slot_w * 0.56).clamp(3.0, 38.0);
-                let pos_col: Arc<str> = Arc::from(palette_color(&cfg.palette, 0));
-                let neg_col: Arc<str> = Arc::from(palette_color(&cfg.palette, 3));
-                for (i, bucket) in hit_buckets.iter_mut().enumerate().take(n) {
-                    let val = value_at(0, i);
-                    let v = if val.is_finite() { val } else { 0.0 };
-                    let x = x_at(i) - bar_w * 0.5;
-                    let y_val = y_at(v);
-                    let bh = zero_y - y_val;
-                    let col_arc = if v >= 0.0 {
-                        Arc::clone(&pos_col)
-                    } else {
-                        Arc::clone(&neg_col)
-                    };
-                    ops.push(SceneOp::Path {
-                        d: rounded_bar_path(
-                            x,
-                            if v >= 0.0 { y_val } else { zero_y },
-                            bar_w,
-                            bh,
-                            5.0,
-                        ),
-                        fill: Paint::Color(col_arc.to_string()),
-                        fill_opacity: 1.0,
-                        stroke: Paint::None,
-                        stroke_width: 0.0,
-                    });
-                    let txt = format!("{}{}", if v > 0.0 { "+" } else { "" }, fmt_val(cfg, v));
-                    if cfg.show_labels {
-                        ops.push(SceneOp::Text {
-                            x: x_at(i),
-                            y: if v >= 0.0 {
-                                (y_val - 6.0).max(pad_t + 10.0)
-                            } else {
-                                (y_val + 13.0).min(pad_t + plot_h - 4.0)
-                            },
-                            text: txt.clone(),
-                            align: TextAlign::Middle,
-                            kind: TextKind::Value,
-                        });
-                    }
-                    bucket.rows.push(TooltipRow {
-                        name: Arc::clone(s_name),
-                        color: col_arc,
-                        raw: v,
-                        value: Some(txt),
-                        px: Some(x_at(i)),
-                        py: Some(y_val),
-                    });
-                }
-            }
-        } else if is_stacked_bar {
-            let bar_w = (slot_w * 0.58).clamp(3.0, 40.0);
-            for (i, bucket) in hit_buckets.iter_mut().enumerate().take(n) {
-                let x = x_at(i) - bar_w * 0.5;
-                let mut pos_acc = 0.0;
-                let mut neg_acc = 0.0;
-                let top_pos_si = (0..visible.len()).rev().find(|&si| {
-                    let v = value_at(si, i);
-                    v.is_finite() && v > 0.0
-                });
-                let bot_neg_si = if is_log_y {
-                    None
-                } else {
-                    (0..visible.len()).rev().find(|&si| {
-                        let v = value_at(si, i);
-                        v.is_finite() && v < 0.0
-                    })
-                };
-                for (si, (s_name, s_color, _, _)) in visible.iter().enumerate() {
-                    let raw_v = value_at(si, i);
-                    let v = if !raw_v.is_finite() {
-                        0.0
-                    } else if is_log_y {
-                        raw_v.max(0.0)
-                    } else {
-                        raw_v
-                    };
-                    let (d, py_anchor) = if v >= 0.0 {
-                        let y_top = y_at(pos_acc + v);
-                        let y_bot = if is_log_y && pos_acc <= 0.0 {
-                            pad_t + plot_h
-                        } else {
-                            y_at(pos_acc)
-                        };
-                        pos_acc += v;
-                        let path_d = if Some(si) == top_pos_si {
-                            rounded_bar_path(x, y_top, bar_w, y_bot - y_top, 5.0)
-                        } else {
-                            let mut rect_d = String::with_capacity(48);
-                            rect_d.push('M');
-                            push_f64_2(&mut rect_d, x);
-                            rect_d.push(' ');
-                            push_f64_2(&mut rect_d, y_top);
-                            rect_d.push_str(" H");
-                            push_f64_2(&mut rect_d, x + bar_w);
-                            rect_d.push_str(" V");
-                            push_f64_2(&mut rect_d, y_bot);
-                            rect_d.push_str(" H");
-                            push_f64_2(&mut rect_d, x);
-                            rect_d.push_str(" Z");
-                            rect_d
-                        };
-                        (path_d, y_top)
-                    } else {
-                        let y_top = y_at(neg_acc);
-                        let y_bot = y_at(neg_acc + v);
-                        neg_acc += v;
-                        let path_d = if Some(si) == bot_neg_si {
-                            rounded_bar_path(x, y_top, bar_w, y_top - y_bot, 5.0)
-                        } else {
-                            let mut rect_d = String::with_capacity(48);
-                            rect_d.push('M');
-                            push_f64_2(&mut rect_d, x);
-                            rect_d.push(' ');
-                            push_f64_2(&mut rect_d, y_top);
-                            rect_d.push_str(" H");
-                            push_f64_2(&mut rect_d, x + bar_w);
-                            rect_d.push_str(" V");
-                            push_f64_2(&mut rect_d, y_bot);
-                            rect_d.push_str(" H");
-                            push_f64_2(&mut rect_d, x);
-                            rect_d.push_str(" Z");
-                            rect_d
-                        };
-                        (path_d, y_bot)
-                    };
-                    if v.abs() > 1e-12 {
-                        ops.push(SceneOp::Path {
-                            d,
-                            fill: Paint::Color(s_color.to_string()),
-                            fill_opacity: 1.0,
-                            stroke: Paint::None,
-                            stroke_width: 0.0,
-                        });
-                    }
-                    bucket.rows.push(TooltipRow {
-                        name: Arc::clone(s_name),
-                        color: Arc::clone(s_color),
-                        raw: v,
-                        value: cfg.y_formatter.as_ref().map(|f| f.format(v)),
-                        px: Some(x_at(i)),
-                        py: Some(py_anchor),
-                    });
-                }
-                if cfg.show_labels && pos_acc > 0.0 {
-                    ops.push(SceneOp::Text {
-                        x: x_at(i),
-                        y: (y_at(pos_acc) - 6.0).max(pad_t + 10.0),
-                        text: fmt_val(cfg, pos_acc),
-                        align: TextAlign::Middle,
-                        kind: TextKind::Value,
-                    });
-                }
-                if cfg.show_labels && neg_acc < 0.0 {
-                    ops.push(SceneOp::Text {
-                        x: x_at(i),
-                        y: (y_at(neg_acc) + 13.0).min(pad_t + plot_h - 4.0),
-                        text: fmt_val(cfg, neg_acc),
-                        align: TextAlign::Middle,
-                        kind: TextKind::Value,
-                    });
-                }
-            }
-        } else {
-            let group_w = (slot_w * 0.72).clamp(3.0, 54.0);
-            let gap = if group_w > 12.0 { 4.0 } else { 1.0 };
-            let sc = visible.len().max(1);
-            let bar_w = ((group_w - gap * (sc - 1) as f64) / (sc as f64)).max(2.0);
-            let actual_group_w = bar_w * (sc as f64) + gap * (sc - 1) as f64;
-            for (i, bucket) in hit_buckets.iter_mut().enumerate().take(n) {
-                let start_x = x_at(i) - actual_group_w * 0.5;
-                for (si, (s_name, s_color, _, side)) in visible.iter().enumerate() {
-                    let raw_v = value_at(si, i);
-                    let v = if raw_v.is_finite() { raw_v } else { 0.0 };
-                    let x = start_x + (si as f64) * (bar_w + gap);
-                    let y = y_at_side(*side, v);
-                    let z_y = if *side == YAxisSide::Right {
-                        zero_y2
-                    } else {
-                        zero_y
-                    };
-                    let log_s = if *side == YAxisSide::Right {
-                        is_log_y2
-                    } else {
-                        is_log_y
-                    };
-                    let bar_y = if v >= 0.0 || log_s { y } else { z_y };
-                    ops.push(SceneOp::Path {
-                        d: rounded_bar_path(x, bar_y, bar_w, z_y - y, 5.0),
-                        fill: Paint::Color(s_color.to_string()),
-                        fill_opacity: 1.0,
-                        stroke: Paint::None,
-                        stroke_width: 0.0,
-                    });
-                    if cfg.show_labels {
-                        let ly = if v >= 0.0 || log_s {
-                            (y - 6.0).max(pad_t + 10.0)
-                        } else {
-                            (y + 13.0).min(pad_t + plot_h - 4.0)
-                        };
-                        ops.push(SceneOp::Text {
-                            x: x + bar_w * 0.5,
-                            y: ly,
-                            text: fmt_for_side(*side, v),
-                            align: TextAlign::Middle,
-                            kind: TextKind::Value,
-                        });
-                    }
-                    bucket.rows.push(TooltipRow {
-                        name: Arc::clone(s_name),
-                        color: Arc::clone(s_color),
-                        raw: v,
-                        value: custom_for_side(*side, v),
-                        px: Some(x + bar_w * 0.5),
-                        py: Some(y),
-                    });
-                }
-            }
-        }
+        bars::render_bars(&ctx, &mut ops, &mut hit_buckets);
     } else {
-        let mut cum = if is_stacked_area {
-            vec![0.0_f64; n]
-        } else {
-            Vec::new()
-        };
-        let has_area = matches!(
-            cfg.kind,
-            ChartKind::Area
-                | ChartKind::StackedArea
-                | ChartKind::StackedAreaExpanded
-                | ChartKind::Sparkline
-        );
-        let y_base = y_at(y_min);
-        let y2_base = pad_t + plot_h;
-        for (si, (s_name, s_color, _, side)) in visible.iter().enumerate() {
-            let mut top_pts = Vec::with_capacity(n);
-            let mut bot_pts = if has_area {
-                Vec::with_capacity(n)
-            } else {
-                Vec::new()
-            };
-            for (i, bucket) in hit_buckets.iter_mut().enumerate().take(n) {
-                let raw_in = value_at(si, i);
-                let px = x_at(i);
-                if !is_stacked_area && !raw_in.is_finite() {
-                    top_pts.push((px, f64::NAN));
-                    if has_area {
-                        bot_pts.push((px, f64::NAN));
-                    }
-                    bucket.rows.push(TooltipRow {
-                        name: Arc::clone(s_name),
-                        color: Arc::clone(s_color),
-                        raw: f64::NAN,
-                        value: Some("—".into()),
-                        px: Some(px),
-                        py: None,
-                    });
-                    continue;
-                }
-                let raw = if !raw_in.is_finite() {
-                    0.0
-                } else if is_stacked_area {
-                    raw_in.max(0.0)
-                } else {
-                    raw_in
-                };
-                let v = if is_expanded {
-                    if pos_totals[i] > 0.0 {
-                        (raw / pos_totals[i]) * 100.0
-                    } else {
-                        0.0
-                    }
-                } else {
-                    raw
-                };
-                let (b_y, py) = if is_stacked_area {
-                    let prev = cum[i];
-                    cum[i] = prev + v;
-                    let base = if is_log_y && prev <= 0.0 {
-                        pad_t + plot_h
-                    } else {
-                        y_at(prev)
-                    };
-                    (base, y_at(prev + v))
-                } else {
-                    let base = if *side == YAxisSide::Right && has_right_axis {
-                        y2_base
-                    } else {
-                        y_base
-                    };
-                    (base, y_at_side(*side, v))
-                };
-                top_pts.push((px, py));
-                if has_area {
-                    bot_pts.push((px, b_y));
-                }
-                let custom_val = if is_expanded {
-                    let pct = if pos_totals[i] > 0.0 {
-                        ((raw / pos_totals[i]) * 100.0).round() as i64
-                    } else {
-                        0
-                    };
-                    Some(format!("{pct}%"))
-                } else {
-                    custom_for_side(*side, raw)
-                };
-                bucket.rows.push(TooltipRow {
-                    name: Arc::clone(s_name),
-                    color: Arc::clone(s_color),
-                    raw,
-                    value: custom_val,
-                    px: Some(px),
-                    py: Some(py),
-                });
-            }
-            if has_area {
-                let gid = format!("dx-grad-{}-{}", cfg.kind.as_str(), si);
-                gradients.push(LinearGradientDef {
-                    id: gid.clone(),
-                    color: s_color.to_string(),
-                    top_opacity: if is_stacked_area { 0.5 } else { 0.36 },
-                    bot_opacity: 0.02,
-                });
-                ops.push(SceneOp::Path {
-                    d: build_area_band_path(&top_pts, &bot_pts, cfg.curve),
-                    fill: Paint::Gradient(gid),
-                    fill_opacity: 1.0,
-                    stroke: Paint::None,
-                    stroke_width: 0.0,
-                });
-            }
-            if cfg.kind != ChartKind::Scatter {
-                ops.push(SceneOp::Path {
-                    d: build_curve_path(&top_pts, cfg.curve),
-                    fill: Paint::None,
-                    fill_opacity: 1.0,
-                    stroke: Paint::Color(s_color.to_string()),
-                    stroke_width: if is_spark { 2.0 } else { 2.3 },
-                });
-            }
-            if (cfg.show_dots || cfg.kind == ChartKind::Scatter) && !is_spark {
-                for &(px, py) in &top_pts {
-                    if !px.is_finite() || !py.is_finite() {
-                        continue;
-                    }
-                    ops.push(SceneOp::Circle {
-                        cx: px,
-                        cy: py,
-                        r: if cfg.kind == ChartKind::Scatter {
-                            4.8
-                        } else {
-                            3.8
-                        },
-                        fill: Paint::Color(s_color.to_string()),
-                        fill_opacity: if cfg.kind == ChartKind::Scatter {
-                            0.88
-                        } else {
-                            1.0
-                        },
-                        stroke: Paint::Surface,
-                        stroke_width: 1.8,
-                    });
-                }
-            }
-            if cfg.show_labels && !is_spark && n <= 12 && si == visible.len() - 1 {
-                for (i, &(px, py)) in top_pts.iter().enumerate() {
-                    if !px.is_finite() || !py.is_finite() {
-                        continue;
-                    }
-                    let val = if is_stacked_area {
-                        pos_totals[i]
-                    } else {
-                        value_at(si, i)
-                    };
-                    let (lx, align) = if n > 1 && i == 0 {
-                        (px + 4.0, TextAlign::Start)
-                    } else if n > 1 && i == n - 1 {
-                        (px - 4.0, TextAlign::End)
-                    } else {
-                        (px, TextAlign::Middle)
-                    };
-                    ops.push(SceneOp::Text {
-                        x: lx,
-                        y: (py - 9.0).max(pad_t + 10.0),
-                        text: if is_expanded {
-                            if pos_totals[i] > 0.0 {
-                                "100%".into()
-                            } else {
-                                "0%".into()
-                            }
-                        } else {
-                            fmt_for_side(*side, val)
-                        },
-                        align,
-                        kind: TextKind::Value,
-                    });
-                }
-            }
-        }
+        lines::render_lines_areas_scatter(&ctx, &mut ops, &mut gradients, &mut hit_buckets);
     }
 
     // Reference threshold lines (drawn above series marks for clear visibility)
@@ -1276,7 +1101,7 @@ pub(crate) fn build_cartesian_scene(
             if !rl.value.is_finite() {
                 continue;
             }
-            let y = y_at(rl.value);
+            let y = ctx.y_at(rl.value);
             if y < pad_t - 4.0 || y > pad_t + plot_h + 4.0 {
                 continue;
             }
@@ -1315,7 +1140,10 @@ pub(crate) fn build_cartesian_scene(
         gradients,
         hit_buckets,
         hit_mode: HitMode::CartesianX,
-        stats: SceneStats::default(),
+        stats: SceneStats {
+            source_indices,
+            ..SceneStats::default()
+        },
         formatter: cfg.y_formatter.clone(),
         clip_marks: cfg.y_domain.is_constrained()
             || cfg.y2_domain.is_constrained()

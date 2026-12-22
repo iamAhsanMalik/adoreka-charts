@@ -1,8 +1,9 @@
 //! Unified Scene Intermediate Representation (`SceneIr`), typed [`Paint`] tokens,
 //! first-class [`Scale`] abstraction (`Category`, `Linear`, `Log`, `Time`), dual Y-axes,
-//! interactive brush/zoom range slicing, custom [`ValueFormatter`] callbacks,
-//! [`ReferenceLine`]/[`ReferenceBand`] overlays, standalone SVG/CSV export, `O(log N)`
-//! hit-testing, precomputed `O(log N)` tooltip analytics, and idle peak callout geometry.
+//! interactive brush/zoom range slicing (applied before LTTB downsampling for full-resolution
+//! zoom), custom [`ValueFormatter`] callbacks, [`ReferenceLine`]/[`ReferenceBand`] overlays,
+//! standalone SVG/CSV export, `O(log N)` hit-testing, precomputed `O(log N)` tooltip analytics,
+//! and idle peak callout geometry.
 
 mod analytics;
 mod candlestick;
@@ -160,7 +161,7 @@ pub enum SceneOp {
 
 impl SceneOp {
     /// Returns `true` for data marks (`Path`, `Circle`, non-grid `Line`) that should be clipped
-    /// to `SceneIr::plot_box` when `SceneIr::clip_marks` is active (e.g., fixed-domain zoom).
+    /// to `SceneIr::plot_box` when `SceneIr::clip_marks` is active or dimmed during selection.
     #[inline]
     pub const fn is_clipped_mark(&self) -> bool {
         match self {
@@ -208,13 +209,16 @@ pub struct HitBucket {
 }
 
 /// Precomputed summary statistics attached to [`SceneIr`] so [`compute_tooltip_analytics`]
-/// runs in `O(log N)` time with zero heap allocations on every pointer hover.
+/// runs in `O(log N)` time with zero heap allocations on every pointer hover, plus optional
+/// `source_indices` mapping visible buckets back to full sorted dataset indices for zoom/LTTB.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SceneStats {
     pub sum_abs: f64,
     pub sum_signed: f64,
     pub bucket_totals: Vec<f64>,
     pub sorted_desc_totals: Vec<f64>,
+    /// Parallel to `SceneIr::hit_buckets` when brushed or LTTB-downsampled; empty when 1:1.
+    pub source_indices: Vec<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -254,8 +258,20 @@ impl SceneIr {
         }
     }
 
+    /// Maps a visible `hit_buckets` index back to its absolute index in the full sorted dataset
+    /// (preserves full-resolution zoom ranges even when LTTB downsampling is active).
+    #[inline]
+    pub fn source_index_for(&self, bucket_idx: usize) -> usize {
+        self.stats
+            .source_indices
+            .get(bucket_idx)
+            .copied()
+            .unwrap_or(bucket_idx)
+    }
+
     /// Populates [`SceneStats`] in one pass + unstable sort so hover analytics are `O(log N)`.
     pub(crate) fn finalize_stats(mut self) -> Self {
+        let source_indices = std::mem::take(&mut self.stats.source_indices);
         let n = self.hit_buckets.len();
         let mut bucket_totals = Vec::with_capacity(n);
         let mut sum_abs = 0.0_f64;
@@ -278,6 +294,7 @@ impl SceneIr {
             sum_signed,
             bucket_totals,
             sorted_desc_totals,
+            source_indices,
         };
         self
     }
@@ -314,7 +331,8 @@ pub struct SceneConfig {
     pub x_scale: XScaleKind,
     /// Optional explicit X-axis domain bounds (`min` and/or `max`, used with `Linear` or `Time`).
     pub x_domain: ScaleDomain,
-    /// Optional inclusive bucket index window `(start, end)` for interactive brush/zoom.
+    /// Optional inclusive bucket index window `(start, end)` in full sorted dataset space
+    /// for interactive brush/zoom (sliced BEFORE `max_points` LTTB downsampling).
     pub brush_range: Option<(usize, usize)>,
     /// Primary (left) Y-axis scaling mode (`Linear` or `Log`).
     pub y_scale: YScaleKind,
@@ -429,7 +447,8 @@ pub(crate) fn empty_scene(w: f64, h: f64, hit_mode: HitMode) -> SceneIr {
 }
 
 /// Compiles chart data and options into a renderer-agnostic [`SceneIr`].
-/// Borrows input series slices via `Cow::Borrowed` when LTTB downsampling is not triggered,
+/// Borrows input series slices via `Cow::Borrowed`, applies `brush_range` slicing BEFORE
+/// LTTB downsampling on Cartesian charts so zooming into large datasets reveals full detail,
 /// shares series `name`/`color` via `Arc<str>`, and precomputes `SceneStats` for `O(log N)` hover.
 pub fn build_chart_scene(
     series: &[ChartSeries],
@@ -444,6 +463,15 @@ pub fn build_chart_scene(
         return candlestick::build_candlestick_scene(candles, w, h, cfg).finalize_stats();
     }
 
+    let is_cartesian_x = !matches!(
+        cfg.kind,
+        ChartKind::Pie
+            | ChartKind::Donut
+            | ChartKind::HorizontalBar
+            | ChartKind::Radar
+            | ChartKind::RadialBar
+    );
+
     let visible: Vec<VisibleSeries<'_>> = series
         .iter()
         .enumerate()
@@ -453,11 +481,17 @@ pub fn build_chart_scene(
                 Some(c) => Arc::from(c.as_str()),
                 None => Arc::from(palette_color(&cfg.palette, idx)),
             };
-            let pts = match cfg.max_points {
-                Some(cap) if cap >= 3 && s.points.len() > cap => {
-                    Cow::Owned(lttb_downsample(&s.points, cap))
+            // Cartesian charts apply `brush_range` slicing BEFORE `max_points` LTTB downsampling
+            // inside `cartesian::build_cartesian_scene` so zoom reveals full raw resolution.
+            let pts = if is_cartesian_x {
+                Cow::Borrowed(s.points.as_slice())
+            } else {
+                match cfg.max_points {
+                    Some(cap) if cap >= 3 && s.points.len() > cap => {
+                        Cow::Owned(lttb_downsample(&s.points, cap))
+                    }
+                    _ => Cow::Borrowed(s.points.as_slice()),
                 }
-                _ => Cow::Borrowed(s.points.as_slice()),
             };
             (Arc::from(s.name.as_str()), color, pts, s.y_axis)
         })
@@ -495,6 +529,576 @@ mod tests {
         let meta = compute_tooltip_analytics(&scene, &hit);
         assert_eq!(meta.rank, 1);
         assert!((meta.prev_pct.unwrap() - 100.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn log_scale_bar_uses_positive_min_and_fixed_domain_stays_exact() {
+        let series = vec![ChartSeries::new(
+            "Latency",
+            vec![
+                DataPoint::new("A", 100.0),
+                DataPoint::new("B", 500.0),
+                DataPoint::new("C", 1000.0),
+            ],
+        )];
+        let bar_log = build_chart_scene(
+            &series,
+            &[],
+            &BTreeSet::new(),
+            &SceneConfig {
+                kind: ChartKind::Bar,
+                y_scale: YScaleKind::log10(),
+                ..SceneConfig::default()
+            },
+        );
+        let axis_texts: Vec<&str> = bar_log
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                SceneOp::Text {
+                    text,
+                    kind: TextKind::Axis,
+                    ..
+                } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(axis_texts.contains(&"100"));
+        assert!(!axis_texts.contains(&"0.001"));
+
+        // Fixed domain [3, 97] must stay exact (not expanded to [0, 100]) and enable clipping
+        let fixed_scene = build_chart_scene(
+            &[ChartSeries::new(
+                "S",
+                vec![DataPoint::new("P1", 3.0), DataPoint::new("P2", 97.0)],
+            )],
+            &[],
+            &BTreeSet::new(),
+            &SceneConfig {
+                kind: ChartKind::Line,
+                y_domain: ScaleDomain::fixed(3.0, 97.0),
+                ..SceneConfig::default()
+            },
+        );
+        assert!(fixed_scene.clip_marks);
+        let y0 = fixed_scene.hit_buckets[0].rows[0].py.unwrap();
+        let y1 = fixed_scene.hit_buckets[1].rows[0].py.unwrap();
+        assert!((y0 - (fixed_scene.plot_box.y + fixed_scene.plot_box.h)).abs() < 1e-6);
+        assert!((y1 - fixed_scene.plot_box.y).abs() < 1e-6);
+    }
+
+    #[test]
+    fn time_and_linear_x_scales_position_points_proportionally() {
+        let series = vec![ChartSeries::new(
+            "Events",
+            vec![
+                DataPoint::new("2026-01-01", 10.0),
+                DataPoint::new("2026-01-02", 20.0),
+                DataPoint::new("2026-01-11", 50.0),
+            ],
+        )];
+        let time_scene = build_chart_scene(
+            &series,
+            &[],
+            &BTreeSet::new(),
+            &SceneConfig {
+                kind: ChartKind::Line,
+                x_scale: XScaleKind::Time,
+                ..SceneConfig::default()
+            },
+        );
+        let x0 = time_scene.hit_buckets[0].x.unwrap();
+        let x1 = time_scene.hit_buckets[1].x.unwrap();
+        let x2 = time_scene.hit_buckets[2].x.unwrap();
+        // Day 1 -> Day 2 is 1/10th of the 10-day span
+        let ratio = (x1 - x0) / (x2 - x0);
+        assert!((ratio - 0.1).abs() < 1e-3, "unexpected time ratio: {ratio}");
+
+        let lin_series = vec![ChartSeries::new(
+            "XY",
+            vec![
+                DataPoint::new("0", 10.0),
+                DataPoint::new("25", 20.0),
+                DataPoint::new("100", 50.0),
+            ],
+        )];
+        let lin_scene = build_chart_scene(
+            &lin_series,
+            &[],
+            &BTreeSet::new(),
+            &SceneConfig {
+                kind: ChartKind::Line,
+                x_scale: XScaleKind::Linear,
+                ..SceneConfig::default()
+            },
+        );
+        let lx0 = lin_scene.hit_buckets[0].x.unwrap();
+        let lx1 = lin_scene.hit_buckets[1].x.unwrap();
+        let lx2 = lin_scene.hit_buckets[2].x.unwrap();
+        let lratio = (lx1 - lx0) / (lx2 - lx0);
+        assert!((lratio - 0.25).abs() < 1e-3);
+    }
+
+    #[test]
+    fn mixed_valid_and_invalid_dates_fall_back_without_dropping_points() {
+        let time_series = vec![ChartSeries::new(
+            "Events",
+            vec![
+                DataPoint::new("2026-01-01", 10.0),
+                DataPoint::new("bad-date", 20.0),
+                DataPoint::new("2026-01-10", 30.0),
+            ],
+        )];
+        let time_scene = build_chart_scene(
+            &time_series,
+            &[],
+            &BTreeSet::new(),
+            &SceneConfig {
+                kind: ChartKind::Line,
+                x_scale: XScaleKind::Time,
+                ..SceneConfig::default()
+            },
+        );
+        let time_labels: Vec<&str> = time_scene
+            .hit_buckets
+            .iter()
+            .map(|b| b.label.as_str())
+            .collect();
+        assert_eq!(time_labels, vec!["2026-01-01", "bad-date", "2026-01-10"]);
+        assert!(!time_scene.to_svg_string().contains("1970"));
+
+        let lin_series = vec![ChartSeries::new(
+            "Numeric",
+            vec![
+                DataPoint::new("10", 5.0),
+                DataPoint::new("N/A", 15.0),
+                DataPoint::new("30", 25.0),
+            ],
+        )];
+        let lin_scene = build_chart_scene(
+            &lin_series,
+            &[],
+            &BTreeSet::new(),
+            &SceneConfig {
+                kind: ChartKind::Line,
+                x_scale: XScaleKind::Linear,
+                ..SceneConfig::default()
+            },
+        );
+        let lin_labels: Vec<&str> = lin_scene
+            .hit_buckets
+            .iter()
+            .map(|b| b.label.as_str())
+            .collect();
+        assert_eq!(lin_labels, vec!["10", "N/A", "30"]);
+    }
+
+    #[test]
+    fn custom_formatter_applies_to_peak_callout_polar_and_candlestick() {
+        let fmt = ValueFormatter::new(|v| format!("RM{v:.0}"));
+        let series = vec![ChartSeries::new(
+            "Rev",
+            vec![DataPoint::new("Jan", 100.0), DataPoint::new("Feb", 250.0)],
+        )];
+        let line = build_chart_scene(
+            &series,
+            &[],
+            &BTreeSet::new(),
+            &SceneConfig {
+                kind: ChartKind::Line,
+                y_formatter: Some(fmt.clone()),
+                ..SceneConfig::default()
+            },
+        );
+        let peak = compute_peak_callout(&line).unwrap();
+        assert!(peak.text.contains("RM250"), "peak text: {}", peak.text);
+
+        let pie = build_chart_scene(
+            &series,
+            &[],
+            &BTreeSet::new(),
+            &SceneConfig {
+                kind: ChartKind::Pie,
+                y_formatter: Some(fmt.clone()),
+                ..SceneConfig::default()
+            },
+        );
+        assert!(
+            pie.hit_buckets[1].rows[0]
+                .display_value()
+                .starts_with("RM250")
+        );
+
+        let candles = vec![Candle {
+            label: "Mon".into(),
+            open: 100.0,
+            high: 130.0,
+            low: 95.0,
+            close: 120.0,
+        }];
+        let cs = build_chart_scene(
+            &[],
+            &candles,
+            &BTreeSet::new(),
+            &SceneConfig {
+                kind: ChartKind::Candlestick,
+                y_formatter: Some(fmt),
+                ..SceneConfig::default()
+            },
+        );
+        assert_eq!(cs.hit_buckets[0].rows[3].display_value(), "RM120");
+    }
+
+    #[test]
+    fn log_scale_reference_overlays_formatter_and_label_join() {
+        let s1 = ChartSeries::new(
+            "Service A",
+            vec![DataPoint::new("Jan", 10.0), DataPoint::new("Mar", 1000.0)],
+        );
+        let s2 = ChartSeries::new(
+            "Service B",
+            vec![DataPoint::new("Jan", 25.0), DataPoint::new("Feb", 250.0)],
+        );
+        let cfg = SceneConfig {
+            kind: ChartKind::Line,
+            y_scale: YScaleKind::log10(),
+            y_domain: ScaleDomain::fixed(1.0, 10_000.0),
+            y_formatter: Some(ValueFormatter::new(|v| format!("${v:.0}"))),
+            reference_lines: vec![
+                ReferenceLine::new(100.0)
+                    .with_label("SLA 100")
+                    .with_color("#22c55e"),
+            ],
+            reference_bands: vec![
+                ReferenceBand::new(10.0, 100.0)
+                    .with_label("Target")
+                    .with_color("#38bdf8"),
+            ],
+            join_by_label: true,
+            ..SceneConfig::default()
+        };
+        let scene = build_chart_scene(&[s1, s2], &[], &BTreeSet::new(), &cfg);
+        let labels: Vec<&str> = scene.hit_buckets.iter().map(|b| b.label.as_str()).collect();
+        assert_eq!(labels, vec!["Jan", "Mar", "Feb"]);
+        assert!(scene.hit_buckets[2].rows[0].raw.is_nan());
+        assert_eq!(scene.hit_buckets[2].rows[1].raw, 250.0);
+        let texts: Vec<&str> = scene
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                SceneOp::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(texts.contains(&"$100"));
+        assert!(texts.contains(&"SLA 100"));
+        assert!(texts.contains(&"Target"));
+    }
+
+    #[test]
+    fn test_candlestick_axes_gridlines_and_value_labels() {
+        let candles = vec![
+            Candle {
+                label: "Mon".into(),
+                open: 410.0,
+                high: 468.0,
+                low: 392.0,
+                close: 452.0,
+            },
+            Candle {
+                label: "Tue".into(),
+                open: 452.0,
+                high: 486.0,
+                low: 430.0,
+                close: 441.0,
+            },
+            Candle {
+                label: "Wed".into(),
+                open: 441.0,
+                high: 512.0,
+                low: 438.0,
+                close: 498.0,
+            },
+        ];
+        let cfg = SceneConfig {
+            kind: ChartKind::Candlestick,
+            show_grid: true,
+            show_axes: true,
+            show_labels: true,
+            ..Default::default()
+        };
+        let sc = build_chart_scene(&[], &candles, &BTreeSet::new(), &cfg);
+        let grid_lines = sc
+            .ops
+            .iter()
+            .filter(|op| matches!(op, SceneOp::Line { stroke, .. } if stroke.is_grid()))
+            .count();
+        let axis_texts = sc
+            .ops
+            .iter()
+            .filter(|op| {
+                matches!(
+                    op,
+                    SceneOp::Text {
+                        kind: TextKind::Axis,
+                        ..
+                    }
+                )
+            })
+            .count();
+        let val_texts = sc
+            .ops
+            .iter()
+            .filter(|op| {
+                matches!(
+                    op,
+                    SceneOp::Text {
+                        kind: TextKind::Value,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert!(grid_lines >= 2);
+        assert!(axis_texts >= candles.len() + 2);
+        assert_eq!(val_texts, candles.len());
+    }
+
+    #[test]
+    fn test_stacked_area_edge_label_alignment() {
+        let s = vec![
+            ChartSeries::new(
+                "A",
+                vec![
+                    DataPoint::new("Jan", 100.0),
+                    DataPoint::new("Feb", 150.0),
+                    DataPoint::new("Mar", 200.0),
+                ],
+            ),
+            ChartSeries::new(
+                "B",
+                vec![
+                    DataPoint::new("Jan", 50.0),
+                    DataPoint::new("Feb", 75.0),
+                    DataPoint::new("Mar", 100.0),
+                ],
+            ),
+        ];
+        let cfg = SceneConfig {
+            kind: ChartKind::StackedArea,
+            show_labels: true,
+            ..Default::default()
+        };
+        let sc = build_chart_scene(&s, &[], &BTreeSet::new(), &cfg);
+        let vals: Vec<_> = sc
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                SceneOp::Text {
+                    align,
+                    kind: TextKind::Value,
+                    ..
+                } => Some(*align),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            vals,
+            vec![TextAlign::Start, TextAlign::Middle, TextAlign::End]
+        );
+    }
+
+    #[test]
+    fn all_15_chart_kinds_golden_invariants() {
+        let series = vec![
+            ChartSeries::new(
+                "A",
+                vec![
+                    DataPoint::new("Jan", 120.0),
+                    DataPoint::new("Feb", 180.0),
+                    DataPoint::new("Mar", 150.0),
+                    DataPoint::new("Apr", 220.0),
+                ],
+            ),
+            ChartSeries::new(
+                "B",
+                vec![
+                    DataPoint::new("Jan", 80.0),
+                    DataPoint::new("Feb", 95.0),
+                    DataPoint::new("Mar", 110.0),
+                    DataPoint::new("Apr", 130.0),
+                ],
+            ),
+        ];
+        let candles = vec![
+            Candle {
+                label: "D1".into(),
+                open: 100.0,
+                high: 120.0,
+                low: 95.0,
+                close: 115.0,
+            },
+            Candle {
+                label: "D2".into(),
+                open: 115.0,
+                high: 125.0,
+                low: 105.0,
+                close: 108.0,
+            },
+        ];
+        let expected: &[(ChartKind, HitMode, usize)] = &[
+            (ChartKind::Area, HitMode::CartesianX, 4),
+            (ChartKind::StackedArea, HitMode::CartesianX, 4),
+            (ChartKind::StackedAreaExpanded, HitMode::CartesianX, 4),
+            (ChartKind::Line, HitMode::CartesianX, 4),
+            (ChartKind::Bar, HitMode::CartesianX, 4),
+            (ChartKind::StackedBar, HitMode::CartesianX, 4),
+            (ChartKind::HorizontalBar, HitMode::CartesianY, 4),
+            (ChartKind::DivergingBar, HitMode::CartesianX, 4),
+            (ChartKind::Scatter, HitMode::CartesianX, 4),
+            (ChartKind::Pie, HitMode::PolarSlice, 4),
+            (ChartKind::Donut, HitMode::PolarSlice, 4),
+            (ChartKind::Radar, HitMode::PolarRadar, 4),
+            (ChartKind::RadialBar, HitMode::PolarRing, 4),
+            (ChartKind::Sparkline, HitMode::CartesianX, 4),
+            (ChartKind::Candlestick, HitMode::CartesianX, 2),
+        ];
+        let hidden = BTreeSet::new();
+        for &(kind, mode, buckets) in expected {
+            let cfg = SceneConfig {
+                kind,
+                ..SceneConfig::default()
+            };
+            let scene = build_chart_scene(&series, &candles, &hidden, &cfg);
+            assert_eq!(scene.hit_mode, mode, "{kind:?} hit_mode mismatch");
+            assert_eq!(scene.hit_buckets.len(), buckets, "{kind:?} bucket count");
+            assert!(!scene.ops.is_empty(), "{kind:?} produced empty ops");
+            for op in &scene.ops {
+                if let SceneOp::Path { d, .. } = op {
+                    assert!(
+                        !d.contains("NaN") && !d.contains("inf"),
+                        "{kind:?} path invalid: {d}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hit_test_scene_index_matches_cartesian_x() {
+        let series = vec![ChartSeries::new(
+            "Rev",
+            vec![
+                DataPoint::new("Q1", 10.0),
+                DataPoint::new("Q2", 40.0),
+                DataPoint::new("Q3", 25.0),
+                DataPoint::new("Q4", 80.0),
+            ],
+        )];
+        let scene = build_chart_scene(&series, &[], &BTreeSet::new(), &SceneConfig::default());
+        for (expected_idx, bucket) in scene.hit_buckets.iter().enumerate() {
+            let bx = bucket.x.unwrap();
+            assert_eq!(hit_test_scene_index(&scene, bx, 100.0), Some(expected_idx));
+        }
+    }
+
+    #[test]
+    fn line_and_area_scenes_split_on_nan_gaps() {
+        let series = vec![ChartSeries::new(
+            "Telemetry",
+            vec![
+                DataPoint::new("T1", 10.0),
+                DataPoint::new("T2", 25.0),
+                DataPoint::new("T3", f64::NAN),
+                DataPoint::new("T4", 30.0),
+                DataPoint::new("T5", 15.0),
+            ],
+        )];
+        let hidden = BTreeSet::new();
+
+        for kind in [ChartKind::Line, ChartKind::Area] {
+            let cfg = SceneConfig {
+                kind,
+                show_dots: true,
+                ..SceneConfig::default()
+            };
+            let scene = build_chart_scene(&series, &[], &hidden, &cfg);
+            let paths: Vec<&str> = scene
+                .ops
+                .iter()
+                .filter_map(|op| match op {
+                    SceneOp::Path { d, .. } => Some(d.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert!(!paths.is_empty());
+            for d in paths {
+                assert_eq!(d.matches('M').count(), 2, "{kind:?} must split on NaN: {d}");
+                assert!(!d.contains("NaN") && !d.contains("inf"));
+            }
+            let dot_count = scene
+                .ops
+                .iter()
+                .filter(|op| matches!(op, SceneOp::Circle { .. }))
+                .count();
+            assert_eq!(dot_count, 4, "{kind:?} must skip dot for NaN point");
+            assert!(scene.hit_buckets[2].rows[0].py.is_none());
+        }
+    }
+
+    #[test]
+    fn hit_test_polar_slice_ring_and_radar() {
+        let series = vec![ChartSeries::new(
+            "Share",
+            vec![
+                DataPoint::new("Alpha", 50.0),
+                DataPoint::new("Beta", 30.0),
+                DataPoint::new("Gamma", 20.0),
+            ],
+        )];
+        let hidden = BTreeSet::new();
+
+        let donut = build_chart_scene(
+            &series,
+            &[],
+            &hidden,
+            &SceneConfig {
+                kind: ChartKind::Donut,
+                ..SceneConfig::default()
+            },
+        );
+        let b0 = &donut.hit_buckets[0];
+        let mid_r = (b0.in_r.unwrap() + b0.out_r.unwrap()) * 0.5;
+        let mid_rad = ((b0.start_deg.unwrap() + b0.end_deg.unwrap()) * 0.5).to_radians();
+        let hx = donut.width * 0.5 + mid_r * mid_rad.cos();
+        let hy = donut.height * 0.5 + mid_r * mid_rad.sin();
+        assert_eq!(hit_test_scene_index(&donut, hx, hy), Some(0));
+
+        let radial = build_chart_scene(
+            &series,
+            &[],
+            &hidden,
+            &SceneConfig {
+                kind: ChartKind::RadialBar,
+                ..SceneConfig::default()
+            },
+        );
+        let r0 = &radial.hit_buckets[0];
+        let r_hit = hit_test_scene_index(&radial, r0.x.unwrap(), r0.y.unwrap());
+        assert_eq!(r_hit, Some(0));
+
+        let radar = build_chart_scene(
+            &series,
+            &[],
+            &hidden,
+            &SceneConfig {
+                kind: ChartKind::Radar,
+                ..SceneConfig::default()
+            },
+        );
+        let a1 = &radar.hit_buckets[1];
+        let a_hit = hit_test_scene_index(&radar, a1.x.unwrap(), a1.y.unwrap());
+        assert_eq!(a_hit, Some(1));
     }
 
     #[test]
@@ -576,5 +1180,64 @@ mod tests {
         );
         let labels: Vec<&str> = scene.hit_buckets.iter().map(|b| b.label.as_str()).collect();
         assert_eq!(labels, vec!["D2", "D3", "D4"]);
+        assert_eq!(scene.source_index_for(0), 1);
+        assert_eq!(scene.source_index_for(2), 3);
+    }
+
+    #[test]
+    fn brush_zoom_before_lttb_reveals_full_resolution_detail() {
+        let pts: Vec<DataPoint> = (0..1_000)
+            .map(|i| DataPoint::new(format!("T{i}"), (i as f64 * 0.1).sin() * 100.0 + 200.0))
+            .collect();
+        let series = vec![ChartSeries::new("HighRes", pts)];
+
+        // Full view downsampled to 50 buckets
+        let full = build_chart_scene(
+            &series,
+            &[],
+            &BTreeSet::new(),
+            &SceneConfig {
+                kind: ChartKind::Line,
+                max_points: Some(50),
+                ..SceneConfig::default()
+            },
+        );
+        assert_eq!(full.hit_buckets.len(), 50);
+        let raw_lo = full.source_index_for(10);
+        let raw_hi = full.source_index_for(20);
+        assert!(raw_hi - raw_lo > 100);
+
+        // Zooming into raw [raw_lo..=raw_hi] slices raw data BEFORE LTTB, yielding 50 full-detail
+        // buckets across just that sub-range instead of only ~11 downsampled buckets!
+        let zoomed = build_chart_scene(
+            &series,
+            &[],
+            &BTreeSet::new(),
+            &SceneConfig {
+                kind: ChartKind::Line,
+                max_points: Some(50),
+                brush_range: Some((raw_lo, raw_hi)),
+                ..SceneConfig::default()
+            },
+        );
+        assert_eq!(zoomed.hit_buckets.len(), 50);
+        assert_eq!(zoomed.source_index_for(0), raw_lo);
+        assert_eq!(zoomed.source_index_for(49), raw_hi);
+
+        // Zooming further into a 20-point window (< max_points) shows every single raw point
+        let micro = build_chart_scene(
+            &series,
+            &[],
+            &BTreeSet::new(),
+            &SceneConfig {
+                kind: ChartKind::Line,
+                max_points: Some(50),
+                brush_range: Some((200, 219)),
+                ..SceneConfig::default()
+            },
+        );
+        assert_eq!(micro.hit_buckets.len(), 20);
+        assert_eq!(micro.hit_buckets[0].label, "T200");
+        assert_eq!(micro.hit_buckets[19].label, "T219");
     }
 }
