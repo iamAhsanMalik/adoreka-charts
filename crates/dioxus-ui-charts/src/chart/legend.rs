@@ -52,26 +52,30 @@ pub fn Legend(#[props(default)] class: String) -> Element {
             if is_point_legend {
                 if let Some(first) = series.first() {
                     for (idx, pt) in first.points.iter().enumerate() {
-                        let color = pt
-                            .color
-                            .clone()
-                            .unwrap_or_else(|| DEFAULT_PALETTE[idx % DEFAULT_PALETTE.len()].to_string());
-                        let formatted_val = scene.format_value(pt.value);
-                        let formatted = if kind == ChartKind::RadialBar {
-                            format!("{formatted_val}%")
-                        } else {
-                            formatted_val
-                        };
-                        span {
-                            key: "pt-{idx}-{pt.label}",
-                            "data-chart-legend-item": "{pt.label}",
-                            "data-legend-static": "true",
-                            span {
-                                "data-legend-swatch": "",
-                                "aria-hidden": "true",
-                                style: "background:{color};"
+                        {
+                            let color = pt
+                                .color
+                                .clone()
+                                .unwrap_or_else(|| DEFAULT_PALETTE[idx % DEFAULT_PALETTE.len()].to_string());
+                            let formatted_val = scene.format_value(pt.value);
+                            let formatted = if kind == ChartKind::RadialBar {
+                                format!("{formatted_val}%")
+                            } else {
+                                formatted_val
+                            };
+                            rsx! {
+                                span {
+                                    key: "pt-{idx}-{pt.label}",
+                                    "data-chart-legend-item": "{pt.label}",
+                                    "data-legend-static": "true",
+                                    span {
+                                        "data-legend-swatch": "",
+                                        "aria-hidden": "true",
+                                        style: "background:{color};"
+                                    }
+                                    "{pt.label} · {formatted}"
+                                }
                             }
-                            "{pt.label} · {formatted}"
                         }
                     }
                 }
