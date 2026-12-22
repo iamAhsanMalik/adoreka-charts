@@ -38,7 +38,10 @@ pub fn Legend(#[props(default)] class: String) -> Element {
     let series = ctx.series.read().clone();
     let hidden = ctx.hidden_series.read().clone();
     let scene = ctx.scene.read();
-    let is_point_legend = matches!(kind, ChartKind::Pie | ChartKind::Donut | ChartKind::RadialBar);
+    let is_point_legend = matches!(
+        kind,
+        ChartKind::Pie | ChartKind::Donut | ChartKind::RadialBar
+    );
 
     rsx! {
         div {
