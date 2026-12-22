@@ -177,15 +177,13 @@ pub(crate) fn ChartHoverOverlay() -> Element {
                             .first()
                             .map(|r| r.color.as_ref())
                             .unwrap_or("#6366f1");
-                        let cx = if scene.plot_box.w > 0.0 {
-                            scene.plot_box.x
+                        let (cx, cy) = if scene.plot_box.w > 0.0 && scene.plot_box.h > 0.0 {
+                            (
+                                scene.plot_box.x + scene.plot_box.w * 0.5,
+                                scene.plot_box.y + scene.plot_box.h * 0.5,
+                            )
                         } else {
-                            scene.width * 0.5
-                        };
-                        let cy = if scene.plot_box.h > 0.0 {
-                            scene.plot_box.y
-                        } else {
-                            scene.height * 0.5
+                            (scene.width * 0.5, scene.height * 0.5)
                         };
                         let arc_d = if let (Some(in_r), Some(out_r), Some(s), Some(e)) =
                             (sel.in_r, sel.out_r, sel.start_deg, sel.end_deg)

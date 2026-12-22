@@ -1,6 +1,6 @@
 //! Unified Scene Intermediate Representation (`SceneIr`) facade.
 //!
-//! Compiles [`ChartData`] (`ChartSeries`, zero-copy [`NumericSeriesRef`], [`CategoricalSeries`],
+//! Compiles [`ChartData`] (`ChartSeries`, zero-copy [`NumericSeriesRef`], `CategoricalSeries`,
 //! or OHLC [`Candle`] slices) into a renderer-agnostic [`SceneIr`] with typed [`Paint`] tokens,
 //! first-class [`Scale`] math, dual Y-axes, brush-before-LTTB slicing, reference overlays,
 //! standalone SVG/CSV export, `O(log N)` hit-testing, and precomputed tooltip analytics.
@@ -71,6 +71,7 @@ impl<'a> SeriesSource<'a> {
         }
     }
 
+    #[allow(dead_code)]
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -123,6 +124,7 @@ pub(crate) struct VisibleSeries<'a> {
     pub name: Arc<str>,
     pub color: Arc<str>,
     pub source: SeriesSource<'a>,
+    #[allow(dead_code)]
     pub y_axis: YAxisSide,
 }
 

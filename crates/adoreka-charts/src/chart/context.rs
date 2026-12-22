@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use adoreka_charts_core::{
-    ChartKind, ChartSeries, CurveKind, RendererMode, SceneIr, TooltipAnalytics, TooltipIndicator,
-    TooltipMode, compute_tooltip_analytics,
+    CategoricalSeries, ChartKind, ChartSeries, CurveKind, NumericSeries, RendererMode, SceneIr,
+    TooltipAnalytics, TooltipIndicator, TooltipMode, compute_tooltip_analytics,
 };
 use dioxus::prelude::*;
 
@@ -72,6 +72,10 @@ pub struct ChartContext {
     pub scene: Memo<Rc<SceneIr>>,
     /// Reactive series input signal.
     pub series: ReadSignal<Vec<ChartSeries>>,
+    /// Reactive zero-copy numeric columnar series input signal.
+    pub numeric_series: ReadSignal<Vec<NumericSeries>>,
+    /// Reactive columnar categorical series input signal.
+    pub categorical_series: ReadSignal<Vec<CategoricalSeries>>,
     /// Set of series names currently toggled off via `chart::Legend`.
     pub hidden_series: Signal<BTreeSet<String>>,
     /// Local pointer or keyboard hover state.
@@ -103,36 +107,50 @@ pub struct ChartContext {
 }
 
 impl ChartContext {
-    /// Resolves the active renderer (`"canvas"` on wasm32 when `RendererMode::Canvas` or when
-    /// `RendererMode::Auto` exceeds `canvas_threshold`; `"svg"` everywhere else including SSR/Blitz).
+    /// Resolves the active renderer (`"canvas"` on wasm32 when the `canvas` feature is enabled
+    /// and `adoreka_charts_core::should_use_canvas` returns `true`; `"svg"` everywhere else
+    /// including SSR, Desktop, and Blitz).
     pub fn active_renderer(&self) -> &'static str {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
         {
-            match *self.renderer.read() {
-                RendererMode::Canvas => "canvas",
-                RendererMode::Svg => "svg",
-                RendererMode::Auto => {
-                    let threshold = *self.canvas_threshold.read();
-                    if self.scene.read().hit_buckets.len() >= threshold {
-                        "canvas"
-                    } else {
-                        "svg"
-                    }
-                }
-                _ => "svg",
+            let mode = *self.renderer.read();
+            let threshold = *self.canvas_threshold.read();
+            if adoreka_charts_core::should_use_canvas(mode, self.scene.read().as_ref(), threshold) {
+                "canvas"
+            } else {
+                "svg"
             }
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(all(target_arch = "wasm32", feature = "canvas")))]
         {
             let _ = (&self.renderer, &self.canvas_threshold);
             "svg"
         }
     }
 
+    /// Returns `true` when `selected_bucket` points to a valid bucket in the current scene.
+    pub fn has_valid_selection(&self) -> bool {
+        match *self.selected_bucket.read() {
+            Some(idx) => idx < self.scene.read().hit_buckets.len(),
+            None => false,
+        }
+    }
+
     /// Toggles series visibility while guaranteeing at least one series remains visible.
     pub fn toggle_series(&mut self, name: &str) {
-        let current_names: BTreeSet<String> =
-            self.series.read().iter().map(|s| s.name.clone()).collect();
+        let current_names: BTreeSet<String> = {
+            let num = self.numeric_series.read();
+            if !num.is_empty() {
+                num.iter().map(|s| s.name().to_string()).collect()
+            } else {
+                let cat = self.categorical_series.read();
+                if !cat.is_empty() {
+                    cat.iter().map(|s| s.name().to_string()).collect()
+                } else {
+                    self.series.read().iter().map(|s| s.name.clone()).collect()
+                }
+            }
+        };
         let mut hidden = self.hidden_series.write();
         if hidden.contains(name) {
             hidden.remove(name);
@@ -198,8 +216,7 @@ impl ChartContext {
         let sc = Rc::clone(&self.scene.peek());
         let start_label = sc.hit_buckets.get(lo).map(|b| b.label.clone());
         let end_label = sc.hit_buckets.get(hi).map(|b| b.label.clone());
-        let raw_lo = sc.source_index_for(lo);
-        let raw_hi = sc.source_index_for(hi);
+        let (raw_lo, raw_hi) = sc.source_range_for(lo, hi);
         if raw_hi <= raw_lo {
             return;
         }
