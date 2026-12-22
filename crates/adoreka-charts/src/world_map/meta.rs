@@ -100,7 +100,10 @@ impl MapTheme {
             Self::AppleLight => ("#d4efff", "#9dd5f7"),
             Self::Political => ("#0d1b2a", "#07111d"),
             Self::Atlas => ("#dce8ec", "#b8cfd8"),
-            Self::Monochrome => ("var(--dx-map-ocean, #0b1220)", "var(--dx-map-ocean, #0b1220)"),
+            Self::Monochrome => (
+                "var(--dx-map-ocean, #0b1220)",
+                "var(--dx-map-ocean, #0b1220)",
+            ),
         }
     }
 
@@ -234,6 +237,7 @@ pub fn infer_continent(lon: f64, lat: f64) -> Continent {
 }
 
 /// Curated static reference metadata for Natural Earth countries (zero daily-changing fields).
+#[rustfmt::skip]
 static COUNTRY_META_TABLE: &[CountryMeta] = &[
     CountryMeta { name: "Malaysia", iso2: "MY", iso3: "MYS", capital: "Kuala Lumpur", continent: Continent::Asia, subregion: "South-Eastern Asia", currency_code: "MYR", currency_symbol: "RM", dial_code: "+60", utc_offset: "UTC+08:00", area_km2: 330_803 },
     CountryMeta { name: "Pakistan", iso2: "PK", iso3: "PAK", capital: "Islamabad", continent: Continent::Asia, subregion: "Southern Asia", currency_code: "PKR", currency_symbol: "₨", dial_code: "+92", utc_offset: "UTC+05:00", area_km2: 881_913 },
@@ -335,10 +339,7 @@ pub fn resolve_country_info(
             currency_code: "—".to_string(),
             currency_symbol: "—".to_string(),
             dial_code: "—".to_string(),
-            utc_offset: format!(
-                "UTC{:+03}:00",
-                (geom.centroid_lon / 15.0).round() as i32
-            ),
+            utc_offset: format!("UTC{:+03}:00", (geom.centroid_lon / 15.0).round() as i32),
             area_km2: None,
             centroid_lon: geom.centroid_lon,
             centroid_lat: geom.centroid_lat,

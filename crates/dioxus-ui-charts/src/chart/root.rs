@@ -14,10 +14,7 @@ use crate::chart::context::{ChartContext, ChartSyncContext, HoverState};
 
 /// Synchronizes hover highlights across multiple sibling `chart::Root` instances.
 #[component]
-pub fn SyncGroup(
-    #[props(default = true)] enabled: ReadSignal<bool>,
-    children: Element,
-) -> Element {
+pub fn SyncGroup(#[props(default = true)] enabled: ReadSignal<bool>, children: Element) -> Element {
     let mut active_label = use_signal(|| None::<String>);
     use_effect(move || {
         if !*enabled.read() && active_label.peek().is_some() {
