@@ -51,7 +51,6 @@ test.describe("Browser Performance & Interaction Stress", () => {
     }
     const hoverSweepMs = Date.now() - hoverStart;
 
-    // Leave chart cleanly and verify zero errors
     await page.mouse.move(2, 2);
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
@@ -71,6 +70,48 @@ test.describe("Browser Performance & Interaction Stress", () => {
     });
   });
 
+  test("runs interactive Performance Lab scenarios (1K, 100K LTTB, 4-chart grid, JSON/CSV export)", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    await page.goto("/");
+    await expect(page.getByTestId("open-perf-lab")).toBeVisible();
+    await page.getByTestId("open-perf-lab").click();
+    await expect(page.getByTestId("perf-run")).toBeVisible();
+
+    // Scenario A: 1K points
+    await page.getByTestId("perf-run").click();
+    await expect(page.getByTestId("perf-results-table")).toBeVisible();
+
+    // Scenario C: 100K points with LTTB downsampling + 4 simultaneous charts
+    await page.getByTestId("perf-size-100000").click();
+    await page.getByTestId("perf-charts-4").click();
+    await page.getByTestId("perf-run").click();
+    await expect(page.locator("[data-perf-stage] [data-chart]")).toHaveCount(4);
+
+    // Verify JSON and CSV export outputs contain real recorded runs
+    await expect(page.getByTestId("perf-export-output")).toContainText(
+      '"input_points": 100000'
+    );
+    await page.getByTestId("export-csv-tab").click();
+    await expect(page.getByTestId("perf-export-output")).toContainText(
+      "run_id,chart_kind,input_points"
+    );
+
+    // Scenario H: remount stability
+    await page.getByTestId("perf-remount").click();
+    await expect(page.locator("[data-perf-stage] [data-chart]")).toHaveCount(4);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
   test("maintains responsive layout and interaction on mobile viewport", async ({
     page,
     browserName,
@@ -81,7 +122,9 @@ test.describe("Browser Performance & Interaction Stress", () => {
     await expect(page.locator("[data-chart]").first()).toBeVisible();
     const mobileRenderMs = Date.now() - start;
 
-    const areaChart = page.locator('[data-chart][data-kind="stacked-area"]').first();
+    const areaChart = page
+      .locator('[data-chart][data-kind="stacked-area"]')
+      .first();
     const canvas = areaChart.locator("[data-chart-canvas]");
     await canvas.focus();
     await page.keyboard.press("ArrowRight");
