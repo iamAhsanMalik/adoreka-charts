@@ -3,6 +3,7 @@
 
 mod docs_data;
 mod docs_views;
+mod enterprise_lab;
 mod perf_lab;
 mod showcase;
 
@@ -14,6 +15,7 @@ use crate::docs_views::{
     AccessibilityView, ApiChartView, ApiSyncView, ApiWorldMapView, ChartCategoryView,
     InstallationView, ThemingView, WorldMapDocView,
 };
+use crate::enterprise_lab::{ENTERPRISE_LAB_TOC, EnterpriseLabView};
 use crate::perf_lab::{PERF_LAB_TOC, PerfLabView};
 use crate::showcase::OverviewShowcase;
 
@@ -35,10 +37,10 @@ fn App() -> Element {
     let callouts_on = *show_callouts.read();
     let is_sync = *sync_enabled.read();
     let page_id = *active_id.read();
-    let toc = if page_id == "perf-lab" {
-        PERF_LAB_TOC
-    } else {
-        toc_for(page_id)
+    let toc = match page_id {
+        "perf-lab" => PERF_LAB_TOC,
+        "enterprise-lab" => ENTERPRISE_LAB_TOC,
+        _ => toc_for(page_id),
     };
 
     rsx! {
@@ -56,6 +58,20 @@ fn App() -> Element {
             toc_items: toc,
             snapshot_stats: SNAPSHOT_STATS,
             header_extra: Some(rsx! {
+                button {
+                    r#type: "button",
+                    class: "kit-pill-btn",
+                    "data-testid": "open-enterprise-lab",
+                    "aria-pressed": if page_id == "enterprise-lab" { "true" } else { "false" },
+                    onclick: move |_| {
+                        if *active_id.read() == "enterprise-lab" {
+                            active_id.set("overview");
+                        } else {
+                            active_id.set("enterprise-lab");
+                        }
+                    },
+                    "Scales & Export"
+                }
                 button {
                     r#type: "button",
                     class: "kit-pill-btn",
@@ -113,6 +129,7 @@ fn App() -> Element {
                         on_navigate: move |id| active_id.set(id),
                     }
                 },
+                "enterprise-lab" => rsx! { EnterpriseLabView {} },
                 "perf-lab" => rsx! { PerfLabView {} },
                 "installation" => rsx! { InstallationView {} },
                 "theming" => rsx! { ThemingView {} },
