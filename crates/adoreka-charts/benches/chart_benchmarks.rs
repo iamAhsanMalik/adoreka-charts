@@ -149,11 +149,56 @@ fn bench_hit_test_and_analytics(c: &mut Criterion) {
     agroup.finish();
 }
 
+#[cfg(feature = "world-map")]
+fn bench_world_map_projection(c: &mut Criterion) {
+    use std::collections::HashMap;
+
+    use adoreka_charts::world_map::{
+        GeoLocation, MapCamera, MapProjection, MapRoute, RouteMode, build_world_map_scene,
+    };
+
+    let mut values = HashMap::new();
+    values.insert("Malaysia".to_string(), 482_000.0);
+    values.insert("United States of America".to_string(), 1_240_000.0);
+    values.insert("India".to_string(), 612_000.0);
+    let routes = vec![MapRoute {
+        id: "kl-rtm".into(),
+        from: GeoLocation::new("Port Klang", 101.3928, 3.0005),
+        to: GeoLocation::new("Rotterdam", 4.4777, 51.9244),
+        mode: RouteMode::Sea,
+        label: Some("KL → Rotterdam".into()),
+        color: None,
+    }];
+
+    let mut group = c.benchmark_group("world_map_177_countries");
+    for &(label, proj) in &[("flat", MapProjection::Flat), ("globe", MapProjection::Globe)] {
+        let cam = MapCamera::default();
+        group.bench_function(label, |b| {
+            b.iter(|| {
+                build_world_map_scene(
+                    black_box(proj),
+                    black_box(cam),
+                    880.0,
+                    410.0,
+                    black_box(&values),
+                    black_box(&routes),
+                    black_box(&[]),
+                )
+            });
+        });
+    }
+    group.finish();
+}
+
+#[cfg(not(feature = "world-map"))]
+fn bench_world_map_projection(_c: &mut Criterion) {}
+
 criterion_group!(
     benches,
     bench_lttb_downsample,
     bench_scene_compilation,
     bench_curve_and_band_paths,
-    bench_hit_test_and_analytics
+    bench_hit_test_and_analytics,
+    bench_world_map_projection
 );
 criterion_main!(benches);

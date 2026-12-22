@@ -38,7 +38,7 @@ jobs:
           cache-on-failure: "true"
       - name: Run Criterion benchmarks
         run: |
-          cargo bench -p adoreka-charts --bench chart_benchmarks -- \
+          cargo bench -p adoreka-charts --all-features --bench chart_benchmarks -- \
             --warm-up-time 1 --measurement-time 3 --sample-size 20
       - name: Write benchmark summary
         if: always()

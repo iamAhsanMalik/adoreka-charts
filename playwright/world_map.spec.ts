@@ -1,17 +1,27 @@
 import { expect, test } from "@playwright/test";
 
-test.describe("WorldMap Headless Primitives", () => {
+test.describe("WorldMap Headless Primitives (177 Natural Earth Countries)", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/");
     await expect(page.locator("[data-world-map]")).toBeVisible();
   });
 
-  test("renders continent landmasses and pinned country callouts for MY, PK, IN, US", async ({
+  test("renders 177 Natural Earth countries, allows country click selection, and pins MY, PK, IN, US", async ({
     page,
   }) => {
     const map = page.locator("[data-world-map]");
     await expect(map.locator("[data-world-map-canvas]")).toBeVisible();
-    await expect(map.locator("[data-world-map-land] path").first()).toBeVisible();
+
+    const countryPaths = map.locator('[data-world-map-land] path[data-part="country"]');
+    await expect(countryPaths.first()).toBeVisible();
+    const count = await countryPaths.count();
+    expect(count).toBeGreaterThanOrEqual(170);
+
+    // Click a real country polygon and verify selection state updates
+    const malaysia = map.locator('[data-world-map-land] path[data-country="Malaysia"]');
+    await expect(malaysia).toBeVisible();
+    await malaysia.click({ force: true });
+    await expect(malaysia).toHaveAttribute("data-selected", "true");
 
     for (const code of ["MY", "PK", "IN", "US"]) {
       await expect(map.locator(`[data-world-map-callout="${code}"]`)).toBeVisible();
