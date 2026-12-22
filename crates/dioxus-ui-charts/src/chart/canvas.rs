@@ -106,8 +106,8 @@ pub fn Canvas(
 
         if let Some(idx) = hit_test_scene_index(&sc, vx, vy) {
             let client = evt.client_coordinates();
-            let same_bucket = (*ctx.hover_state.peek())
-                .is_some_and(|h| !h.is_synced && h.bucket_idx == idx);
+            let same_bucket =
+                (*ctx.hover_state.peek()).is_some_and(|h| !h.is_synced && h.bucket_idx == idx);
             if same_bucket {
                 if *ctx.tooltip_mode.peek() == TooltipMode::Cursor
                     && let Some(h) = ctx.hover_state.write().as_mut()

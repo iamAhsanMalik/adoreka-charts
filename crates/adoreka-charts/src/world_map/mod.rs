@@ -1,13 +1,16 @@
 //! Pure-Rust 177-country Natural Earth 1:110m geospatial engine:
 //! - Exact orthographic 3D Globe horizon clipping (`cos_c = 0` limb intersection)
+//! - Exact inverse projection (`unproject_point`) for clicking anywhere on ocean or land
 //! - Equirectangular Flat projection with fast-path antimeridian wrap splitting
-//! - Fast fixed-point SVG coordinate formatting & reusable scratch clip buffer
+//! - Static country reference metadata (`CountryMeta`, `CountryInfo`, `iso2_to_flag`, `nearest_country`)
+//! - Apple Maps–inspired color themes (`MapTheme::AppleDark`, `AppleLight`, `Political`, `Atlas`, `Monochrome`)
 //! - Spherical SLERP great-circle routes, Haversine distance (`km` / `nm` / `mi`),
 //!   forward compass bearing, and freight transit-time estimation
 //! - Pre-compiled [`ProjectedWorldScene`] for zero-reprojection hover in Dioxus (`Memo<Rc<_>>`)
 //! - Collision-avoiding [`PinnedCountryCallout`] vertical relaxation layout
 
 pub mod data;
+pub mod meta;
 
 use std::collections::HashMap;
 
@@ -16,6 +19,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::math::push_f64_1;
 pub use data::{COUNTRIES, CountryGeometry};
+pub use meta::{
+    Continent, CountryInfo, CountryMeta, MapTheme, country_meta, infer_continent, iso2_to_flag,
+    nearest_country, resolve_country_info,
+};
 
 const EARTH_RADIUS_KM: f64 = 6371.0088;
 const KM_PER_NAUTICAL_MILE: f64 = 1.852;
@@ -129,10 +136,13 @@ pub struct PinnedCountryCallout {
     pub color: Option<String>,
 }
 
-/// Compiled SVG path and choropleth metadata for one visible Natural Earth country.
+/// Compiled SVG path, static region/ISO tags, and choropleth metadata for one Natural Earth country.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProjectedCountry {
+    pub index: usize,
     pub name: &'static str,
+    pub iso2: &'static str,
+    pub continent: Continent,
     pub d: String,
     pub centroid_x: f64,
     pub centroid_y: f64,
@@ -298,6 +308,75 @@ pub fn project_point(
                 y,
                 visible: cos_c >= 0.0,
             }
+        }
+    }
+}
+
+/// Exact inverse projection from SVG viewBox `(x, y)` back to WGS84 `(lon, lat)` degrees.
+/// Returns `None` if `(x, y)` lies outside the 3D Globe disk or out of latitude bounds.
+pub fn unproject_point(
+    x: f64,
+    y: f64,
+    projection: MapProjection,
+    cam: MapCamera,
+    width: f64,
+    height: f64,
+) -> Option<(f64, f64)> {
+    if !x.is_finite()
+        || !y.is_finite()
+        || !width.is_finite()
+        || !height.is_finite()
+        || width <= 0.0
+        || height <= 0.0
+    {
+        return None;
+    }
+    let zoom = if cam.zoom.is_finite() {
+        cam.zoom.clamp(0.5, 12.0)
+    } else {
+        1.0
+    };
+    let cam_lat = cam.lat.clamp(-85.0, 85.0);
+
+    match projection {
+        MapProjection::Flat => {
+            let scale = (width / 360.0).min(height / 180.0) * zoom;
+            if scale <= 1e-9 {
+                return None;
+            }
+            let lon = wrap_dlon(cam.lon + (x - width * 0.5) / scale);
+            let lat = cam_lat - (y - height * 0.5) / scale;
+            if (-90.0..=90.0).contains(&lat) {
+                Some((lon, lat))
+            } else {
+                None
+            }
+        }
+        MapProjection::Globe => {
+            let r = (width.min(height) * 0.44) * zoom;
+            if r <= 1e-9 {
+                return None;
+            }
+            let nx = (x - width * 0.5) / r;
+            let ny = (height * 0.5 - y) / r;
+            let rho2 = nx * nx + ny * ny;
+            if rho2 > 1.0 {
+                return None;
+            }
+            let rho = rho2.sqrt();
+            if rho < 1e-12 {
+                return Some((wrap_dlon(cam.lon), cam_lat));
+            }
+            let c = rho.clamp(0.0, 1.0).asin();
+            let (sin_c, cos_c) = c.sin_cos();
+            let (sin_p0, cos_p0) = cam_lat.to_radians().sin_cos();
+            let lat = (cos_c * sin_p0 + (ny * sin_c * cos_p0) / rho)
+                .clamp(-1.0, 1.0)
+                .asin()
+                .to_degrees();
+            let dlon = (nx * sin_c).atan2(rho * cos_p0 * cos_c - ny * sin_p0 * sin_c);
+            let lon = wrap_dlon(cam.lon + dlon.to_degrees());
+            Some((lon, lat))
         }
     }
 }
@@ -546,7 +625,6 @@ pub fn estimated_transit_hours(dist_km: f64, mode: RouteMode) -> f64 {
 }
 
 /// Spherical linear interpolation (SLERP) great-circle waypoints between two coordinates.
-/// Handles identical and antipodal endpoints cleanly without collapsing through Earth's center.
 pub fn great_circle_arc(
     lon1: f64,
     lat1: f64,
@@ -714,7 +792,6 @@ pub fn layout_callouts(
 
 /// Compiles the full 177-country Natural Earth scene, graticule, SLERP routes, choropleth
 /// intensities, and collision-free callouts into a single cacheable [`ProjectedWorldScene`].
-/// Reuses a single scratch clip buffer across all 177 countries and rings.
 pub fn build_world_map_scene(
     projection: MapProjection,
     cam: MapCamera,
@@ -733,7 +810,6 @@ pub fn build_world_map_scene(
     };
     let globe_radius = (w.min(h) * 0.44) * zoom;
 
-    // 1. Graticule parallels & meridians
     let mut graticule = Vec::with_capacity(10);
     let mut grat_pts = Vec::with_capacity(37);
     for lat in [-60.0_f64, -30.0, 0.0, 30.0, 60.0] {
@@ -757,17 +833,15 @@ pub fn build_world_map_scene(
         }
     }
 
-    // 2. Choropleth normalization bounds
     let max_val = country_values
         .values()
         .copied()
         .filter(|v| v.is_finite() && *v > 0.0)
         .fold(0.0_f64, f64::max);
 
-    // 3. Project all 177 Natural Earth countries reusing one scratch clip buffer
     let mut countries = Vec::with_capacity(COUNTRIES.len());
     let mut clip_scratch: Vec<(f64, f64)> = Vec::with_capacity(256);
-    for country in COUNTRIES {
+    for (index, country) in COUNTRIES.iter().enumerate() {
         let est_verts: usize = country.rings.iter().map(|r| r.len()).sum();
         let mut d = String::with_capacity(est_verts * 13);
         for ring in country.rings {
@@ -792,6 +866,11 @@ pub fn build_world_map_scene(
             w,
             h,
         );
+        let meta_opt = country_meta(country.name);
+        let iso2 = meta_opt.map(|m| m.iso2).unwrap_or("");
+        let continent = meta_opt
+            .map(|m| m.continent)
+            .unwrap_or_else(|| infer_continent(country.centroid_lon, country.centroid_lat));
         let value = country_values
             .get(country.name)
             .copied()
@@ -801,7 +880,10 @@ pub fn build_world_map_scene(
             _ => 0.0,
         };
         countries.push(ProjectedCountry {
+            index,
             name: country.name,
+            iso2,
+            continent,
             d,
             centroid_x: c_pt.x,
             centroid_y: c_pt.y,
@@ -811,7 +893,6 @@ pub fn build_world_map_scene(
         });
     }
 
-    // 4. Project great-circle SLERP routes
     let mut projected_routes = Vec::with_capacity(routes.len());
     for route in routes {
         if !route.from.is_valid() || !route.to.is_valid() {
@@ -859,7 +940,6 @@ pub fn build_world_map_scene(
         });
     }
 
-    // 5. Collision-free pinned callouts
     let callouts = layout_callouts(pinned_callouts, projection, cam, w, h);
 
     ProjectedWorldScene {
@@ -877,6 +957,24 @@ pub fn build_world_map_scene(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_and_unproject_round_trip() {
+        let cam = MapCamera {
+            lon: 68.0,
+            lat: 20.0,
+            zoom: 1.0,
+        };
+        for proj in [MapProjection::Flat, MapProjection::Globe] {
+            let p = project_point(101.6869, 3.139, proj, cam, 880.0, 410.0);
+            assert!(p.visible);
+            let (lon, lat) = unproject_point(p.x, p.y, proj, cam, 880.0, 410.0).unwrap();
+            assert!((lon - 101.6869).abs() < 1e-4, "{proj:?} lon={lon}");
+            assert!((lat - 3.139).abs() < 1e-4, "{proj:?} lat={lat}");
+        }
+        // Outside globe disk returns None
+        assert!(unproject_point(2.0, 2.0, MapProjection::Globe, cam, 880.0, 410.0).is_none());
+    }
 
     #[test]
     fn countries_dataset_has_177_valid_entries() {
@@ -1017,12 +1115,15 @@ mod tests {
             .iter()
             .find(|c| c.name == "United States of America")
             .unwrap();
+        assert_eq!(us.iso2, "US");
+        assert_eq!(us.continent, Continent::NorthAmerica);
         assert!((us.intensity - 1.0).abs() < 1e-6);
         let my = scene
             .countries
             .iter()
             .find(|c| c.name == "Malaysia")
             .unwrap();
+        assert_eq!(my.iso2, "MY");
         assert!(my.intensity > 0.3 && my.intensity < 0.5);
         assert_eq!(scene.routes.len(), 1);
         assert!(scene.routes[0].distance_km > 9_500.0);
