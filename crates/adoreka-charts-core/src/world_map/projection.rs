@@ -624,7 +624,12 @@ impl ProjectionFrame {
     }
 
     #[inline]
-    pub(crate) fn append_ring(&self, d: &mut String, ring: &[(f32, f32)], scratch: &mut RingScratch) {
+    pub(crate) fn append_ring(
+        &self,
+        d: &mut String,
+        ring: &[(f32, f32)],
+        scratch: &mut RingScratch,
+    ) {
         if ring.len() < 3 || !self.valid {
             return;
         }

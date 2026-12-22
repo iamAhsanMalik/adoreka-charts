@@ -295,7 +295,10 @@ pub(crate) fn build_horizontal_bar_scene(
         }
 
         if cfg.show_labels {
-            let formatted = format_opt(cfg.y_formatter.as_ref(), if raw_v.is_finite() { raw_v } else { 0.0 });
+            let formatted = format_opt(
+                cfg.y_formatter.as_ref(),
+                if raw_v.is_finite() { raw_v } else { 0.0 },
+            );
             if val >= 0.0 || is_log {
                 let lx = (tip_x + 7.0).min(w - 8.0);
                 ops.push(SceneOp::Text {

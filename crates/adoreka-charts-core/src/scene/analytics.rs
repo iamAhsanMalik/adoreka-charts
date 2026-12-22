@@ -323,7 +323,7 @@ pub fn compute_peak_callout(scene: &SceneIr) -> Option<PeakCallout> {
                 scene.plot_box.y + 28.0
             };
             let text = format!("Peak: {short_lbl} · {}", scene.format_value(best_val));
-            let max_bw = (scene.width - 16.0).max(1.0).min(176.0);
+            let max_bw = (scene.width - 16.0).clamp(1.0, 176.0);
             let min_bw = 60.0_f64.min(max_bw);
             let box_w = ((text.chars().count() as f64) * 6.2 + 18.0).clamp(min_bw, max_bw);
             let on_right = ax < scene.width * 0.62;
@@ -363,7 +363,7 @@ pub fn compute_peak_callout(scene: &SceneIr) -> Option<PeakCallout> {
                 0
             };
             let text = format!("{short_lbl} · {share}%");
-            let max_bw = (scene.width - 16.0).max(1.0).min(156.0);
+            let max_bw = (scene.width - 16.0).clamp(1.0, 156.0);
             let min_bw = 60.0_f64.min(max_bw);
             let box_w = ((text.chars().count() as f64) * 6.3 + 16.0).clamp(min_bw, max_bw);
             let on_right = mid_rad.cos() >= 0.0;

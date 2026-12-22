@@ -58,7 +58,12 @@ where
         for i in 0..raw_n {
             let lbl = label_at(i);
             let parsed = match requested {
-                XScaleKind::Linear => lbl.as_ref().trim().parse::<f64>().ok().filter(|v| v.is_finite()),
+                XScaleKind::Linear => lbl
+                    .as_ref()
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite()),
                 XScaleKind::Time => parse_timestamp_ms(lbl.as_ref()),
                 XScaleKind::Category => None,
             };
@@ -207,11 +212,7 @@ pub(crate) fn emit_y_grid_and_ticks(
     for (ti, &t) in ticks.iter().enumerate() {
         let y = y_scale.map(t);
         if show_grid {
-            let is_strong = if strong_first_tick {
-                ti == 0
-            } else {
-                t == 0.0
-            };
+            let is_strong = if strong_first_tick { ti == 0 } else { t == 0.0 };
             ops.push(SceneOp::Line {
                 x1: pad_l,
                 y1: y,

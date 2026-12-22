@@ -366,8 +366,6 @@ fn canonical_country_name(name: &str) -> &str {
 }
 
 /// Complete static reference metadata for all 177 Natural Earth 1:110m countries & territories.
-#[rustfmt::skip]
-
 /// Runs `f` with an ASCII-lowercased copy of `name`, using a stack buffer for typical country
 /// names (<= 64 bytes) and falling back to heap allocation only for long/non-ASCII input.
 #[inline]
@@ -390,9 +388,7 @@ fn with_lower<R>(name: &str, f: impl FnOnce(&str) -> R) -> R {
 /// (case-insensitive, with automatic `ADMIN`/`NAME` alias normalization).
 pub fn country_meta(name: &str) -> Option<&'static CountryMeta> {
     with_lower(name, |lower| {
-        meta_index()
-            .get(lower)
-            .map(|&idx| &COUNTRY_META_TABLE[idx])
+        meta_index().get(lower).map(|&idx| &COUNTRY_META_TABLE[idx])
     })
 }
 

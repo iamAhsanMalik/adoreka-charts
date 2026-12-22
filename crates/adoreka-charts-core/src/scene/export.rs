@@ -133,7 +133,9 @@ pub fn to_svg_string_with_prefix(scene: &SceneIr, id_prefix: &str) -> String {
             push_xml_escaped(&mut out, id_prefix);
             out.push('-');
             push_xml_escaped(&mut out, &g.id);
-            out.push_str("\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0%\" stop-color=\"");
+            out.push_str(
+                "\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0%\" stop-color=\"",
+            );
             push_xml_escaped(&mut out, &g.color);
             out.push_str("\" stop-opacity=\"");
             push_f64_2(&mut out, top_op);

@@ -12,8 +12,7 @@ use crate::chart::context::use_chart;
 #[component]
 pub fn Tooltip(
     #[props(default)] class: String,
-    #[props(default = "Hover, tap, or use arrow keys to inspect".to_string())]
-    empty_label: String,
+    #[props(default = "Hover, tap, or use arrow keys to inspect".to_string())] empty_label: String,
     #[props(default = "Total".to_string())] total_label: String,
     #[props(default = "vs Avg".to_string())] vs_avg_label: String,
     /// Optional custom tooltip content overriding the default analytics card.
@@ -87,7 +86,7 @@ pub fn Tooltip(
     let Some((h, bucket, meta)) = active_pair else {
         return rsx! {
             div {
-                role: "tooltip",
+                "aria-hidden": "true",
                 "data-chart-tooltip": "",
                 "data-mode": mode.as_str(),
                 "data-active": "false",

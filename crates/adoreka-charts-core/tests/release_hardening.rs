@@ -12,12 +12,21 @@ use adoreka_charts_core::{
 #[test]
 fn format_compact_number_and_composable_formatter() {
     let huge = format_compact_number(1e300);
-    assert!(huge.contains('e'), "expected scientific notation, got {huge}");
+    assert!(
+        huge.contains('e'),
+        "expected scientific notation, got {huge}"
+    );
     assert!(huge.len() <= 16, "unexpectedly long format: {huge}");
 
-    let a = ValueFormatter::fixed(2).with_prefix("$").with_suffix(" USD");
-    let b = ValueFormatter::fixed(2).with_prefix("$").with_suffix(" USD");
-    let c = ValueFormatter::fixed(1).with_prefix("$").with_suffix(" USD");
+    let a = ValueFormatter::fixed(2)
+        .with_prefix("$")
+        .with_suffix(" USD");
+    let b = ValueFormatter::fixed(2)
+        .with_prefix("$")
+        .with_suffix(" USD");
+    let c = ValueFormatter::fixed(1)
+        .with_prefix("$")
+        .with_suffix(" USD");
     assert_eq!(a, b);
     assert_ne!(a, c);
     assert_eq!(a.format(12.5), "$12.50 USD");
@@ -27,9 +36,15 @@ fn format_compact_number_and_composable_formatter() {
 #[test]
 fn time_ticks_ulp_stall_and_negative_sub_ms_carry() {
     let ticks = time_ticks(1e20, 1e20 + 1.0, 4);
-    assert!(ticks.len() <= 2, "must not emit duplicate ULP-stalled ticks: {ticks:?}");
+    assert!(
+        ticks.len() <= 2,
+        "must not emit duplicate ULP-stalled ticks: {ticks:?}"
+    );
     let formatted = format_timestamp_ms(-1e-16, 1000.0);
-    assert!(formatted.ends_with(".000"), "expected .000, got {formatted}");
+    assert!(
+        formatted.ends_with(".000"),
+        "expected .000, got {formatted}"
+    );
 }
 
 #[test]
@@ -60,12 +75,7 @@ fn lttb_multi_handles_extreme_f64_span_without_collapsing() {
     s1[51] = -1e308;
     // Linear ramp has zero triangle area, so keeping 50/51 strictly proves s1 did not collapse.
     let s2: Vec<f64> = (0..100).map(|i| i as f64).collect();
-    let kept = lttb_downsample_multi(
-        100,
-        2,
-        |si, i| if si == 0 { s1[i] } else { s2[i] },
-        12,
-    );
+    let kept = lttb_downsample_multi(100, 2, |si, i| if si == 0 { s1[i] } else { s2[i] }, 12);
     assert_eq!(kept.len(), 12);
     assert!(
         kept.contains(&50) || kept.contains(&51),
@@ -75,15 +85,19 @@ fn lttb_multi_handles_extreme_f64_span_without_collapsing() {
 
 #[test]
 fn horizontal_bar_supports_log_scale_and_str_categorical_ref() {
-    let cat = CategoricalSeriesRef::try_new("Latency", &["API", "DB", "Cache"], &[10.0, 100.0, 1000.0])
-        .unwrap()
-        .with_color("#38bdf8");
+    let cat =
+        CategoricalSeriesRef::try_new("Latency", &["API", "DB", "Cache"], &[10.0, 100.0, 1000.0])
+            .unwrap()
+            .with_color("#38bdf8");
     let cfg = SceneConfig::new(ChartKind::HorizontalBar)
         .with_y_scale(YScaleKind::log10())
         .with_y_tick_count(5);
     let scene = build_chart_scene_data(ChartData::Categorical(&[cat]), &BTreeSet::new(), &cfg);
     assert_eq!(scene.hit_buckets.len(), 3);
-    assert!(matches!(scene.x_scale, Some(adoreka_charts_core::Scale::Log { .. })));
+    assert!(matches!(
+        scene.x_scale,
+        Some(adoreka_charts_core::Scale::Log { .. })
+    ));
     let x0 = scene.hit_buckets[0].x.unwrap();
     let x1 = scene.hit_buckets[1].x.unwrap();
     let x2 = scene.hit_buckets[2].x.unwrap();
@@ -100,7 +114,11 @@ fn horizontal_bar_supports_log_scale_and_str_categorical_ref() {
 fn scene_ir_exposes_compiled_scales_and_x_formatter() {
     let series = vec![ChartSeries::new(
         "s",
-        vec![DataPoint::new("0", 1.0), DataPoint::new("50", 5.0), DataPoint::new("100", 2.0)],
+        vec![
+            DataPoint::new("0", 1.0),
+            DataPoint::new("50", 5.0),
+            DataPoint::new("100", 2.0),
+        ],
     )];
     let cfg = SceneConfig::new(ChartKind::Line)
         .with_x_scale(XScaleKind::Linear)
@@ -143,7 +161,10 @@ fn world_map_config_sanitizes_inverted_nan_bounds_and_country_lookup_works() {
     assert_eq!(country_at_lon_lat(101.7, 3.1), Some("Malaysia"));
     assert_eq!(country_at_lon_lat(69.3, 30.4), Some("Pakistan"));
     assert_eq!(country_at_lon_lat(78.9, 20.6), Some("India"));
-    assert_eq!(country_at_lon_lat(-98.5, 39.8), Some("United States of America"));
+    assert_eq!(
+        country_at_lon_lat(-98.5, 39.8),
+        Some("United States of America")
+    );
     assert_eq!(country_at_lon_lat(-140.0, 0.0), None);
 }
 

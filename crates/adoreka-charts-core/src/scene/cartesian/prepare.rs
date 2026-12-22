@@ -7,12 +7,11 @@ use std::collections::HashMap;
 use crate::data::{ChartKind, YAxisSide};
 use crate::math::{lttb_downsample_by, lttb_downsample_multi};
 
+use super::super::layout::{build_x_scale_and_slot, compute_brush_window, resolve_continuous_x};
 use super::super::overlays::{build_y_scale, estimate_axis_pad};
 use super::super::{
-    Scale, SceneConfig, SeriesSource, VisibleSeries, YScaleKind, format_opt,
-    resolve_downsample_cap,
+    Scale, SceneConfig, SeriesSource, VisibleSeries, YScaleKind, format_opt, resolve_downsample_cap,
 };
-use super::super::layout::{build_x_scale_and_slot, compute_brush_window, resolve_continuous_x};
 
 /// Shared computed geometry and scales passed into `bars::render_bars` and
 /// `lines::render_lines_areas_scatter`.
@@ -202,6 +201,15 @@ fn compute_side_minmax(
     }
 }
 
+struct BrushedOrder {
+    order: Option<Vec<usize>>,
+    sorted_x: Option<Vec<f64>>,
+    base_offset: usize,
+    n: usize,
+    source_spans: Vec<(usize, usize)>,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn apply_brush_and_lttb(
     visible: &[VisibleSeries<'_>],
     raw_n: usize,
@@ -212,13 +220,7 @@ fn apply_brush_and_lttb(
     is_stacked_area: bool,
     is_expanded: bool,
     raw_value_at: &impl Fn(usize, usize) -> f64,
-) -> (
-    Option<Vec<usize>>,
-    Option<Vec<f64>>,
-    usize,
-    usize,
-    Vec<(usize, usize)>,
-) {
+) -> BrushedOrder {
     let (base_offset, brushed_len, remapped) = compute_brush_window(raw_n, cfg.brush_range);
     let mut order = order_opt.map(|ord| {
         if remapped {
@@ -297,14 +299,26 @@ fn apply_brush_and_lttb(
             sorted_x = Some(kept_local.iter().map(|&k| xs[k]).collect());
         }
         let final_n = kept_local.len();
-        (order, sorted_x, base_offset, final_n, source_spans)
+        BrushedOrder {
+            order,
+            sorted_x,
+            base_offset,
+            n: final_n,
+            source_spans,
+        }
     } else {
         if remapped {
             source_spans = (0..cur_len)
                 .map(|k| (base_offset + k, base_offset + k))
                 .collect();
         }
-        (order, sorted_x, base_offset, cur_len, source_spans)
+        BrushedOrder {
+            order,
+            sorted_x,
+            base_offset,
+            n: cur_len,
+            source_spans,
+        }
     }
 }
 
@@ -380,7 +394,13 @@ pub(super) fn prepare_cartesian<'a>(
     });
     let continuous_x_kind = cont_x.kind;
 
-    let (order, sorted_x, base_offset, n, source_spans) = apply_brush_and_lttb(
+    let BrushedOrder {
+        order,
+        sorted_x,
+        base_offset,
+        n,
+        source_spans,
+    } = apply_brush_and_lttb(
         visible,
         raw_n,
         cont_x.order,
@@ -442,8 +462,14 @@ pub(super) fn prepare_cartesian<'a>(
 
     let (y_scale, ticks, y2_pair) = if has_right_axis && !has_left_axis {
         // Right-only dual-axis: compute once and share between gridlines and right axis labels.
-        let (r_min, r_max) =
-            compute_side_minmax(visible, n, Some(YAxisSide::Right), is_log_y2, is_bar, &value_at);
+        let (r_min, r_max) = compute_side_minmax(
+            visible,
+            n,
+            Some(YAxisSide::Right),
+            is_log_y2,
+            is_bar,
+            &value_at,
+        );
         let (ys, ts) = build_y_scale(
             cfg.y2_scale,
             y2_domain,
@@ -481,7 +507,14 @@ pub(super) fn prepare_cartesian<'a>(
                 (mn_neg.min(0.0), hi)
             }
         } else if has_right_axis {
-            compute_side_minmax(visible, n, Some(YAxisSide::Left), is_log_y, is_bar, &value_at)
+            compute_side_minmax(
+                visible,
+                n,
+                Some(YAxisSide::Left),
+                is_log_y,
+                is_bar,
+                &value_at,
+            )
         } else {
             compute_side_minmax(visible, n, None, is_log_y, is_bar, &value_at)
         };

@@ -13,8 +13,8 @@ mod horizontal;
 mod lines;
 mod prepare;
 
-pub(crate) use horizontal::build_horizontal_bar_scene;
 use super::layout::{emit_x_axis_ticks, emit_y_grid_and_ticks};
+pub(crate) use horizontal::build_horizontal_bar_scene;
 
 use crate::data::YAxisSide;
 

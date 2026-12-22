@@ -16,11 +16,7 @@ fn scoped_paint(paint: &Paint, sid: &str) -> std::borrow::Cow<'static, str> {
 }
 
 #[component]
-pub(crate) fn SvgSceneLayer(
-    scene: Rc<SceneIr>,
-    sid: String,
-    has_selection: bool,
-) -> Element {
+pub(crate) fn SvgSceneLayer(scene: Rc<SceneIr>, sid: String, has_selection: bool) -> Element {
     let clip_id = format!("dx-{sid}-plot-clip");
     let clip_url = format!("url(#{clip_id})");
     let mark_opacity = if has_selection { "0.52" } else { "1" };

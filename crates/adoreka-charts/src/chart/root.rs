@@ -44,9 +44,7 @@ pub fn SyncGroup(#[props(default = true)] enabled: ReadSignal<bool>, children: E
 #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
 struct ResizeObserverGuard {
     observer: Option<web_sys::ResizeObserver>,
-    _cb: Option<
-        wasm_bindgen::closure::Closure<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>,
-    >,
+    _cb: Option<wasm_bindgen::closure::Closure<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>>,
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
@@ -148,9 +146,7 @@ pub fn Root(
     #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
     let _resize_guard = {
         let fig_id = format!("dx-chart-fig-{resolved_id}");
-        let ro_holder = use_hook(|| {
-            Rc::new(std::cell::RefCell::new(None::<ResizeObserverGuard>))
-        });
+        let ro_holder = use_hook(|| Rc::new(std::cell::RefCell::new(None::<ResizeObserverGuard>)));
         let ro_effect = Rc::clone(&ro_holder);
         let mut mw = measured_width;
         use_effect(move || {
@@ -177,19 +173,23 @@ pub fn Root(
             };
             let cb = wasm_bindgen::closure::Closure::<
                 dyn FnMut(js_sys::Array, web_sys::ResizeObserver),
-            >::new(move |entries: js_sys::Array, _obs: web_sys::ResizeObserver| {
-                if let Some(first) = entries.get(0).dyn_into::<web_sys::ResizeObserverEntry>().ok() {
-                    let w = first.content_rect().width();
-                    if w.is_finite() && w > 60.0 {
-                        let changed = mw
-                            .peek()
-                            .is_none_or(|prev| (prev - w).abs() > 1.0);
-                        if changed {
-                            mw.set(Some(w));
+            >::new(
+                move |entries: js_sys::Array, _obs: web_sys::ResizeObserver| {
+                    if let Some(first) = entries
+                        .get(0)
+                        .dyn_into::<web_sys::ResizeObserverEntry>()
+                        .ok()
+                    {
+                        let w = first.content_rect().width();
+                        if w.is_finite() && w > 60.0 {
+                            let changed = mw.peek().is_none_or(|prev| (prev - w).abs() > 1.0);
+                            if changed {
+                                mw.set(Some(w));
+                            }
                         }
                     }
-                }
-            });
+                },
+            );
             if let Ok(obs) = web_sys::ResizeObserver::new(cb.as_ref().unchecked_ref()) {
                 obs.observe(&el);
                 *ro_effect.borrow_mut() = Some(ResizeObserverGuard {

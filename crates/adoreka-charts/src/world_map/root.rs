@@ -109,14 +109,12 @@ pub fn Root(
 
     #[cfg(target_arch = "wasm32")]
     {
-        let raf_holder =
-            use_hook(|| Rc::new(std::cell::RefCell::new(None::<RafGuard>)));
+        let raf_holder = use_hook(|| Rc::new(std::cell::RefCell::new(None::<RafGuard>)));
         let raf_eff = Rc::clone(&raf_holder);
         let mut cam_rot = cam_sig;
         use_effect(move || {
-            let active = *rotate.read()
-                && !*is_dragging.read()
-                && *proj_sig.read() == MapProjection::Globe;
+            let active =
+                *rotate.read() && !*is_dragging.read() && *proj_sig.read() == MapProjection::Globe;
             if !active {
                 *raf_eff.borrow_mut() = None;
                 return;

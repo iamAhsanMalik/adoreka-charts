@@ -356,7 +356,13 @@ pub fn Tooltip(
     let cursor = *ctx.hover_client.read();
     let is_active = hovered.is_some();
     let announce_live = is_active && cursor.is_none();
-    let role_attr = if announce_live { "status" } else { "tooltip" };
+    let role_attr = if !is_active {
+        None
+    } else if announce_live {
+        Some("status")
+    } else {
+        Some("tooltip")
+    };
     let live_attr = if announce_live { Some("polite") } else { None };
 
     let style = if !is_active {
@@ -377,6 +383,7 @@ pub fn Tooltip(
     rsx! {
         div {
             role: role_attr,
+            "aria-hidden": if !is_active { Some("true") } else { None },
             "aria-live": live_attr,
             "aria-atomic": if announce_live { Some("true") } else { None },
             class: "{class}",

@@ -314,7 +314,10 @@ impl ChartContext {
     /// Exports the current compiled chart scene as a standalone XML SVG string.
     pub fn export_svg(&self) -> String {
         let sid = self.surface_id.read();
-        adoreka_charts_core::to_svg_string_with_prefix(self.scene.read().as_ref(), &format!("dx-{sid}"))
+        adoreka_charts_core::to_svg_string_with_prefix(
+            self.scene.read().as_ref(),
+            &format!("dx-{sid}"),
+        )
     }
 
     /// Exports the current compiled chart scene's data buckets as an RFC-4180 CSV string.
@@ -378,13 +381,15 @@ impl ChartContext {
             self.hover_bucket.set(next_bucket);
             if let Some(cb) = self.on_hover {
                 let evt = next_bucket.and_then(|h| {
-                    self.scene.peek().hit_buckets.get(h.bucket_idx).map(|b| {
-                        ChartHoverEvent {
+                    self.scene
+                        .peek()
+                        .hit_buckets
+                        .get(h.bucket_idx)
+                        .map(|b| ChartHoverEvent {
                             bucket_idx: h.bucket_idx,
                             label: b.label.clone(),
                             is_keyboard: h.is_keyboard,
-                        }
-                    })
+                        })
                 });
                 cb.call(evt);
             }
@@ -400,15 +405,15 @@ impl ChartContext {
         if let Some(local) = *self.hover_bucket.read() {
             return Some(local);
         }
-        if let Some(sel_idx) = *self.selected_bucket.read() {
-            if sel_idx < self.scene.read().hit_buckets.len() {
-                return Some(HoverBucketState {
-                    bucket_idx: sel_idx,
-                    is_synced: false,
-                    is_selected: true,
-                    is_keyboard: false,
-                });
-            }
+        if let Some(sel_idx) = *self.selected_bucket.read()
+            && sel_idx < self.scene.read().hit_buckets.len()
+        {
+            return Some(HoverBucketState {
+                bucket_idx: sel_idx,
+                is_synced: false,
+                is_selected: true,
+                is_keyboard: false,
+            });
         }
         let sync = self.sync?;
         if !*sync.enabled.read() {

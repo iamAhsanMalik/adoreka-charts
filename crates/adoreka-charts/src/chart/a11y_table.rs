@@ -10,11 +10,7 @@ use dioxus::prelude::*;
 const MAX_A11Y_ROWS: usize = 64;
 
 #[component]
-pub(crate) fn ChartA11yTable(
-    scene: Rc<SceneIr>,
-    table_id: String,
-    caption: String,
-) -> Element {
+pub(crate) fn ChartA11yTable(scene: Rc<SceneIr>, table_id: String, caption: String) -> Element {
     if scene.hit_buckets.is_empty() {
         return rsx! {};
     }

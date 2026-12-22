@@ -89,6 +89,7 @@ impl ViewBoxTransform {
     }
 
     /// Maps viewport `(client_x, client_y)` pixels into logical viewBox coordinates.
+    #[cfg(any(feature = "world-map", test))]
     #[inline]
     pub fn client_to_viewbox(self, client_x: f64, client_y: f64) -> (f64, f64) {
         if self.valid {

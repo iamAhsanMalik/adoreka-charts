@@ -184,15 +184,21 @@ fn draw_scene_to_canvas_el(
     } else {
         0.0
     };
-    let (backing_w, backing_h, sx, sy) = if css_w > 1.0 && css_h > 1.0 && scene.width > 0.0 && scene.height > 0.0 {
-        let bw = (css_w * dpr).round().max(1.0) as u32;
-        let bh = (css_h * dpr).round().max(1.0) as u32;
-        (bw, bh, (css_w / scene.width) * dpr, (css_h / scene.height) * dpr)
-    } else {
-        let bw = (scene.width * dpr).round().max(1.0) as u32;
-        let bh = (scene.height * dpr).round().max(1.0) as u32;
-        (bw, bh, dpr, dpr)
-    };
+    let (backing_w, backing_h, sx, sy) =
+        if css_w > 1.0 && css_h > 1.0 && scene.width > 0.0 && scene.height > 0.0 {
+            let bw = (css_w * dpr).round().max(1.0) as u32;
+            let bh = (css_h * dpr).round().max(1.0) as u32;
+            (
+                bw,
+                bh,
+                (css_w / scene.width) * dpr,
+                (css_h / scene.height) * dpr,
+            )
+        } else {
+            let bw = (scene.width * dpr).round().max(1.0) as u32;
+            let bh = (scene.height * dpr).round().max(1.0) as u32;
+            (bw, bh, dpr, dpr)
+        };
     if canvas.width() != backing_w {
         canvas.set_width(backing_w);
     }
@@ -212,20 +218,22 @@ fn draw_scene_to_canvas_el(
 
     let owned_theme: ResolvedTheme;
     let computed: Option<web_sys::CssStyleDeclaration>;
-    let (theme, cached_paths): (&ResolvedTheme, Option<&std::collections::HashMap<usize, web_sys::Path2d>>) =
-        if let Some(cache) = path_cache.as_deref_mut() {
-            cache.sync_for_scene(scene);
-            let st = window.get_computed_style(style_el).ok().flatten();
-            if cache.theme.as_ref().is_none_or(|t| t.tick != theme_tick) {
-                cache.theme = Some(ResolvedTheme::from_style(st.as_ref(), theme_tick));
-            }
-            computed = st;
-            (cache.theme.as_ref().expect("just set"), Some(&cache.paths))
-        } else {
-            computed = window.get_computed_style(style_el).ok().flatten();
-            owned_theme = ResolvedTheme::from_style(computed.as_ref(), theme_tick);
-            (&owned_theme, None)
-        };
+    let (theme, cached_paths): (
+        &ResolvedTheme,
+        Option<&std::collections::HashMap<usize, web_sys::Path2d>>,
+    ) = if let Some(cache) = path_cache.as_deref_mut() {
+        cache.sync_for_scene(scene);
+        let st = window.get_computed_style(style_el).ok().flatten();
+        if cache.theme.as_ref().is_none_or(|t| t.tick != theme_tick) {
+            cache.theme = Some(ResolvedTheme::from_style(st.as_ref(), theme_tick));
+        }
+        computed = st;
+        (cache.theme.as_ref().expect("just set"), Some(&cache.paths))
+    } else {
+        computed = window.get_computed_style(style_el).ok().flatten();
+        owned_theme = ResolvedTheme::from_style(computed.as_ref(), theme_tick);
+        (&owned_theme, None)
+    };
     let st_ref = computed.as_ref();
 
     if fill_background {

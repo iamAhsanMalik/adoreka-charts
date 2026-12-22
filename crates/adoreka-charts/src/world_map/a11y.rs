@@ -17,8 +17,7 @@ pub(crate) fn WorldMapA11yTable(scene: Rc<ProjectedWorldScene>) -> Element {
         .filter_map(|c| c.value.map(|v| (c.name, v)))
         .collect();
     let total_choropleth = choropleth.len();
-    let has_any =
-        !scene.callouts.is_empty() || !scene.routes.is_empty() || total_choropleth > 0;
+    let has_any = !scene.callouts.is_empty() || !scene.routes.is_empty() || total_choropleth > 0;
     if !has_any {
         return rsx! {};
     }

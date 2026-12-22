@@ -136,8 +136,7 @@ pub(crate) fn build_candlestick_scene(
     let cont_x = resolve_continuous_x(candles.len(), cfg.x_scale, None, |i| &candles[i].label);
 
     // Step 1: Apply brush/zoom slicing BEFORE OHLC aggregation so repeated zooms reveal raw detail.
-    let (base_offset, brushed_len, remapped) =
-        compute_brush_window(candles.len(), cfg.brush_range);
+    let (base_offset, brushed_len, remapped) = compute_brush_window(candles.len(), cfg.brush_range);
     let ordered_buf: Vec<Candle>;
     let sliced: &[Candle] = if let Some(ref ord) = cont_x.order {
         ordered_buf = ord[base_offset..base_offset + brushed_len]

@@ -47,7 +47,9 @@ fn log_scale_bar_uses_positive_min_and_fixed_domain_stays_exact() {
         &series,
         &[],
         &BTreeSet::new(),
-        &SceneConfig::default().with_kind(ChartKind::Bar).with_y_scale(YScaleKind::log10()),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Bar)
+            .with_y_scale(YScaleKind::log10()),
     );
     let axis_texts: Vec<&str> = bar_log
         .ops
@@ -72,7 +74,9 @@ fn log_scale_bar_uses_positive_min_and_fixed_domain_stays_exact() {
         )],
         &[],
         &BTreeSet::new(),
-        &SceneConfig::default().with_kind(ChartKind::Line).with_y_domain(ScaleDomain::fixed(3.0, 97.0)),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Line)
+            .with_y_domain(ScaleDomain::fixed(3.0, 97.0)),
     );
     assert!(fixed_scene.clip_marks);
     let y0 = fixed_scene.hit_buckets[0].rows[0].py.unwrap();
@@ -91,7 +95,10 @@ fn log_scale_fixed_narrow_domain_stays_exact() {
         &series,
         &[],
         &BTreeSet::new(),
-        &SceneConfig::default().with_kind(ChartKind::Line).with_y_scale(YScaleKind::log10()).with_y_domain(ScaleDomain::fixed(10.0, 50.0)),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Line)
+            .with_y_scale(YScaleKind::log10())
+            .with_y_domain(ScaleDomain::fixed(10.0, 50.0)),
     );
     assert!(scene.clip_marks);
     let y0 = scene.hit_buckets[0].rows[0].py.unwrap();
@@ -115,7 +122,9 @@ fn scale_domain_nan_inf_and_inverted_are_sanitized() {
             &series,
             &[],
             &BTreeSet::new(),
-            &SceneConfig::default().with_kind(ChartKind::Line).with_y_domain(domain),
+            &SceneConfig::default()
+                .with_kind(ChartKind::Line)
+                .with_y_domain(domain),
         );
         let svg = sc.to_svg_string();
         assert!(!svg.contains("NaN") && !svg.contains("inf"));
@@ -139,7 +148,9 @@ fn time_and_linear_x_scales_position_points_proportionally() {
         &series,
         &[],
         &BTreeSet::new(),
-        &SceneConfig::default().with_kind(ChartKind::Line).with_x_scale(XScaleKind::Time),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Line)
+            .with_x_scale(XScaleKind::Time),
     );
     let x0 = time_scene.hit_buckets[0].x.unwrap();
     let x1 = time_scene.hit_buckets[1].x.unwrap();
@@ -159,7 +170,9 @@ fn time_and_linear_x_scales_position_points_proportionally() {
         &lin_series,
         &[],
         &BTreeSet::new(),
-        &SceneConfig::default().with_kind(ChartKind::Line).with_x_scale(XScaleKind::Linear),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Line)
+            .with_x_scale(XScaleKind::Linear),
     );
     let lx0 = lin_scene.hit_buckets[0].x.unwrap();
     let lx1 = lin_scene.hit_buckets[1].x.unwrap();
@@ -182,7 +195,9 @@ fn mixed_valid_and_invalid_dates_fall_back_without_dropping_points() {
         &time_series,
         &[],
         &BTreeSet::new(),
-        &SceneConfig::default().with_kind(ChartKind::Line).with_x_scale(XScaleKind::Time),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Line)
+            .with_x_scale(XScaleKind::Time),
     );
     let time_labels: Vec<&str> = time_scene
         .hit_buckets
@@ -204,7 +219,9 @@ fn mixed_valid_and_invalid_dates_fall_back_without_dropping_points() {
         &lin_series,
         &[],
         &BTreeSet::new(),
-        &SceneConfig::default().with_kind(ChartKind::Line).with_x_scale(XScaleKind::Linear),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Line)
+            .with_x_scale(XScaleKind::Linear),
     );
     let lin_labels: Vec<&str> = lin_scene
         .hit_buckets
@@ -225,7 +242,9 @@ fn custom_formatter_applies_to_peak_callout_polar_and_candlestick() {
         &series,
         &[],
         &BTreeSet::new(),
-        &SceneConfig::default().with_kind(ChartKind::Line).with_y_formatter(Some(fmt.clone())),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Line)
+            .with_y_formatter(Some(fmt.clone())),
     );
     let peak = compute_peak_callout(&line).unwrap();
     assert!(peak.text.contains("RM250"), "peak text: {}", peak.text);
@@ -234,7 +253,9 @@ fn custom_formatter_applies_to_peak_callout_polar_and_candlestick() {
         &series,
         &[],
         &BTreeSet::new(),
-        &SceneConfig::default().with_kind(ChartKind::Pie).with_y_formatter(Some(fmt.clone())),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Pie)
+            .with_y_formatter(Some(fmt.clone())),
     );
     assert!(
         pie.hit_buckets[1].rows[0]
@@ -247,7 +268,9 @@ fn custom_formatter_applies_to_peak_callout_polar_and_candlestick() {
         &[],
         &candles,
         &BTreeSet::new(),
-        &SceneConfig::default().with_kind(ChartKind::Candlestick).with_y_formatter(Some(fmt)),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Candlestick)
+            .with_y_formatter(Some(fmt)),
     );
     assert_eq!(cs.format_row_value(&cs.hit_buckets[0].rows[3]), "RM120");
 }
@@ -303,7 +326,11 @@ fn test_candlestick_axes_gridlines_and_value_labels() {
         Candle::new("Tue", 452.0, 486.0, 430.0, 441.0),
         Candle::new("Wed", 441.0, 512.0, 438.0, 498.0),
     ];
-    let cfg = SceneConfig::default().with_kind(ChartKind::Candlestick).with_show_grid(true).with_show_axes(true).with_show_labels(true);
+    let cfg = SceneConfig::default()
+        .with_kind(ChartKind::Candlestick)
+        .with_show_grid(true)
+        .with_show_axes(true)
+        .with_show_labels(true);
     let sc = build_chart_scene(&[], &candles, &BTreeSet::new(), &cfg);
     let grid_lines = sc
         .ops
@@ -361,7 +388,9 @@ fn test_stacked_area_edge_label_alignment() {
             ],
         ),
     ];
-    let cfg = SceneConfig::default().with_kind(ChartKind::StackedArea).with_show_labels(true);
+    let cfg = SceneConfig::default()
+        .with_kind(ChartKind::StackedArea)
+        .with_show_labels(true);
     let sc = build_chart_scene(&s, &[], &BTreeSet::new(), &cfg);
     let vals: Vec<_> = sc
         .ops
@@ -578,7 +607,10 @@ fn polar_handles_nan_inf_zero_small_radar_and_radial_invariants() {
         &small_radar,
         &[],
         &hidden,
-        &SceneConfig::default().with_kind(ChartKind::Radar).with_show_grid(false).with_show_axes(false),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Radar)
+            .with_show_grid(false)
+            .with_show_axes(false),
     );
     let r_svg = r_sc.to_svg_string();
     assert!(!r_svg.contains("NaN") && !r_svg.contains("inf"));
@@ -605,7 +637,9 @@ fn polar_handles_nan_inf_zero_small_radar_and_radial_invariants() {
         &rad_series,
         &[],
         &hidden,
-        &SceneConfig::default().with_kind(ChartKind::RadialBar).with_radial_semi(true),
+        &SceneConfig::default()
+            .with_kind(ChartKind::RadialBar)
+            .with_radial_semi(true),
     );
     assert!(rb.plot_box.x >= 0.0 && rb.plot_box.w > 0.0);
     let cx = rb.plot_box.x + rb.plot_box.w * 0.5;
@@ -790,7 +824,9 @@ fn columnar_numeric_and_categorical_match_chart_series_and_support_lttb() {
         )
         .with_color("#22c55e"),
     ];
-    let cfg = SceneConfig::default().with_kind(ChartKind::Line).with_x_scale(XScaleKind::Linear);
+    let cfg = SceneConfig::default()
+        .with_kind(ChartKind::Line)
+        .with_x_scale(XScaleKind::Linear);
     let hidden = BTreeSet::new();
     let sc_pts = build_chart_scene(&series, &[], &hidden, &cfg);
     let sc_num = build_chart_scene_numeric(&[num], &hidden, &cfg);
@@ -807,7 +843,9 @@ fn columnar_numeric_and_categorical_match_chart_series_and_support_lttb() {
     let big_sc = build_chart_scene_numeric(
         &[big_num],
         &hidden,
-        &SceneConfig::default().with_kind(ChartKind::Area).with_max_points(Some(40)),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Area)
+            .with_max_points(Some(40)),
     );
     assert_eq!(big_sc.hit_buckets.len(), 40);
 
@@ -842,7 +880,9 @@ fn brush_range_zooms_into_sub_window_and_refits_axes() {
         &series,
         &[],
         &BTreeSet::new(),
-        &SceneConfig::default().with_kind(ChartKind::Line).with_brush_range(Some((1, 3))),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Line)
+            .with_brush_range(Some((1, 3))),
     );
     let labels: Vec<&str> = scene.hit_buckets.iter().map(|b| b.label.as_str()).collect();
     assert_eq!(labels, vec!["D2", "D3", "D4"]);
@@ -861,7 +901,9 @@ fn brush_zoom_before_lttb_reveals_full_resolution_detail() {
         &series,
         &[],
         &BTreeSet::new(),
-        &SceneConfig::default().with_kind(ChartKind::Line).with_max_points(Some(50)),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Line)
+            .with_max_points(Some(50)),
     );
     assert_eq!(full.hit_buckets.len(), 50);
     let raw_lo = full.source_index_for(10);
@@ -872,7 +914,10 @@ fn brush_zoom_before_lttb_reveals_full_resolution_detail() {
         &series,
         &[],
         &BTreeSet::new(),
-        &SceneConfig::default().with_kind(ChartKind::Line).with_max_points(Some(50)).with_brush_range(Some((raw_lo, raw_hi))),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Line)
+            .with_max_points(Some(50))
+            .with_brush_range(Some((raw_lo, raw_hi))),
     );
     assert_eq!(zoomed.hit_buckets.len(), 50);
     assert_eq!(zoomed.source_index_for(0), raw_lo);
@@ -882,7 +927,10 @@ fn brush_zoom_before_lttb_reveals_full_resolution_detail() {
         &series,
         &[],
         &BTreeSet::new(),
-        &SceneConfig::default().with_kind(ChartKind::Line).with_max_points(Some(50)).with_brush_range(Some((200, 219))),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Line)
+            .with_max_points(Some(50))
+            .with_brush_range(Some((200, 219))),
     );
     assert_eq!(micro.hit_buckets.len(), 20);
     assert_eq!(micro.hit_buckets[0].label, "T200");
@@ -901,7 +949,10 @@ fn adaptive_vs_auto_vs_none_downsample_modes() {
     let auto_small = build_chart_scene_numeric(
         &[NumericSeriesRef::from_y("S", &small)],
         &hidden,
-        &SceneConfig::default().with_kind(ChartKind::Line).with_downsample_mode(DownsampleMode::Auto).with_max_points(None),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Line)
+            .with_downsample_mode(DownsampleMode::Auto)
+            .with_max_points(None),
     );
     assert_eq!(auto_small.hit_buckets.len(), 1_000);
 
@@ -909,7 +960,10 @@ fn adaptive_vs_auto_vs_none_downsample_modes() {
     let auto_large = build_chart_scene_numeric(
         &[NumericSeriesRef::from_y("L", &large)],
         &hidden,
-        &SceneConfig::default().with_kind(ChartKind::Line).with_downsample_mode(DownsampleMode::Auto).with_max_points(None),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Line)
+            .with_downsample_mode(DownsampleMode::Auto)
+            .with_max_points(None),
     );
     assert!(auto_large.hit_buckets.len() < 5_000);
     assert!(auto_large.hit_buckets.len() >= 512);
@@ -918,7 +972,10 @@ fn adaptive_vs_auto_vs_none_downsample_modes() {
     let adapt_small = build_chart_scene_numeric(
         &[NumericSeriesRef::from_y("S", &small)],
         &hidden,
-        &SceneConfig::default().with_kind(ChartKind::Line).with_downsample_mode(DownsampleMode::Adaptive).with_max_points(None),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Line)
+            .with_downsample_mode(DownsampleMode::Adaptive)
+            .with_max_points(None),
     );
     assert!(adapt_small.hit_buckets.len() <= 1_000);
     assert!(adapt_small.hit_buckets.len() >= 256);
@@ -927,7 +984,10 @@ fn adaptive_vs_auto_vs_none_downsample_modes() {
     let adapt_large = build_chart_scene_numeric(
         &[NumericSeriesRef::from_y("L", &large)],
         &hidden,
-        &SceneConfig::default().with_kind(ChartKind::Line).with_downsample_mode(DownsampleMode::Adaptive).with_max_points(None),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Line)
+            .with_downsample_mode(DownsampleMode::Adaptive)
+            .with_max_points(None),
     );
     assert!(adapt_large.hit_buckets.len() < 5_000);
     assert!(adapt_large.hit_buckets.len() >= 500);
@@ -936,7 +996,10 @@ fn adaptive_vs_auto_vs_none_downsample_modes() {
     let none_large = build_chart_scene_numeric(
         &[NumericSeriesRef::from_y("L", &large)],
         &hidden,
-        &SceneConfig::default().with_kind(ChartKind::Line).with_downsample_mode(DownsampleMode::None).with_max_points(Some(50)),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Line)
+            .with_downsample_mode(DownsampleMode::None)
+            .with_max_points(Some(50)),
     );
     assert_eq!(none_large.hit_buckets.len(), 5_000);
 }
@@ -955,7 +1018,9 @@ fn multi_series_lttb_preserves_dual_scale_spikes_and_negative_troughs() {
     let sc = build_chart_scene_numeric(
         &[s1, s2],
         &BTreeSet::new(),
-        &SceneConfig::default().with_kind(ChartKind::Line).with_max_points(Some(40)),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Line)
+            .with_max_points(Some(40)),
     );
     assert_eq!(sc.hit_buckets.len(), 40);
     let min_big = sc
@@ -991,7 +1056,9 @@ fn candlestick_brush_before_aggregation_and_close_peak_callout() {
         &[],
         &candles,
         &BTreeSet::new(),
-        &SceneConfig::default().with_kind(ChartKind::Candlestick).with_max_points(Some(20)),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Candlestick)
+            .with_max_points(Some(20)),
     );
     assert_eq!(agg.hit_buckets.len(), 20);
     assert_eq!(agg.hit_buckets[0].rows[0].raw, 100.0);
@@ -1008,7 +1075,10 @@ fn candlestick_brush_before_aggregation_and_close_peak_callout() {
         &[],
         &candles,
         &BTreeSet::new(),
-        &SceneConfig::default().with_kind(ChartKind::Candlestick).with_max_points(Some(20)).with_brush_range(Some((r_lo, r_hi))),
+        &SceneConfig::default()
+            .with_kind(ChartKind::Candlestick)
+            .with_max_points(Some(20))
+            .with_brush_range(Some((r_lo, r_hi))),
     );
     assert_eq!(zoomed.hit_buckets.len(), r_hi - r_lo + 1);
     assert_eq!(zoomed.source_range_for(0, 0), (r_lo, r_lo));

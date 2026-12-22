@@ -69,10 +69,7 @@ fn collect_series_meta(ctx: &ChartContext) -> Vec<(String, String)> {
         .iter()
         .enumerate()
         .map(|(idx, s)| {
-            let color = s
-                .color
-                .clone()
-                .unwrap_or_else(|| ctx.palette_color(idx));
+            let color = s.color.clone().unwrap_or_else(|| ctx.palette_color(idx));
             (s.name.clone(), color)
         })
         .collect()

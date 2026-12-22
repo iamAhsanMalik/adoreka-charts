@@ -9,7 +9,6 @@ dependencies = [
  "adoreka-charts-core",
  "dioxus",
  "dioxus-ssr",
- "gloo-timers",
  "js-sys",
  "wasm-bindgen",
  "web-sys",
@@ -22,6 +21,7 @@ dependencies = [
  "criterion",
  "proptest",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
