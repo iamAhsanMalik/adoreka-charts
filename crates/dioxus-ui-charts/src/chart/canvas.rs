@@ -1,6 +1,8 @@
 //! `chart::Canvas` — renders `Rc<SceneIr>` to pure SVG (universal: Web/Desktop/Mobile/SSR/Blitz)
 //! or HiDPI HTML5 Canvas2D (`wasm32`, 1 DOM node for 50K+ raw marks, zero `document::eval`)
-//! with viewBox-scaled `O(log N)` binary-search hit-testing, zero-clone `HoverState`, an isolated
+//! with reactive dark/light theme & OS color-scheme redraws (`MutationObserver` + `matchMedia`),
+//! inherited typography, full CSS `var(--*)` / `#RGB` / `#RRGGBB` / `rgb()` / `hsl()` resolution,
+//! viewBox-scaled `O(log N)` binary-search hit-testing, zero-clone `HoverState`, an isolated
 //! `ChartHoverOverlay` component so pointer moves never re-render static chart geometry,
 //! `data-part` theming hooks, a visually-hidden accessible data table fallback, and Dioxus 0.8
 //! `NamedKey` navigation.
@@ -30,29 +32,135 @@ fn next_canvas_id() -> String {
     String::new()
 }
 
+/// Resolves CSS `var(--token, fallback)` strings using computed styles on the target canvas.
 #[cfg(target_arch = "wasm32")]
-fn resolve_canvas_paint<'a>(
-    paint: &'a adoreka_charts::Paint,
-    fg_color: &'a str,
-    surface_color: &'a str,
-    candle_up: &'a str,
-    candle_down: &'a str,
-) -> Option<(&'a str, f64)> {
+fn resolve_css_color(raw: &str, style: Option<&web_sys::CssStyleDeclaration>) -> String {
+    let trimmed = raw.trim();
+    if let Some(inner) = trimmed.strip_prefix("var(").and_then(|s| s.strip_suffix(')')) {
+        let mut parts = inner.splitn(2, ',');
+        let var_name = parts.next().unwrap_or("").trim();
+        let fallback = parts.next().map(str::trim).unwrap_or("");
+        if let Some(st) = style
+            && let Ok(val) = st.get_property_value(var_name)
+        {
+            let v = val.trim();
+            if !v.is_empty() {
+                return v.to_string();
+            }
+        }
+        if !fallback.is_empty() {
+            return resolve_css_color(fallback, style);
+        }
+    }
+    trimmed.to_string()
+}
+
+/// Converts `#RGB`, `#RRGGBB`, `rgb(...)`, `rgba(...)`, `hsl(...)`, or `hsla(...)` into an
+/// alpha-modulated CSS color string for `CanvasGradient` color stops.
+#[cfg(target_arch = "wasm32")]
+fn color_with_alpha(
+    color: &str,
+    alpha: f64,
+    style: Option<&web_sys::CssStyleDeclaration>,
+) -> String {
+    let resolved = resolve_css_color(color, style);
+    let trimmed = resolved.trim();
+    let a = alpha.clamp(0.0, 1.0);
+
+    if let Some(hex) = trimmed.strip_prefix('#') {
+        if hex.len() == 6
+            && let (Ok(r), Ok(g), Ok(b)) = (
+                u8::from_str_radix(&hex[0..2], 16),
+                u8::from_str_radix(&hex[2..4], 16),
+                u8::from_str_radix(&hex[4..6], 16),
+            )
+        {
+            return format!("rgba({r}, {g}, {b}, {a:.3})");
+        }
+        if hex.len() == 3
+            && let (Ok(r), Ok(g), Ok(b)) = (
+                u8::from_str_radix(&hex[0..1], 16),
+                u8::from_str_radix(&hex[1..2], 16),
+                u8::from_str_radix(&hex[2..3], 16),
+            )
+        {
+            return format!("rgba({}, {}, {}, {a:.3})", r * 17, g * 17, b * 17);
+        }
+    }
+
+    if let Some(inner) = trimmed
+        .strip_prefix("rgb(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        return format!("rgba({inner}, {a:.3})");
+    }
+    if let Some(inner) = trimmed
+        .strip_prefix("rgba(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+        if parts.len() == 4 {
+            let base_a = parts[3].parse::<f64>().unwrap_or(1.0);
+            return format!(
+                "rgba({}, {}, {}, {:.3})",
+                parts[0],
+                parts[1],
+                parts[2],
+                (base_a * a).clamp(0.0, 1.0)
+            );
+        }
+    }
+    if let Some(inner) = trimmed
+        .strip_prefix("hsl(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        return format!("hsla({inner}, {a:.3})");
+    }
+    if let Some(inner) = trimmed
+        .strip_prefix("hsla(")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+        if parts.len() == 4 {
+            let base_a = parts[3].parse::<f64>().unwrap_or(1.0);
+            return format!(
+                "hsla({}, {}, {}, {:.3})",
+                parts[0],
+                parts[1],
+                parts[2],
+                (base_a * a).clamp(0.0, 1.0)
+            );
+        }
+    }
+
+    trimmed.to_string()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn resolve_canvas_paint(
+    paint: &adoreka_charts::Paint,
+    fg_color: &str,
+    surface_color: &str,
+    candle_up: &str,
+    candle_down: &str,
+    style: Option<&web_sys::CssStyleDeclaration>,
+) -> Option<(String, f64)> {
     use adoreka_charts::Paint;
     match paint {
         Paint::None | Paint::Gradient(_) => None,
-        Paint::Grid => Some((fg_color, 0.14)),
-        Paint::GridStrong => Some((fg_color, 0.26)),
-        Paint::Surface => Some((surface_color, 1.0)),
-        Paint::CandleUp => Some((candle_up, 1.0)),
-        Paint::CandleDown => Some((candle_down, 1.0)),
-        Paint::Color(c) => Some((c.as_str(), 1.0)),
+        Paint::Grid => Some((fg_color.to_string(), 0.14)),
+        Paint::GridStrong => Some((fg_color.to_string(), 0.26)),
+        Paint::Surface => Some((surface_color.to_string(), 1.0)),
+        Paint::CandleUp => Some((candle_up.to_string(), 1.0)),
+        Paint::CandleDown => Some((candle_down.to_string(), 1.0)),
+        Paint::Color(c) => Some((resolve_css_color(c, style), 1.0)),
     }
 }
 
 /// Pure-Rust `web-sys` HTML5 Canvas2D renderer for `SceneIr` (zero `document::eval`).
-/// Supports HiDPI `devicePixelRatio` scaling, CSS variable resolution, `CanvasGradient` area
-/// fills, `Path2d` vector curves, circles, dashed gridlines, and crisp axis/value labels.
+/// Supports HiDPI `devicePixelRatio` scaling, inherited CSS typography, full CSS variable
+/// resolution, `CanvasGradient` area fills, `Path2d` vector curves, circles, dashed gridlines,
+/// and crisp axis/value labels.
 #[cfg(target_arch = "wasm32")]
 fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
     use adoreka_charts::{Paint, TextAlign};
@@ -92,42 +200,26 @@ fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
     let _ = ctx.set_transform(dpr, 0.0, 0.0, dpr, 0.0, 0.0);
     ctx.clear_rect(0.0, 0.0, scene.width, scene.height);
 
-    // Resolve inherited text color and optional CSS theme tokens
-    let (fg_color, surface_color, candle_up, candle_down) = window
-        .get_computed_style(&canvas)
-        .ok()
-        .flatten()
-        .map(|st| {
-            let fg = st
-                .get_property_value("color")
-                .ok()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| "#e4e4e7".to_string());
-            let surf = st
-                .get_property_value("--dx-chart-surface")
-                .ok()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| "#09090b".to_string());
-            let up = st
-                .get_property_value("--dx-chart-candle-up")
-                .ok()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| "#22c55e".to_string());
-            let down = st
-                .get_property_value("--dx-chart-candle-down")
-                .ok()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| "#f43f5e".to_string());
-            (fg, surf, up, down)
-        })
-        .unwrap_or_else(|| {
-            (
-                "#e4e4e7".to_string(),
-                "#09090b".to_string(),
-                "#22c55e".to_string(),
-                "#f43f5e".to_string(),
-            )
-        });
+    let computed = window.get_computed_style(&canvas).ok().flatten();
+    let st_ref = computed.as_ref();
+
+    let read_prop = |name: &str, default: &str| -> String {
+        st_ref
+            .and_then(|st| st.get_property_value(name).ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| default.to_string())
+    };
+
+    let fg_color = read_prop("color", "#e4e4e7");
+    let font_family = read_prop("font-family", "system-ui, sans-serif");
+    let surface_color = read_prop("--dx-chart-surface", "#09090b");
+    let candle_up = read_prop("--dx-chart-candle-up", "#22c55e");
+    let candle_down = read_prop("--dx-chart-candle-down", "#f43f5e");
+
+    let kpi_font = format!("700 24px {font_family}");
+    let val_font = format!("600 11px {font_family}");
+    let axis_font = format!("500 10.5px {font_family}");
 
     let mut gradients: HashMap<&str, web_sys::CanvasGradient> =
         HashMap::with_capacity(scene.gradients.len());
@@ -135,8 +227,8 @@ fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
     let grad_bot = (scene.plot_box.y + scene.plot_box.h).max(grad_top + 1.0);
     for g in &scene.gradients {
         let cg = ctx.create_linear_gradient(0.0, grad_top, 0.0, grad_bot);
-        let top_col = hex_with_alpha(&g.color, g.top_opacity);
-        let bot_col = hex_with_alpha(&g.color, g.bot_opacity);
+        let top_col = color_with_alpha(&g.color, g.top_opacity, st_ref);
+        let bot_col = color_with_alpha(&g.color, g.bot_opacity, st_ref);
         let _ = cg.add_color_stop(0.0, &top_col);
         let _ = cg.add_color_stop(1.0, &bot_col);
         gradients.insert(g.id.as_str(), cg);
@@ -163,9 +255,10 @@ fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
                     &surface_color,
                     &candle_up,
                     &candle_down,
+                    st_ref,
                 ) {
                     ctx.set_global_alpha(alpha);
-                    ctx.set_stroke_style_str(col);
+                    ctx.set_stroke_style_str(&col);
                     ctx.set_line_width(*stroke_width);
                     let _ = ctx.set_line_dash(if *dashed { &dash_on } else { &dash_off });
                     ctx.begin_path();
@@ -203,9 +296,10 @@ fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
                             &surface_color,
                             &candle_up,
                             &candle_down,
+                            st_ref,
                         ) {
                             ctx.set_global_alpha(alpha * *fill_opacity);
-                            ctx.set_fill_style_str(col);
+                            ctx.set_fill_style_str(&col);
                             ctx.fill_with_path_2d(&path);
                         }
                     }
@@ -217,10 +311,11 @@ fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
                         &surface_color,
                         &candle_up,
                         &candle_down,
+                        st_ref,
                     )
                 {
                     ctx.set_global_alpha(alpha);
-                    ctx.set_stroke_style_str(col);
+                    ctx.set_stroke_style_str(&col);
                     ctx.set_line_width(*stroke_width);
                     let _ = ctx.set_line_dash(&dash_off);
                     ctx.stroke_with_path(&path);
@@ -237,11 +332,16 @@ fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
             } => {
                 ctx.begin_path();
                 let _ = ctx.arc(*cx, *cy, *r, 0.0, std::f64::consts::TAU);
-                if let Some((col, alpha)) =
-                    resolve_canvas_paint(fill, &fg_color, &surface_color, &candle_up, &candle_down)
-                {
+                if let Some((col, alpha)) = resolve_canvas_paint(
+                    fill,
+                    &fg_color,
+                    &surface_color,
+                    &candle_up,
+                    &candle_down,
+                    st_ref,
+                ) {
                     ctx.set_global_alpha(alpha * *fill_opacity);
-                    ctx.set_fill_style_str(col);
+                    ctx.set_fill_style_str(&col);
                     ctx.fill();
                 }
                 if *stroke_width > 0.0
@@ -251,10 +351,11 @@ fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
                         &surface_color,
                         &candle_up,
                         &candle_down,
+                        st_ref,
                     )
                 {
                     ctx.set_global_alpha(alpha);
-                    ctx.set_stroke_style_str(col);
+                    ctx.set_stroke_style_str(&col);
                     ctx.set_line_width(*stroke_width);
                     let _ = ctx.set_line_dash(&dash_off);
                     ctx.stroke();
@@ -268,9 +369,9 @@ fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
                 kind,
             } => {
                 let (alpha, font) = match kind {
-                    TextKind::Kpi => (1.0, "700 24px system-ui, sans-serif"),
-                    TextKind::Value => (0.92, "600 11px system-ui, sans-serif"),
-                    TextKind::Axis => (0.68, "500 10.5px system-ui, sans-serif"),
+                    TextKind::Kpi => (1.0, kpi_font.as_str()),
+                    TextKind::Value => (0.92, val_font.as_str()),
+                    TextKind::Axis => (0.68, axis_font.as_str()),
                 };
                 ctx.set_global_alpha(alpha);
                 ctx.set_fill_style_str(&fg_color);
@@ -288,24 +389,29 @@ fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn hex_with_alpha(color: &str, alpha: f64) -> String {
-    let trimmed = color.trim();
-    if let Some(hex) = trimmed.strip_prefix('#')
-        && hex.len() == 6
-        && let (Ok(r), Ok(g), Ok(b)) = (
-            u8::from_str_radix(&hex[0..2], 16),
-            u8::from_str_radix(&hex[2..4], 16),
-            u8::from_str_radix(&hex[4..6], 16),
-        )
-    {
-        return format!("rgba({r}, {g}, {b}, {:.3})", alpha.clamp(0.0, 1.0));
+struct ThemeObserverGuard {
+    observer: Option<web_sys::MutationObserver>,
+    _mut_cb: Option<wasm_bindgen::closure::Closure<dyn FnMut(js_sys::Array)>>,
+    mql: Option<web_sys::MediaQueryList>,
+    mql_cb: Option<wasm_bindgen::closure::Closure<dyn FnMut()>>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Drop for ThemeObserverGuard {
+    fn drop(&mut self) {
+        if let Some(obs) = self.observer.take() {
+            obs.disconnect();
+        }
+        if let (Some(mql), Some(cb)) = (self.mql.take(), self.mql_cb.take()) {
+            use wasm_bindgen::JsCast;
+            let _ = mql.remove_event_listener_with_callback("change", cb.as_ref().unchecked_ref());
+        }
     }
-    trimmed.to_string()
 }
 
 /// Headless chart surface supporting both pure SVG and HiDPI HTML5 Canvas2D (`wasm32`)
-/// with an isolated hover overlay, `data-part` styling hooks, keyboard navigation, and
-/// screen-reader data table fallback.
+/// with reactive dark/light theme redraws, an isolated hover overlay, `data-part` styling hooks,
+/// keyboard navigation, and screen-reader data table fallback.
 #[component]
 pub fn Canvas(
     #[props(default)] class: String,
@@ -320,8 +426,64 @@ pub fn Canvas(
 
     #[cfg(target_arch = "wasm32")]
     {
+        let mut theme_tick = use_signal(|| 0u32);
+        let _theme_guard = use_hook(move || {
+            use wasm_bindgen::JsCast;
+            let mut observer = None;
+            let mut mut_cb = None;
+            let mut mql_out = None;
+            let mut mql_cb_out = None;
+
+            if let Some(window) = web_sys::window() {
+                if let Some(doc) = window.document()
+                    && let Some(root_el) = doc.document_element()
+                {
+                    let cb = wasm_bindgen::closure::Closure::<dyn FnMut(js_sys::Array)>::new(
+                        move |_records: js_sys::Array| {
+                            let next = theme_tick.peek().wrapping_add(1);
+                            theme_tick.set(next);
+                        },
+                    );
+                    if let Ok(obs) =
+                        web_sys::MutationObserver::new(cb.as_ref().unchecked_ref())
+                    {
+                        let opts = web_sys::MutationObserverInit::new();
+                        opts.set_attributes(true);
+                        let filter = js_sys::Array::of3(
+                            &"data-theme".into(),
+                            &"class".into(),
+                            &"style".into(),
+                        );
+                        opts.set_attribute_filter(&filter);
+                        let _ = obs.observe_with_options(&root_el, &opts);
+                        observer = Some(obs);
+                        mut_cb = Some(cb);
+                    }
+                }
+
+                if let Ok(Some(mql)) = window.match_media("(prefers-color-scheme: dark)") {
+                    let cb = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
+                        let next = theme_tick.peek().wrapping_add(1);
+                        theme_tick.set(next);
+                    });
+                    let _ = mql
+                        .add_event_listener_with_callback("change", cb.as_ref().unchecked_ref());
+                    mql_out = Some(mql);
+                    mql_cb_out = Some(cb);
+                }
+            }
+
+            ThemeObserverGuard {
+                observer,
+                _mut_cb: mut_cb,
+                mql: mql_out,
+                mql_cb: mql_cb_out,
+            }
+        });
+
         let cid = canvas_id;
         use_effect(move || {
+            let _tick = *theme_tick.read();
             if ctx.active_renderer() == "canvas" {
                 let sc = Rc::clone(&ctx.scene.read());
                 let id = cid.read().clone();
