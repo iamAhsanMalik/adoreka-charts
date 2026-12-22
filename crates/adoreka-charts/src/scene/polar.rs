@@ -1,14 +1,22 @@
-//! Polar chart scene builders: Pie, Donut, Radar, and RadialBar.
+//! Polar chart scene builders: Pie, Donut, Radar, and RadialBar (with custom `y_formatter`).
 
 use std::sync::Arc;
 
-use crate::data::{ChartKind, format_number};
+use crate::data::ChartKind;
 use crate::math::{donut_arc_path, push_f64_2};
 
 use super::{
     HitBucket, HitMode, Paint, PlotBox, SceneConfig, SceneIr, SceneOp, SceneStats, TextAlign,
-    TextKind, TooltipRow, VisibleSeries, empty_scene, palette_color,
+    TextKind, TooltipRow, VisibleSeries, empty_scene, format_compact_number, palette_color,
 };
+
+#[inline]
+fn fmt_val(cfg: &SceneConfig, v: f64) -> String {
+    match &cfg.y_formatter {
+        Some(f) => f.format(v),
+        None => format_compact_number(v),
+    }
+}
 
 pub(crate) fn build_pie_donut_scene(
     visible: &[VisibleSeries<'_>],
@@ -60,11 +68,7 @@ pub(crate) fn build_pie_donut_scene(
                 name: Arc::from(p.label.as_str()),
                 color: col_arc,
                 raw: v,
-                value: Some(format!(
-                    "{} ({:.1}%)",
-                    format_number(v),
-                    (v / total) * 100.0
-                )),
+                value: Some(format!("{} ({:.1}%)", fmt_val(cfg, v), (v / total) * 100.0)),
                 px: None,
                 py: None,
             }],
@@ -105,10 +109,17 @@ pub(crate) fn build_pie_donut_scene(
         hit_buckets,
         hit_mode: HitMode::PolarSlice,
         stats: SceneStats::default(),
+        formatter: cfg.y_formatter.clone(),
+        clip_marks: false,
     }
 }
 
-pub(crate) fn build_radar_scene(visible: &[VisibleSeries<'_>], w: f64, h: f64) -> SceneIr {
+pub(crate) fn build_radar_scene(
+    visible: &[VisibleSeries<'_>],
+    w: f64,
+    h: f64,
+    cfg: &SceneConfig,
+) -> SceneIr {
     let axes: Vec<&str> = visible
         .iter()
         .find(|(_, _, pts)| !pts.is_empty())
@@ -183,7 +194,7 @@ pub(crate) fn build_radar_scene(visible: &[VisibleSeries<'_>], w: f64, h: f64) -
                 name: Arc::clone(name),
                 color: Arc::clone(color),
                 raw: val,
-                value: None,
+                value: cfg.y_formatter.as_ref().map(|f| f.format(val)),
                 px: None,
                 py: None,
             });
@@ -235,6 +246,8 @@ pub(crate) fn build_radar_scene(visible: &[VisibleSeries<'_>], w: f64, h: f64) -
         hit_buckets,
         hit_mode: HitMode::PolarRadar,
         stats: SceneStats::default(),
+        formatter: cfg.y_formatter.clone(),
+        clip_marks: false,
     }
 }
 
@@ -317,7 +330,7 @@ pub(crate) fn build_radial_bar_scene(
             end_deg: Some(start_base + sweep),
             rows: vec![TooltipRow {
                 name: Arc::clone(s_name),
-                value: None,
+                value: cfg.y_formatter.as_ref().map(|f| f.format(v)),
                 raw: v,
                 color: col_arc,
                 px: Some(px),
@@ -359,5 +372,7 @@ pub(crate) fn build_radial_bar_scene(
         hit_buckets,
         hit_mode: HitMode::PolarRing,
         stats: SceneStats::default(),
+        formatter: cfg.y_formatter.clone(),
+        clip_marks: false,
     }
 }

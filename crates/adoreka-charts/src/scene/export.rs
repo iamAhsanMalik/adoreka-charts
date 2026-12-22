@@ -38,8 +38,15 @@ pub fn to_svg_string(scene: &SceneIr) -> String {
         scene.width, scene.height, scene.width, scene.height
     );
 
-    if !scene.gradients.is_empty() {
+    if !scene.gradients.is_empty() || scene.clip_marks {
         out.push_str("<defs>");
+        if scene.clip_marks {
+            let _ = write!(
+                out,
+                "<clipPath id=\"dx-plot-clip\"><rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"/></clipPath>",
+                scene.plot_box.x, scene.plot_box.y, scene.plot_box.w, scene.plot_box.h
+            );
+        }
         for g in &scene.gradients {
             let _ = write!(
                 out,
@@ -55,6 +62,11 @@ pub fn to_svg_string(scene: &SceneIr) -> String {
     }
 
     for op in &scene.ops {
+        let clip_attr = if scene.clip_marks && op.is_clipped_mark() {
+            " clip-path=\"url(#dx-plot-clip)\""
+        } else {
+            ""
+        };
         match op {
             SceneOp::Line {
                 x1,
@@ -72,7 +84,7 @@ pub fn to_svg_string(scene: &SceneIr) -> String {
                 };
                 let _ = write!(
                     out,
-                    "<line x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\" stroke=\"{}\" stroke-opacity=\"{}\" stroke-width=\"{stroke_width}\"{dash}/>",
+                    "<line x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\" stroke=\"{}\" stroke-opacity=\"{}\" stroke-width=\"{stroke_width}\"{dash}{clip_attr}/>",
                     escape_xml(&stroke.as_svg()),
                     stroke.stroke_opacity()
                 );
@@ -86,7 +98,7 @@ pub fn to_svg_string(scene: &SceneIr) -> String {
             } => {
                 let _ = write!(
                     out,
-                    "<path d=\"{}\" fill=\"{}\" fill-opacity=\"{fill_opacity}\" stroke=\"{}\" stroke-width=\"{stroke_width}\"/>",
+                    "<path d=\"{}\" fill=\"{}\" fill-opacity=\"{fill_opacity}\" stroke=\"{}\" stroke-width=\"{stroke_width}\"{clip_attr}/>",
                     escape_xml(d),
                     escape_xml(&fill.as_svg()),
                     escape_xml(&stroke.as_svg())
@@ -103,7 +115,7 @@ pub fn to_svg_string(scene: &SceneIr) -> String {
             } => {
                 let _ = write!(
                     out,
-                    "<circle cx=\"{cx}\" cy=\"{cy}\" r=\"{r}\" fill=\"{}\" fill-opacity=\"{fill_opacity}\" stroke=\"{}\" stroke-width=\"{stroke_width}\"/>",
+                    "<circle cx=\"{cx}\" cy=\"{cy}\" r=\"{r}\" fill=\"{}\" fill-opacity=\"{fill_opacity}\" stroke=\"{}\" stroke-width=\"{stroke_width}\"{clip_attr}/>",
                     escape_xml(&fill.as_svg()),
                     escape_xml(&stroke.as_svg())
                 );
@@ -165,7 +177,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use crate::data::{ChartSeries, DataPoint};
-    use crate::scene::{SceneConfig, build_chart_scene};
+    use crate::scene::{ScaleDomain, SceneConfig, build_chart_scene};
 
     use super::*;
 
@@ -184,11 +196,17 @@ mod tests {
                 vec![DataPoint::new("Q1", 80.0), DataPoint::new("Q2 & Q3", 110.0)],
             ),
         ];
-        let scene = build_chart_scene(&series, &[], &BTreeSet::new(), &SceneConfig::default());
+        let cfg = SceneConfig {
+            y_domain: ScaleDomain::fixed(50.0, 200.0),
+            ..SceneConfig::default()
+        };
+        let scene = build_chart_scene(&series, &[], &BTreeSet::new(), &cfg);
 
         let svg = to_svg_string(&scene);
         assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""));
         assert!(svg.ends_with("</svg>"));
+        assert!(svg.contains("<clipPath id=\"dx-plot-clip\">"));
+        assert!(svg.contains("clip-path=\"url(#dx-plot-clip)\""));
         assert!(svg.contains("Q2 &amp; Q3"));
         assert!(!svg.contains("NaN"));
 
