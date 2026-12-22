@@ -74,12 +74,12 @@ impl CurveKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum RendererMode {
-    /// Automatically selects the active backend (currently SVG).
+    /// Automatically selects SVG below `canvas_threshold` and HTML5 Canvas2D above on `wasm32`.
     #[default]
     Auto,
     /// Pure inline SVG (works across Web, Desktop, Mobile, Blitz Native & SSR).
     Svg,
-    /// Reserved for a future Canvas2D backend; currently renders via SVG.
+    /// HiDPI HTML5 `<canvas>` 2D on `wasm32` (falls back to SVG on Desktop/SSR/Blitz).
     Canvas,
 }
 
@@ -125,6 +125,15 @@ impl TooltipIndicator {
     }
 }
 
+/// Vertical axis assignment for dual Y-axis Cartesian charts (`Left` primary or `Right` secondary).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum YAxisSide {
+    #[default]
+    Left,
+    Right,
+}
+
 /// Single labeled numeric data point.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -149,13 +158,15 @@ impl DataPoint {
     }
 }
 
-/// Named data series.
+/// Named data series (assignable to the primary `Left` or secondary `Right` Y-axis).
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct ChartSeries {
     pub name: String,
     pub points: Vec<DataPoint>,
     pub color: Option<String>,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub y_axis: YAxisSide,
 }
 
 impl ChartSeries {
@@ -164,11 +175,18 @@ impl ChartSeries {
             name: name.into(),
             points,
             color: None,
+            y_axis: YAxisSide::Left,
         }
     }
 
     pub fn with_color(mut self, color: impl Into<String>) -> Self {
         self.color = Some(color.into());
+        self
+    }
+
+    /// Assigns this series to the primary (`Left`) or secondary (`Right`) Y-axis.
+    pub fn with_y_axis(mut self, side: YAxisSide) -> Self {
+        self.y_axis = side;
         self
     }
 }
@@ -205,11 +223,7 @@ pub fn format_number(val: f64) -> String {
         format!("{rounded}")
     } else if abs < 0.1 {
         let s = format!("{val:.3}");
-        if s == "-0.000" {
-            "0.000".to_string()
-        } else {
-            s
-        }
+        if s == "-0.000" { "0.000".to_string() } else { s }
     } else {
         let s = format!("{val:.1}");
         if s == "-0.0" { "0.0".to_string() } else { s }
