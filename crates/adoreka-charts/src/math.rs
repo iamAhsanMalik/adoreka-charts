@@ -529,11 +529,7 @@ mod tests {
                         let y: f64 = nums.next().unwrap().parse().unwrap();
                         (x, y)
                     });
-                    [
-                        pairs.next().unwrap(),
-                        pairs.next().unwrap(),
-                        pairs.next().unwrap(),
-                    ]
+                    [pairs.next().unwrap(), pairs.next().unwrap(), pairs.next().unwrap()]
                 })
                 .collect()
         };
