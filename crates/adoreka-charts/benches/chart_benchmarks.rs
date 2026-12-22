@@ -171,7 +171,10 @@ fn bench_world_map_projection(c: &mut Criterion) {
     }];
 
     let mut group = c.benchmark_group("world_map_177_countries");
-    for &(label, proj) in &[("flat", MapProjection::Flat), ("globe", MapProjection::Globe)] {
+    for &(label, proj) in &[
+        ("flat", MapProjection::Flat),
+        ("globe", MapProjection::Globe),
+    ] {
         let cam = MapCamera::default();
         group.bench_function(label, |b| {
             b.iter(|| {

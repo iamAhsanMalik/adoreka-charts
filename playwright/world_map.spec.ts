@@ -17,11 +17,15 @@ test.describe("WorldMap Headless Primitives (177 Natural Earth Countries)", () =
     const count = await countryPaths.count();
     expect(count).toBeGreaterThanOrEqual(170);
 
-    // Click a real country polygon and verify selection state updates
-    const malaysia = map.locator('[data-world-map-land] path[data-country="Malaysia"]');
-    await expect(malaysia).toBeVisible();
-    await malaysia.click({ force: true });
-    await expect(malaysia).toHaveAttribute("data-selected", "true");
+    await expect(
+      map.locator('[data-world-map-land] path[data-country="Malaysia"]')
+    ).toBeVisible();
+
+    // Click a single-ring mainland country (Brazil) so its bbox center hits the SVG path directly
+    const brazil = map.locator('[data-world-map-land] path[data-country="Brazil"]');
+    await expect(brazil).toBeVisible();
+    await brazil.click();
+    await expect(brazil).toHaveAttribute("data-selected", "true");
 
     for (const code of ["MY", "PK", "IN", "US"]) {
       await expect(map.locator(`[data-world-map-callout="${code}"]`)).toBeVisible();

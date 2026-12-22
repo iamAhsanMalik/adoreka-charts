@@ -271,7 +271,8 @@ pub fn project_point(
             let dlam = lam - lam0;
             let cos_c = phi0.sin() * phi.sin() + phi0.cos() * phi.cos() * dlam.cos();
             let x = width * 0.5 + r * phi.cos() * dlam.sin();
-            let y = height * 0.5 - r * (phi0.cos() * phi.sin() - phi0.sin() * phi.cos() * dlam.cos());
+            let y =
+                height * 0.5 - r * (phi0.cos() * phi.sin() - phi0.sin() * phi.cos() * dlam.cos());
             ProjectedPoint {
                 x,
                 y,
@@ -284,7 +285,13 @@ pub fn project_point(
 /// Converts `(lon, lat)` into camera-relative 3D orthographic coordinates `(rx, ry, rz)` where
 /// `rz >= 0` is the front hemisphere, `rx` points right, and `ry` points up on the unit sphere.
 #[inline]
-fn globe_cam_xyz(lon_deg: f64, lat_deg: f64, lam0: f64, sin_p0: f64, cos_p0: f64) -> (f64, f64, f64) {
+fn globe_cam_xyz(
+    lon_deg: f64,
+    lat_deg: f64,
+    lam0: f64,
+    sin_p0: f64,
+    cos_p0: f64,
+) -> (f64, f64, f64) {
     let lam = lon_deg.to_radians();
     let phi = lat_deg.clamp(-90.0, 90.0).to_radians();
     let dlam = lam - lam0;
@@ -778,7 +785,13 @@ pub fn build_world_map_scene(
         if !route.from.is_valid() || !route.to.is_valid() {
             continue;
         }
-        let arc = great_circle_arc(route.from.lon, route.from.lat, route.to.lon, route.to.lat, 36);
+        let arc = great_circle_arc(
+            route.from.lon,
+            route.from.lat,
+            route.to.lon,
+            route.to.lat,
+            36,
+        );
         let d = project_polyline_path(&arc, projection, cam, w, h);
         if d.is_empty() {
             continue;
@@ -786,7 +799,8 @@ pub fn build_world_map_scene(
         let start = project_point(route.from.lon, route.from.lat, projection, cam, w, h);
         let end = project_point(route.to.lon, route.to.lat, projection, cam, w, h);
         let dist = distance_km(route.from.lon, route.from.lat, route.to.lon, route.to.lat);
-        let bearing = initial_bearing_deg(route.from.lon, route.from.lat, route.to.lon, route.to.lat);
+        let bearing =
+            initial_bearing_deg(route.from.lon, route.from.lat, route.to.lon, route.to.lat);
         let default_color = match route.mode {
             RouteMode::Sea => "#38bdf8",
             RouteMode::Air => "#818cf8",
