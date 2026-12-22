@@ -94,6 +94,6 @@ fn GlobalMap() -> Element {
 
 ## Release Note (Alpha) & MSRV
 
-- **MSRV:** Rust `1.88` (Edition 2024, let chains).
+- **MSRV:** Rust `1.96.1` (required by `dioxus = "=0.8.0-alpha.4"`; Edition 2024, verified in CI).
 - This workspace currently targets `dioxus = "=0.8.0-alpha.4"` with workspace `[patch.crates-io]` pins in `Cargo.toml` until Dioxus 0.8 publishes a stable crates.io release.
 - See [`CHANGELOG.md`](CHANGELOG.md) for release history and [`SECURITY.md`](SECURITY.md) for vulnerability reporting.
