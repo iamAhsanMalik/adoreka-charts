@@ -1,6 +1,6 @@
 //! `chart::Tooltip` — headless rich analytics tooltip (`Cursor | Pinned | Inline | Off`)
 //! with automatic Rank/Peak badge, % vs previous, % share, persistent ARIA live region,
-//! zero-clone bucket lookup, and SyncGroup support.
+//! zero-clone bucket lookup, lazy value formatting, and SyncGroup support.
 
 use adoreka_charts::{HitMode, TooltipMode, compute_tooltip_analytics, format_number};
 use dioxus::prelude::*;
@@ -43,7 +43,7 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
                         span { key: "ir-{i}", "data-tooltip-row": "",
                             span { "data-tooltip-swatch": "", "aria-hidden": "true", style: "background:{r.color}" }
                             span { "{r.name}: " }
-                            strong { "{r.value}" }
+                            strong { "{r.display_value()}" }
                         }
                     }
                 } else {
@@ -53,7 +53,6 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
         };
     }
 
-    // For Cursor mode, ignore synced hover from sibling charts (client_x/y belong to the sibling)
     let active_pair = match hover {
         Some(h) if !(mode == TooltipMode::Cursor && h.is_synced) => {
             scene.hit_buckets.get(h.bucket_idx).map(|bucket| {
@@ -65,7 +64,6 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
     };
 
     let Some((h, bucket, meta)) = active_pair else {
-        // Keep persistent empty live region mounted so screen readers reliably announce first focus
         return rsx! {
             div {
                 role: "status",
@@ -132,7 +130,7 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
                             span { "data-tooltip-swatch": "", "aria-hidden": "true", style: "background:{r.color}" }
                             "{r.name}"
                         }
-                        span { "data-tooltip-value": "", "{r.value}" }
+                        span { "data-tooltip-value": "", "{r.display_value()}" }
                     }
                 }
             }

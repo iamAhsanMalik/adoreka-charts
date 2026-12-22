@@ -1,5 +1,5 @@
 //! Unified Scene Intermediate Representation (`SceneIr`), typed [`Paint`] tokens,
-//! `O(log N)` hit-testing, rich tooltip analytics, and idle peak callout geometry.
+//! `O(log N)` hit-testing, precomputed `O(log N)` tooltip analytics, and idle peak callout geometry.
 
 mod analytics;
 mod candlestick;
@@ -8,12 +8,15 @@ mod polar;
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 pub use analytics::{
     compute_peak_callout, compute_tooltip_analytics, hit_test_scene, hit_test_scene_index,
 };
 
-use crate::data::{Candle, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE, DataPoint};
+use crate::data::{
+    Candle, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE, DataPoint, format_number,
+};
 use crate::math::lttb_downsample;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -145,14 +148,27 @@ pub enum SceneOp {
     },
 }
 
+/// Compact tooltip row sharing series `name` and `color` via `Arc<str>` (zero per-point String
+/// clones) and formatting numeric values lazily on hover unless a custom `value` is provided.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TooltipRow {
-    pub name: String,
-    pub color: String,
+    pub name: Arc<str>,
+    pub color: Arc<str>,
     pub raw: f64,
-    pub value: String,
+    pub value: Option<String>,
     pub px: Option<f64>,
     pub py: Option<f64>,
+}
+
+impl TooltipRow {
+    /// Returns the formatted display string, formatting `self.raw` lazily on demand.
+    #[inline]
+    pub fn display_value(&self) -> Cow<'_, str> {
+        match &self.value {
+            Some(s) => Cow::Borrowed(s.as_str()),
+            None => Cow::Owned(format_number(self.raw)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -166,6 +182,16 @@ pub struct HitBucket {
     pub start_deg: Option<f64>,
     pub end_deg: Option<f64>,
     pub rows: Vec<TooltipRow>,
+}
+
+/// Precomputed summary statistics attached to [`SceneIr`] so [`compute_tooltip_analytics`]
+/// runs in `O(log N)` time with zero heap allocations on every pointer hover.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SceneStats {
+    pub sum_abs: f64,
+    pub sum_signed: f64,
+    pub bucket_totals: Vec<f64>,
+    pub sorted_desc_totals: Vec<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -187,6 +213,37 @@ pub struct SceneIr {
     pub gradients: Vec<LinearGradientDef>,
     pub hit_buckets: Vec<HitBucket>,
     pub hit_mode: HitMode,
+    pub stats: SceneStats,
+}
+
+impl SceneIr {
+    /// Populates [`SceneStats`] in one pass + unstable sort so hover analytics are `O(log N)`.
+    pub(crate) fn finalize_stats(mut self) -> Self {
+        let n = self.hit_buckets.len();
+        let mut bucket_totals = Vec::with_capacity(n);
+        let mut sum_abs = 0.0_f64;
+        let mut sum_signed = 0.0_f64;
+        for b in &self.hit_buckets {
+            let mut t = 0.0_f64;
+            for r in &b.rows {
+                if r.raw.is_finite() {
+                    t += r.raw;
+                }
+            }
+            bucket_totals.push(t);
+            sum_abs += t.abs();
+            sum_signed += t;
+        }
+        let mut sorted_desc_totals = bucket_totals.clone();
+        sorted_desc_totals.sort_unstable_by(|a, b| b.total_cmp(a));
+        self.stats = SceneStats {
+            sum_abs,
+            sum_signed,
+            bucket_totals,
+            sorted_desc_totals,
+        };
+        self
+    }
 }
 
 /// Configuration passed into [`build_chart_scene`].
@@ -258,7 +315,7 @@ pub struct PeakCallout {
     pub color: String,
 }
 
-pub(crate) type VisibleSeries<'a> = (&'a str, String, Cow<'a, [DataPoint]>);
+pub(crate) type VisibleSeries<'a> = (Arc<str>, Arc<str>, Cow<'a, [DataPoint]>);
 
 pub(crate) fn palette_color(palette: &[String], idx: usize) -> String {
     if palette.is_empty() {
@@ -282,12 +339,13 @@ pub(crate) fn empty_scene(w: f64, h: f64, hit_mode: HitMode) -> SceneIr {
         gradients: Vec::new(),
         hit_buckets: Vec::new(),
         hit_mode,
+        stats: SceneStats::default(),
     }
 }
 
 /// Compiles chart data and options into a renderer-agnostic [`SceneIr`].
 /// Borrows input series slices via `Cow::Borrowed` when LTTB downsampling is not triggered,
-/// avoiding unnecessary `Vec<DataPoint>` and `String` clones.
+/// shares series `name`/`color` via `Arc<str>`, and precomputes `SceneStats` for `O(log N)` hover.
 pub fn build_chart_scene(
     series: &[ChartSeries],
     candles: &[Candle],
@@ -298,7 +356,7 @@ pub fn build_chart_scene(
     let h = cfg.height.max(60.0);
 
     if cfg.kind == ChartKind::Candlestick {
-        return candlestick::build_candlestick_scene(candles, w, h, cfg);
+        return candlestick::build_candlestick_scene(candles, w, h, cfg).finalize_stats();
     }
 
     let visible: Vec<VisibleSeries<'_>> = series
@@ -306,28 +364,29 @@ pub fn build_chart_scene(
         .enumerate()
         .filter(|(_, s)| !hidden_series.contains(&s.name))
         .map(|(idx, s)| {
-            let color = s
-                .color
-                .clone()
-                .unwrap_or_else(|| palette_color(&cfg.palette, idx));
+            let color: Arc<str> = match &s.color {
+                Some(c) => Arc::from(c.as_str()),
+                None => Arc::from(palette_color(&cfg.palette, idx)),
+            };
             let pts = match cfg.max_points {
                 Some(cap) if cap >= 3 && s.points.len() > cap => {
                     Cow::Owned(lttb_downsample(&s.points, cap))
                 }
                 _ => Cow::Borrowed(s.points.as_slice()),
             };
-            (s.name.as_str(), color, pts)
+            (Arc::from(s.name.as_str()), color, pts)
         })
         .collect();
 
-    match cfg.kind {
+    let scene = match cfg.kind {
         ChartKind::Pie | ChartKind::Donut => polar::build_pie_donut_scene(&visible, w, h, cfg),
         ChartKind::HorizontalBar => cartesian::build_horizontal_bar_scene(&visible, w, h, cfg),
         ChartKind::Radar => polar::build_radar_scene(&visible, w, h),
         ChartKind::RadialBar => polar::build_radial_bar_scene(&visible, w, h, cfg),
         ChartKind::Candlestick => unreachable!(),
         _ => cartesian::build_cartesian_scene(&visible, w, h, cfg),
-    }
+    };
+    scene.finalize_stats()
 }
 
 #[cfg(test)]

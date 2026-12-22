@@ -1,11 +1,13 @@
 //! Polar chart scene builders: Pie, Donut, Radar, and RadialBar.
 
+use std::sync::Arc;
+
 use crate::data::{ChartKind, format_number};
 use crate::math::{donut_arc_path, push_f64_2};
 
 use super::{
-    HitBucket, HitMode, Paint, PlotBox, SceneConfig, SceneIr, SceneOp, TextAlign, TextKind,
-    TooltipRow, VisibleSeries, empty_scene, palette_color,
+    HitBucket, HitMode, Paint, PlotBox, SceneConfig, SceneIr, SceneOp, SceneStats, TextAlign,
+    TextKind, TooltipRow, VisibleSeries, empty_scene, palette_color,
 };
 
 pub(crate) fn build_pie_donut_scene(
@@ -37,9 +39,10 @@ pub(crate) fn build_pie_donut_scene(
             .color
             .clone()
             .unwrap_or_else(|| palette_color(&cfg.palette, i));
+        let col_arc: Arc<str> = Arc::from(color.as_str());
         ops.push(SceneOp::Path {
             d: donut_arc_path(cx, cy, in_r, out_r, angle + 90.0, angle + sweep + 90.0),
-            fill: Paint::Color(color.clone()),
+            fill: Paint::Color(color),
             fill_opacity: 1.0,
             stroke: Paint::Surface,
             stroke_width: 2.0,
@@ -54,10 +57,10 @@ pub(crate) fn build_pie_donut_scene(
             start_deg: Some(angle),
             end_deg: Some(angle + sweep),
             rows: vec![TooltipRow {
-                name: p.label.clone(),
-                color,
+                name: Arc::from(p.label.as_str()),
+                color: col_arc,
                 raw: v,
-                value: format!("{} ({:.1}%)", format_number(v), (v / total) * 100.0),
+                value: Some(format!("{} ({:.1}%)", format_number(v), (v / total) * 100.0)),
                 px: None,
                 py: None,
             }],
@@ -97,6 +100,7 @@ pub(crate) fn build_pie_donut_scene(
         gradients: Vec::new(),
         hit_buckets,
         hit_mode: HitMode::PolarSlice,
+        stats: SceneStats::default(),
     }
 }
 
@@ -172,10 +176,10 @@ pub(crate) fn build_radar_scene(visible: &[VisibleSeries<'_>], w: f64, h: f64) -
         for (name, color, pts) in visible {
             let val = pts.get(i).map(|p| p.value).unwrap_or(0.0);
             rows.push(TooltipRow {
-                name: (*name).to_string(),
-                color: color.clone(),
+                name: Arc::clone(name),
+                color: Arc::clone(color),
                 raw: val,
-                value: format_number(val),
+                value: None,
                 px: None,
                 py: None,
             });
@@ -206,9 +210,9 @@ pub(crate) fn build_radar_scene(visible: &[VisibleSeries<'_>], w: f64, h: f64) -
         poly.push_str(" Z");
         ops.push(SceneOp::Path {
             d: poly,
-            fill: Paint::Color(color.clone()),
+            fill: Paint::Color(color.to_string()),
             fill_opacity: 0.22,
-            stroke: Paint::Color(color.clone()),
+            stroke: Paint::Color(color.to_string()),
             stroke_width: 2.0,
         });
     }
@@ -226,6 +230,7 @@ pub(crate) fn build_radar_scene(visible: &[VisibleSeries<'_>], w: f64, h: f64) -
         gradients: Vec::new(),
         hit_buckets,
         hit_mode: HitMode::PolarRadar,
+        stats: SceneStats::default(),
     }
 }
 
@@ -272,6 +277,7 @@ pub(crate) fn build_radial_bar_scene(
             .color
             .clone()
             .unwrap_or_else(|| palette_color(&cfg.palette, i));
+        let col_arc: Arc<str> = Arc::from(col.as_str());
         ops.push(SceneOp::Path {
             d: donut_arc_path(cx, cy, in_r, out_r, start_base, start_base + full_sweep),
             fill: Paint::Grid,
@@ -287,7 +293,7 @@ pub(crate) fn build_radial_bar_scene(
         let sweep = ((v / max_v) * full_sweep).clamp(0.5, full_sweep);
         ops.push(SceneOp::Path {
             d: donut_arc_path(cx, cy, in_r, out_r, start_base, start_base + sweep),
-            fill: Paint::Color(col.clone()),
+            fill: Paint::Color(col),
             fill_opacity: 0.92,
             stroke: Paint::None,
             stroke_width: 0.0,
@@ -306,10 +312,10 @@ pub(crate) fn build_radial_bar_scene(
             start_deg: Some(start_base),
             end_deg: Some(start_base + sweep),
             rows: vec![TooltipRow {
-                name: (*s_name).to_string(),
-                value: format_number(v),
+                name: Arc::clone(s_name),
+                value: None,
                 raw: v,
-                color: col,
+                color: col_arc,
                 px: Some(px),
                 py: Some(py),
             }],
@@ -348,5 +354,6 @@ pub(crate) fn build_radial_bar_scene(
         gradients: Vec::new(),
         hit_buckets,
         hit_mode: HitMode::PolarRing,
+        stats: SceneStats::default(),
     }
 }

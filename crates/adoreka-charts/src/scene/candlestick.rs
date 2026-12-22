@@ -1,11 +1,13 @@
 //! OHLC Candlestick scene builder.
 
+use std::sync::Arc;
+
 use crate::data::{Candle, format_number};
 use crate::math::{nice_ticks, rounded_bar_path};
 
 use super::{
-    HitBucket, HitMode, Paint, PlotBox, SceneConfig, SceneIr, SceneOp, TextAlign, TextKind,
-    TooltipRow, empty_scene,
+    HitBucket, HitMode, Paint, PlotBox, SceneConfig, SceneIr, SceneOp, SceneStats, TextAlign,
+    TextKind, TooltipRow, empty_scene,
 };
 
 pub(crate) fn build_candlestick_scene(
@@ -79,6 +81,15 @@ pub(crate) fn build_candlestick_scene(
         1
     };
 
+    let lbl_open: Arc<str> = Arc::from("Open");
+    let lbl_high: Arc<str> = Arc::from("High");
+    let lbl_low: Arc<str> = Arc::from("Low");
+    let lbl_close: Arc<str> = Arc::from("Close");
+    let col_up: Arc<str> = Arc::from(Paint::CandleUp.as_svg().as_ref());
+    let col_down: Arc<str> = Arc::from(Paint::CandleDown.as_svg().as_ref());
+    let col_green: Arc<str> = Arc::from("#22c55e");
+    let col_red: Arc<str> = Arc::from("#f43f5e");
+
     for (i, c) in candles.iter().enumerate() {
         let open = if c.open.is_finite() { c.open } else { y_min };
         let close = if c.close.is_finite() { c.close } else { y_min };
@@ -99,7 +110,11 @@ pub(crate) fn build_candlestick_scene(
         } else {
             Paint::CandleDown
         };
-        let col_str = paint.as_svg().into_owned();
+        let col_arc = if up {
+            Arc::clone(&col_up)
+        } else {
+            Arc::clone(&col_down)
+        };
 
         ops.push(SceneOp::Line {
             x1: cx,
@@ -148,34 +163,34 @@ pub(crate) fn build_candlestick_scene(
             end_deg: None,
             rows: vec![
                 TooltipRow {
-                    name: "Open".into(),
-                    color: col_str.clone(),
+                    name: Arc::clone(&lbl_open),
+                    color: Arc::clone(&col_arc),
                     raw: c.open,
-                    value: format_number(c.open),
+                    value: None,
                     px: Some(cx),
                     py: Some(y_at(c.open)),
                 },
                 TooltipRow {
-                    name: "High".into(),
-                    color: "#22c55e".into(),
+                    name: Arc::clone(&lbl_high),
+                    color: Arc::clone(&col_green),
                     raw: c.high,
-                    value: format_number(c.high),
+                    value: None,
                     px: Some(cx),
                     py: Some(y_at(c.high)),
                 },
                 TooltipRow {
-                    name: "Low".into(),
-                    color: "#f43f5e".into(),
+                    name: Arc::clone(&lbl_low),
+                    color: Arc::clone(&col_red),
                     raw: c.low,
-                    value: format_number(c.low),
+                    value: None,
                     px: Some(cx),
                     py: Some(y_at(c.low)),
                 },
                 TooltipRow {
-                    name: "Close".into(),
-                    color: col_str,
+                    name: Arc::clone(&lbl_close),
+                    color: col_arc,
                     raw: c.close,
-                    value: format_number(c.close),
+                    value: None,
                     px: Some(cx),
                     py: Some(y_at(c.close)),
                 },
@@ -196,5 +211,6 @@ pub(crate) fn build_candlestick_scene(
         gradients: Vec::new(),
         hit_buckets,
         hit_mode: HitMode::CartesianX,
+        stats: SceneStats::default(),
     }
 }
