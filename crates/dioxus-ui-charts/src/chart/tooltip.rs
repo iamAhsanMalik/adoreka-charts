@@ -1,6 +1,7 @@
 //! `chart::Tooltip` — headless rich analytics tooltip (`Cursor | Pinned | Inline | Off`)
 //! with automatic Rank/Peak badge, % vs previous, % share, persistent ARIA live region,
-//! zero-clone bucket lookup, custom `ValueFormatter` parity, and SyncGroup support.
+//! zero-clone bucket lookup, lazy value formatting, custom `ValueFormatter` parity, and
+//! SyncGroup support.
 
 use adoreka_charts::{HitMode, TooltipMode, compute_tooltip_analytics};
 use dioxus::prelude::*;
@@ -46,12 +47,13 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
                             strong { "{r.display_value()}" }
                         }
                     }
+                } else {
+                    span { "data-tooltip-empty": "", "Hover, tap, or use arrow keys to inspect" }
                 }
             }
         };
     }
 
-    // For Cursor mode, ignore synced hover from sibling charts (client_x/y belong to the sibling)
     let active_pair = match hover {
         Some(h) if !(mode == TooltipMode::Cursor && h.is_synced) => {
             scene.hit_buckets.get(h.bucket_idx).map(|bucket| {
@@ -63,17 +65,15 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
     };
 
     let Some((h, bucket, meta)) = active_pair else {
-        // Keep persistent empty live region mounted so screen readers reliably announce first focus
         return rsx! {
             div {
                 role: "status",
                 "aria-live": "polite",
                 "aria-atomic": "true",
-                class: "{class}",
                 "data-chart-tooltip": "",
                 "data-mode": mode.as_str(),
                 "data-active": "false",
-                style: "position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;pointer-events:none;",
+                style: "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;",
             }
         };
     };
@@ -85,7 +85,7 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
             h.client_y - 36.0
         )
     } else {
-        String::new()
+        "position:absolute;right:12px;top:48px;pointer-events:none;".to_string()
     };
 
     let total_formatted = scene.format_value(meta.cur_total);
@@ -111,21 +111,18 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
                             if meta.rank == 1 { "Peak #1" } else { "#{meta.rank}/{meta.count}" }
                         }
                     }
-                }
-            }
-
-            if is_sequential {
-                if let Some(prev_pct) = meta.prev_pct {
-                    div { "data-tooltip-delta": "",
-                        span {
-                            "data-delta-dir": if prev_pct >= 0.0 { "up" } else { "down" },
-                            if prev_pct >= 0.0 { "▲ +{prev_pct:.1}% vs prev" } else { "▼ {prev_pct:.1}% vs prev" }
+                    if is_sequential {
+                        if let Some(pct) = meta.prev_pct {
+                            span {
+                                "data-tooltip-delta": if pct >= 0.0 { "up" } else { "down" },
+                                if pct >= 0.0 { "↑{pct:.1}%" } else { "↓{pct.abs():.1}%" }
+                            }
+                        }
+                    } else if let Some(share) = meta.share_of_all {
+                        if share > 0.0 && share < 99.9 {
+                            span { "data-tooltip-share": "", "{share:.1}%" }
                         }
                     }
-                }
-            } else if let Some(share) = meta.share_of_all {
-                div { "data-tooltip-delta": "",
-                    span { "data-delta-dir": "flat", "{share:.1}% of total" }
                 }
             }
 
@@ -136,7 +133,7 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
                             span { "data-tooltip-swatch": "", "aria-hidden": "true", style: "background:{r.color}" }
                             "{r.name}"
                         }
-                        strong { "data-tooltip-val": "", "{r.display_value()}" }
+                        span { "data-tooltip-value": "", "{r.display_value()}" }
                     }
                 }
             }
