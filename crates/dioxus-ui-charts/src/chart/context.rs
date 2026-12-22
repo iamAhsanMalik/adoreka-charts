@@ -11,7 +11,7 @@ use adoreka_charts::{
 };
 use dioxus::prelude::*;
 
-use crate::chart::canvas::export_scene_to_png_data_url;
+use crate::chart::canvas2d::export_scene_to_png_data_url;
 
 /// Zero-clone active pointer, keyboard, or pinned-selection hover snapshot (`Copy`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -182,7 +182,9 @@ impl ChartContext {
         self.select_bucket(None);
     }
 
-    /// Applies a brushed sub-window `(sub_lo, sub_hi)` relative to the currently visible buckets.
+    /// Applies a brushed sub-window `(sub_lo, sub_hi)` relative to the currently visible buckets,
+    /// mapping through `SceneIr::source_index_for` so zooming into LTTB-downsampled charts
+    /// slices the raw dataset for full-resolution detail.
     pub fn apply_brush_subrange(&mut self, sub_lo: usize, sub_hi: usize) {
         let (lo, hi) = if sub_lo <= sub_hi {
             (sub_lo, sub_hi)
@@ -195,8 +197,12 @@ impl ChartContext {
         let sc = Rc::clone(&self.scene.peek());
         let start_label = sc.hit_buckets.get(lo).map(|b| b.label.clone());
         let end_label = sc.hit_buckets.get(hi).map(|b| b.label.clone());
-        let base_offset = (*self.brush_range.peek()).map(|(s, _)| s).unwrap_or(0);
-        let next = Some((base_offset + lo, base_offset + hi));
+        let raw_lo = sc.source_index_for(lo);
+        let raw_hi = sc.source_index_for(hi);
+        if raw_hi <= raw_lo {
+            return;
+        }
+        let next = Some((raw_lo, raw_hi));
         self.selected_bucket.set(None);
         self.hover_state.set(None);
         self.brush_range.set(next);
