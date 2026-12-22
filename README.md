@@ -20,7 +20,7 @@ Until Dioxus 0.8 publishes a stable release on crates.io, add the git dependency
 ```toml
 [dependencies]
 dioxus = { version = "=0.8.0-alpha.4", features = ["web"] }
-dioxus-ui-charts = { git = "https://github.com/iamAhsanMalik/dioxus-charts", features = ["full"] }
+adoreka-kit-charts = { git = "https://github.com/iamAhsanMalik/dioxus-charts", features = ["full"] }
 # Or use the zero-UI pure-Rust engine directly:
 # adoreka-charts = { git = "https://github.com/iamAhsanMalik/dioxus-charts", features = ["full"] }
 ```
@@ -31,7 +31,7 @@ Copy the `[patch.crates-io]` block from this repository's root [`Cargo.toml`](Ca
 
 ```rust
 use dioxus::prelude::*;
-use dioxus_ui_charts::prelude::*;
+use adoreka_kit_charts::prelude::*;
 
 #[component]
 fn RevenueChart() -> Element {
@@ -66,7 +66,7 @@ fn RevenueChart() -> Element {
 
 ```rust
 use dioxus::prelude::*;
-use dioxus_ui_charts::prelude::*;
+use adoreka_kit_charts::prelude::*;
 
 #[component]
 fn GlobalMap() -> Element {
@@ -89,7 +89,7 @@ fn GlobalMap() -> Element {
 | Crate | Responsibility |
 |---|---|
 | `crates/adoreka-charts` | Pure-Rust data models, `Scale` (`Category`/`Linear`/`Log`/`Time`), `ReferenceLine`/`ReferenceBand`, `ValueFormatter`, SVG/CSV export, LTTB downsampling, Fritsch–Butland splines, `SceneIr` + `SceneStats`, and 177-country `world_map` engine. |
-| `crates/dioxus-ui-charts` | Headless Dioxus 0.8 compound components (`chart::*`, `world_map::*`), SVG + `web-sys` Canvas2D renderer, `SyncGroup`, ARIA live regions, and `data-*` styling hooks. |
+| `crates/adoreka-kit-charts` | Headless Dioxus 0.8 compound components (`chart::*`, `world_map::*`), SVG + `web-sys` Canvas2D renderer, `SyncGroup`, ARIA live regions, and `data-*` styling hooks. |
 | `preview` | Interactive documentation site and live browser **Performance Laboratory** (up to 5M points, SVG vs Canvas2D toggle, JSON/CSV export). |
 
 ## Release Note (Alpha) & MSRV

@@ -2,7 +2,7 @@
 
 ## Reporting a Vulnerability
 
-If you discover a security vulnerability in `adoreka-charts` or `dioxus-ui-charts`, please do **not** open a public issue.
+If you discover a security vulnerability in `adoreka-charts` or `adoreka-kit-charts`, please do **not** open a public issue.
 
 Instead, report it privately via GitHub Security Advisories:
 - https://github.com/iamAhsanMalik/dioxus-charts/security/advisories/new

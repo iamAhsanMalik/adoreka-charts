@@ -53,12 +53,12 @@ jobs:
           cargo check -p adoreka-charts --no-default-features --features polar
           cargo check -p adoreka-charts --no-default-features --features candlestick
           cargo check -p adoreka-charts --no-default-features --features world-map
-          cargo check -p dioxus-ui-charts --no-default-features
-          cargo check -p dioxus-ui-charts --no-default-features --features cartesian
-          cargo check -p dioxus-ui-charts --no-default-features --features polar
-          cargo check -p dioxus-ui-charts --no-default-features --features candlestick
+          cargo check -p adoreka-kit-charts --no-default-features
+          cargo check -p adoreka-kit-charts --no-default-features --features cartesian
+          cargo check -p adoreka-kit-charts --no-default-features --features polar
+          cargo check -p adoreka-kit-charts --no-default-features --features candlestick
           cargo check -p adoreka-charts --target wasm32-unknown-unknown --all-features
-          cargo check -p dioxus-ui-charts --target wasm32-unknown-unknown --all-features
+          cargo check -p adoreka-kit-charts --target wasm32-unknown-unknown --all-features
       - name: Clippy
         run: cargo clippy --workspace --all-features --all-targets -- -D warnings
       - name: Unit Tests (Default & All Features)
