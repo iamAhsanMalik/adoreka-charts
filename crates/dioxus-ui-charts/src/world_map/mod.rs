@@ -950,7 +950,9 @@ fn WorldMapSelectionOverlay(show_callout: bool) -> Element {
             let ty = (pt.y - 36.0).clamp(8.0, (scene.height - box_h - 8.0).max(8.0));
             let bx = if on_right { tx } else { tx + box_w };
             let by = ty + box_h * 0.5;
-            Some((info.iso2, pt.x, pt.y, bx, by, tx, ty, box_w, box_h, title, sub))
+            Some((
+                info.iso2, pt.x, pt.y, bx, by, tx, ty, box_w, box_h, title, sub,
+            ))
         })
     } else {
         None
@@ -1319,10 +1321,7 @@ pub fn Legend(#[props(default)] class: String) -> Element {
 /// Defaults to `TooltipMode::Cursor` (floats smoothly next to the pointer, falling back to inline
 /// display when triggered via keyboard navigation).
 #[component]
-pub fn Tooltip(
-    #[props(default)] mode: TooltipMode,
-    #[props(default)] class: String,
-) -> Element {
+pub fn Tooltip(#[props(default)] mode: TooltipMode, #[props(default)] class: String) -> Element {
     let ctx = use_world_map();
     if mode == TooltipMode::Off {
         return rsx! {};

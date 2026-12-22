@@ -108,12 +108,8 @@ impl ChartContext {
 
     /// Toggles series visibility while guaranteeing at least one series remains visible.
     pub fn toggle_series(&mut self, name: &str) {
-        let current_names: BTreeSet<String> = self
-            .series
-            .read()
-            .iter()
-            .map(|s| s.name.clone())
-            .collect();
+        let current_names: BTreeSet<String> =
+            self.series.read().iter().map(|s| s.name.clone()).collect();
         let mut hidden = self.hidden_series.write();
         if hidden.contains(name) {
             hidden.remove(name);
