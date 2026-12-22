@@ -349,19 +349,40 @@ pub fn resolve_country_info(
     }
 }
 
-/// Finds the nearest Natural Earth country to any `(lon, lat)` coordinate and its Haversine distance in km.
+/// Finds the nearest Natural Earth country coastline vertex to any `(lon, lat)` coordinate
+/// and returns its name along with exact Haversine distance in kilometers.
 pub fn nearest_country(lon: f64, lat: f64) -> Option<(&'static str, f64)> {
     if !lon.is_finite() || !lat.is_finite() {
         return None;
     }
-    let mut best: Option<(&'static str, f64)> = None;
+    let cos_lat = lat.clamp(-90.0, 90.0).to_radians().cos();
+    let mut best: Option<(&'static str, f64, f64, f64)> = None;
+
     for c in COUNTRIES {
-        let d = distance_km(lon, lat, c.centroid_lon, c.centroid_lat);
-        if d.is_finite() && best.is_none_or(|(_, bd)| d < bd) {
-            best = Some((c.name, d));
+        let mut consider = |vlon: f64, vlat: f64| {
+            let mut dlon = vlon - lon;
+            if dlon > 180.0 {
+                dlon -= 360.0;
+            } else if dlon < -180.0 {
+                dlon += 360.0;
+            }
+            let dx = dlon * cos_lat;
+            let dy = vlat - lat;
+            let score = dx * dx + dy * dy;
+            if score.is_finite() && best.is_none_or(|(_, b_score, _, _)| score < b_score) {
+                best = Some((c.name, score, vlon, vlat));
+            }
+        };
+
+        consider(c.centroid_lon, c.centroid_lat);
+        for ring in c.rings {
+            for &(vlon, vlat) in *ring {
+                consider(vlon as f64, vlat as f64);
+            }
         }
     }
-    best
+
+    best.map(|(name, _, vlon, vlat)| (name, distance_km(lon, lat, vlon, vlat)))
 }
 
 #[cfg(test)]
@@ -395,6 +416,6 @@ mod tests {
     fn nearest_country_lookup_matches_kl() {
         let (name, km) = nearest_country(101.6869, 3.139).unwrap();
         assert_eq!(name, "Malaysia");
-        assert!(km < 1200.0);
+        assert!(km < 250.0);
     }
 }
