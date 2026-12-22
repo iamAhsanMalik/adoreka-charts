@@ -1,12 +1,12 @@
-//! SSR integration tests for `dioxus-ui-charts` covering all 15 `ChartKind`s,
+//! SSR integration tests for `adoreka-charts` covering all 15 `ChartKind`s,
 //! `prelude` exports (matching README quick-start), `SyncGroup`, `XScaleKind::Time`,
 //! logarithmic scales, exact `ScaleDomain::fixed` `<clipPath>`, dual Y-axis (`YAxisSide::Right`),
 //! brush/zoom props, reference lines/bands, custom `ValueFormatter`, click-to-highlight
 //! selection hooks, and (when `world-map` is enabled) `world_map::Root` + `Controls` +
 //! `Legend` + `CountryCard` + `Tooltip`.
 
+use adoreka_charts::prelude::*;
 use dioxus::prelude::*;
-use dioxus_ui_charts::prelude::*;
 
 fn sample_series() -> Vec<ChartSeries> {
     vec![

@@ -6,6 +6,19 @@ version = 4
 name = "adoreka-charts"
 version = "0.1.0"
 dependencies = [
+ "adoreka-charts-core",
+ "dioxus",
+ "dioxus-ssr",
+ "gloo-timers",
+ "js-sys",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "adoreka-charts-core"
+version = "0.1.0"
+dependencies = [
  "criterion",
  "proptest",
  "serde",
@@ -1024,19 +1037,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "dioxus-ui-charts"
-version = "0.1.0"
-dependencies = [
- "adoreka-charts",
- "dioxus",
- "dioxus-ssr",
- "gloo-timers",
- "js-sys",
- "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]
@@ -2294,8 +2294,8 @@ dependencies = [
 name = "preview"
 version = "0.1.0"
 dependencies = [
+ "adoreka-charts",
  "dioxus",
- "dioxus-ui-charts",
  "dx-docs-kit",
  "gloo-timers",
  "web-sys",

@@ -1,11 +1,11 @@
-//! Property-based invariants (`proptest`) for `adoreka-charts`:
+//! Property-based invariants (`proptest`) for `adoreka-charts-core`:
 //! verifies zero `NaN`/`inf` leaks, monotonic X-sorting on unsorted continuous inputs,
 //! `Scale::{Linear, Log, Time}` map/invert round-trips, `hit_test_scene_index` bounds,
 //! log bar non-zero height, invalid-date fallback, and `StackedBar` negative stacking.
 
 use std::collections::BTreeSet;
 
-use adoreka_charts::{
+use adoreka_charts_core::{
     ChartKind, ChartSeries, DataPoint, Scale, SceneConfig, SceneOp, XScaleKind, YScaleKind,
     build_chart_scene, hit_test_scene_index,
 };

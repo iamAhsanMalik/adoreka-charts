@@ -1,4 +1,4 @@
-//! Core data models and configuration enums for `adoreka-charts`.
+//! Core data models and configuration enums for `adoreka-charts-core`.
 //!
 //! # Invalid-input contract
 //!

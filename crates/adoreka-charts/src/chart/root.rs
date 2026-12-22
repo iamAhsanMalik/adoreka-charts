@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use adoreka_charts::{
+use adoreka_charts_core::{
     Candle, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE, DownsampleMode, ReferenceBand,
     ReferenceLine, RendererMode, ScaleDomain, SceneConfig, TooltipIndicator, TooltipMode,
     ValueFormatter, XScaleKind, YScaleKind, build_chart_scene,

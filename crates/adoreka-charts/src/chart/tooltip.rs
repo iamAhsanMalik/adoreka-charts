@@ -3,7 +3,7 @@
 //! zero-clone bucket lookup, sticky selection fallback, custom `ValueFormatter` parity, and
 //! SyncGroup support.
 
-use adoreka_charts::{HitMode, TooltipMode, compute_tooltip_analytics};
+use adoreka_charts_core::{HitMode, TooltipMode, compute_tooltip_analytics};
 use dioxus::prelude::*;
 
 use crate::chart::context::use_chart;

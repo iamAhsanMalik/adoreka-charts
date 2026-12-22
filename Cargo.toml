@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/adoreka-charts-core",
     "crates/adoreka-charts",
-    "crates/dioxus-ui-charts",
     "preview",
 ]
 
@@ -18,8 +18,8 @@ categories = ["gui", "visualization", "wasm"]
 
 [workspace.dependencies]
 dioxus = { version = "=0.8.0-alpha.4", default-features = false }
-adoreka-charts = { path = "crates/adoreka-charts", version = "0.1.0", default-features = false }
-dioxus-ui-charts = { path = "crates/dioxus-ui-charts", version = "0.1.0" }
+adoreka-charts-core = { path = "crates/adoreka-charts-core", version = "0.1.0", default-features = false }
+adoreka-charts = { path = "crates/adoreka-charts", version = "0.1.0" }
 dioxus-ssr = "=0.8.0-alpha.4"
 serde = { version = "1.0", features = ["derive"] }
 
@@ -32,7 +32,7 @@ strip = true
 panic = "abort"
 incremental = false
 
-[profile.release.package.adoreka-charts]
+[profile.release.package.adoreka-charts-core]
 opt-level = 3
 
 [profile.dev]

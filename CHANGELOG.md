@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to `dioxus-charts` (`adoreka-charts` + `dioxus-ui-charts`) are documented here.
+All notable changes to `dioxus-charts` (`adoreka-charts-core` + `adoreka-charts`) are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
 ## [0.1.0] - 2026-12-22
@@ -15,12 +15,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
   - Upgraded `world_map::Tooltip` to `TooltipMode::Cursor` floating frosted-glass pills (with keyboard inline fallback) and added pin-style anchored selection callouts (`show_selection_callout: true`) on clicked countries.
   - Added the live **"Scales & Export" Laboratory** in `preview` (`enterprise_lab.rs`) and Playwright E2E coverage (`playwright/enterprise.spec.ts`).
 - **Property-Based Fuzzing & CI Supply-Chain Gates (PR #13 & #16):**
-  - Added `proptest` invariant suite (`crates/adoreka-charts/tests/proptest_invariants.rs`) verifying `Scale` round-trips, zero `NaN`/`inf` leaks, monotonic X sorting, and in-bounds hit testing.
+  - Added `proptest` invariant suite (`crates/adoreka-charts-core/tests/proptest_invariants.rs`) verifying `Scale` round-trips, zero `NaN`/`inf` leaks, monotonic X sorting, and in-bounds hit testing.
   - Added diverging negative stacking for `ChartKind::StackedBar`, one-decade log bar baseline floor, edge-padded continuous bars, and zero-loss `Scale::Category` fallback when any label fails to parse on `XScaleKind::{Time, Linear}`.
   - Added `.github/workflows/supply-chain.yml` enforcing MSRV `1.96.1` (`dioxus = "=0.8.0-alpha.4"`) and `cargo-deny check advisories licenses bans sources`.
 - **First-Class `Scale`, Overlays, Formatters, Export & 15-Kind SSR Tests (PR #9, #11, #12):**
   - Added `Scale::{Category, Linear, Log, Time}`, `XScaleKind::{Category, Linear, Time}`, `YScaleKind::log10()`, exact `ScaleDomain::fixed(min, max)` with `<clipPath>` / Canvas2D clipping, `ValueFormatter::new(|v| ...)`, unified `format_compact_number` (`k`/`M`/`B`/`T`), `ReferenceLine`, `ReferenceBand`, and `join_by_label`.
-  - Added standalone pure-Rust `SceneIr::to_svg_string()` and `SceneIr::to_csv_string()` export and `dioxus-ui-charts/tests/ssr_charts.rs` covering all 15 `ChartKind`s plus `world_map::*`.
+  - Added standalone pure-Rust `SceneIr::to_svg_string()` and `SceneIr::to_csv_string()` export and `adoreka-charts/tests/ssr_charts.rs` covering all 15 `ChartKind`s plus `world_map::*`.
 - **Pure-Rust HTML5 Canvas2D Renderer & Shared ThemeBus (PR #7, #8, #10):**
   - Implemented HiDPI `web-sys` Canvas2D rendering behind `RendererMode::{Auto, Svg, Canvas}` and `canvas_threshold` (default `1,500`) with automatic SVG fallback on SSR, Desktop, and Blitz, shared thread-local `ThemeBus` (`MutationObserver` + `matchMedia` + `resize` DPR observer), inherited `font-family`, and `oklch()` / `color-mix()` gradient resolution.
 - **177/177 Natural Earth WorldMap v3 (PR #3, #4, #5, #8, #10):**

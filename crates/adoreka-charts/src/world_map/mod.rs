@@ -12,12 +12,12 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use adoreka_charts::world_map::{
+use adoreka_charts_core::world_map::{
     Continent, CountryInfo, MapCamera, MapProjection, MapRoute, MapTheme, PinnedCountryCallout,
     ProjectedWorldScene, build_world_map_scene, iso2_to_flag, nearest_country, project_point,
     resolve_country_info, unproject_point,
 };
-use adoreka_charts::{TooltipMode, format_number};
+use adoreka_charts_core::{TooltipMode, format_number};
 use dioxus::prelude::*;
 
 /// Event payload emitted when a user clicks any of the 177 countries on `world_map::Canvas`.
@@ -750,7 +750,7 @@ pub fn Canvas(
                                             fill: "none",
                                             stroke: "{route.color}",
                                             stroke_width: "1.8",
-                                            stroke_dasharray: if route.mode == adoreka_charts::world_map::RouteMode::Sea { Some("4 3") } else { None },
+                                            stroke_dasharray: if route.mode == adoreka_charts_core::world_map::RouteMode::Sea { Some("4 3") } else { None },
                                             stroke_linecap: "round",
                                         }
                                         if route.start.visible {

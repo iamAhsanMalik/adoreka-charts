@@ -5,7 +5,7 @@
 //!
 //! ```rust
 //! use dioxus::prelude::*;
-//! use dioxus_ui_charts::prelude::*;
+//! use adoreka_charts::prelude::*;
 //!
 //! #[component]
 //! fn RevenueChart() -> Element {
@@ -40,7 +40,7 @@ pub mod chart;
 #[cfg(feature = "world-map")]
 pub mod world_map;
 
-pub use adoreka_charts as core;
+pub use adoreka_charts_core as core;
 
 pub mod prelude {
     pub use crate::chart::{
@@ -51,19 +51,19 @@ pub mod prelude {
     pub use crate::world_map::{
         self, CountryClickEvent, InspectorPlacement, MapClickEvent, WorldMapContext, use_world_map,
     };
-    pub use adoreka_charts::data::{
+    pub use adoreka_charts_core::data::{
         Candle, CategoricalSeries, ChartKind, ChartSeries, ColumnarError, CurveKind,
         DEFAULT_PALETTE, DataPoint, DownsampleMode, NumericSeries, NumericSeriesRef, RendererMode,
         TooltipIndicator, TooltipMode, YAxisSide, format_number,
     };
-    pub use adoreka_charts::scene::{
+    pub use adoreka_charts_core::scene::{
         HitBucket, HitMode, LinearGradientDef, Paint, PeakCallout, PlotBox, ReferenceBand,
         ReferenceLine, Scale, ScaleDomain, SceneConfig, SceneIr, SceneOp, SceneStats, TextAlign,
         TextKind, TooltipAnalytics, TooltipRow, ValueFormatter, XScaleKind, YScaleKind,
         format_compact_number, format_timestamp_ms, parse_timestamp_ms,
     };
     #[cfg(feature = "world-map")]
-    pub use adoreka_charts::world_map::{
+    pub use adoreka_charts_core::world_map::{
         COUNTRIES, Continent, CountryGeometry, CountryInfo, CountryMeta, GeoLocation, MapCamera,
         MapProjection, MapRoute, MapTheme, PinnedCountryCallout, PlacedCallout, ProjectedCountry,
         ProjectedPoint, ProjectedRoute, ProjectedWorldScene, RouteMode, compass_direction,

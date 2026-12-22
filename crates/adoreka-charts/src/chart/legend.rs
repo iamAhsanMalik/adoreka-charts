@@ -1,6 +1,6 @@
 //! `chart::Header`, `chart::Title`, and accessible `chart::Legend` (`aria-pressed`).
 
-use adoreka_charts::{ChartKind, DEFAULT_PALETTE};
+use adoreka_charts_core::{ChartKind, DEFAULT_PALETTE};
 use dioxus::prelude::*;
 
 use crate::chart::context::use_chart;

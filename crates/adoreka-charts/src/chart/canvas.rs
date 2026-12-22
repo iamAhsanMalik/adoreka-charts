@@ -9,7 +9,7 @@
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use adoreka_charts::{HitMode, SceneOp, TextKind, TooltipMode, hit_test_scene_index};
+use adoreka_charts_core::{HitMode, SceneOp, TextKind, TooltipMode, hit_test_scene_index};
 use dioxus::prelude::*;
 
 use crate::chart::context::{HoverState, use_chart};

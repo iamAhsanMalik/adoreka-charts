@@ -1,4 +1,4 @@
-//! Documentation & live interactive showcase for `dioxus-ui-charts`
+//! Documentation & live interactive showcase for `adoreka-charts`
 //! powered directly by the shared `dx-docs-kit` crate.
 
 mod docs_data;
@@ -50,7 +50,7 @@ fn App() -> Element {
             brand_name: "Dioxus Charts",
             version: "v0.8",
             github_url: "https://github.com/iamAhsanMalik/dioxus-charts",
-            quick_install: "cargo add dioxus-ui-charts",
+            quick_install: "cargo add adoreka-charts",
             nav_groups: NAV_GROUPS,
             nav_items: NAV_ITEMS,
             active_id: page_id,
