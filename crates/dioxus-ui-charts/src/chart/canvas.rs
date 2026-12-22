@@ -1,11 +1,13 @@
 //! `chart::Canvas` — renders `Rc<SceneIr>` to pure SVG (Blitz/SSR/Web/Desktop) with
-//! viewBox-scaled O(log N) binary-search hit-testing, an isolated `ChartHoverOverlay`
+//! viewBox-scaled `O(log N)` binary-search hit-testing, an isolated `ChartHoverOverlay`
 //! component so pointer moves never re-render static SVG geometry, `data-part` theming hooks,
 //! a visually-hidden accessible data table fallback, and Dioxus 0.8 `NamedKey` navigation.
 
 use std::rc::Rc;
 
-use adoreka_charts::{HitMode, SceneOp, TextKind, compute_peak_callout, hit_test_scene_index};
+use adoreka_charts::{
+    HitMode, SceneOp, TextKind, TooltipMode, compute_peak_callout, hit_test_scene_index,
+};
 use dioxus::prelude::*;
 
 use crate::chart::context::{HoverState, use_chart};
@@ -90,9 +92,9 @@ pub fn Canvas(
     };
 
     let on_pointer = move |evt: PointerEvent| {
-        let sc = Rc::clone(&ctx.scene.read());
+        let sc = Rc::clone(&ctx.scene.peek());
         let coords = evt.element_coordinates();
-        let (vx, vy) = if let Some((_, _, rw, rh)) = *svg_rect.read() {
+        let (vx, vy) = if let Some((_, _, rw, rh)) = *svg_rect.peek() {
             if rw > 1.0 && rh > 1.0 && sc.width > 0.0 && sc.height > 0.0 {
                 let scale = (rw / sc.width).min(rh / sc.height).max(1e-6);
                 let ox = (rw - sc.width * scale) * 0.5;
@@ -107,13 +109,28 @@ pub fn Canvas(
 
         if let Some(idx) = hit_test_scene_index(&sc, vx, vy) {
             let client = evt.client_coordinates();
+            let target_index = sc.hit_buckets[idx].index;
+            let same_bucket = ctx
+                .hover_state
+                .peek()
+                .as_ref()
+                .is_some_and(|h| !h.is_synced && h.bucket.index == target_index);
+            if same_bucket {
+                if *ctx.tooltip_mode.peek() == TooltipMode::Cursor
+                    && let Some(h) = ctx.hover_state.write().as_mut()
+                {
+                    h.client_x = client.x;
+                    h.client_y = client.y;
+                }
+                return;
+            }
             ctx.set_hover(Some(HoverState {
                 bucket: sc.hit_buckets[idx].clone(),
                 client_x: client.x,
                 client_y: client.y,
                 is_synced: false,
             }));
-        } else {
+        } else if ctx.hover_state.peek().is_some() {
             ctx.set_hover(None);
         }
     };
@@ -127,7 +144,10 @@ pub fn Canvas(
     });
 
     rsx! {
-        div { "data-chart-canvas-wrap": "", class: "{class}",
+        div {
+            "data-chart-canvas-wrap": "",
+            style: "position:relative;",
+            class: "{class}",
             svg {
                 "data-chart-canvas": "",
                 tabindex: "0",
@@ -148,20 +168,36 @@ pub fn Canvas(
                     }
                 },
                 onpointerenter: move |_| async move {
-                    if let Some(data) = mounted_svg.read().clone()
+                    if let Some(data) = mounted_svg.peek().clone()
                         && let Ok(rect) = data.get_client_rect().await
                     {
-                        svg_rect.set(Some((
+                        let next = (
                             rect.origin.x,
                             rect.origin.y,
                             rect.size.width,
                             rect.size.height,
-                        )));
+                        );
+                        let changed = match *svg_rect.peek() {
+                            Some((x, y, w, h)) => {
+                                (x - next.0).abs() > 0.5
+                                    || (y - next.1).abs() > 0.5
+                                    || (w - next.2).abs() > 0.5
+                                    || (h - next.3).abs() > 0.5
+                            }
+                            None => true,
+                        };
+                        if changed {
+                            svg_rect.set(Some(next));
+                        }
                     }
                 },
                 onpointermove: on_pointer,
                 onpointerdown: on_pointer,
-                onpointerleave: move |_| ctx.set_hover(None),
+                onpointerleave: move |_| {
+                    if ctx.hover_state.peek().is_some() {
+                        ctx.set_hover(None);
+                    }
+                },
                 onkeydown: on_key_down,
 
                 if !scene.gradients.is_empty() {
@@ -189,13 +225,13 @@ pub fn Canvas(
                             SceneOp::Line { x1, y1, x2, y2, stroke, stroke_width, dashed } => rsx! {
                                 line {
                                     key: "l-{idx}",
-                                    "data-part": if stroke == "grid" || stroke == "grid-strong" { "grid" } else { "mark" },
+                                    "data-part": if stroke.is_grid() { "grid" } else { "mark" },
                                     x1: "{x1}",
                                     y1: "{y1}",
                                     x2: "{x2}",
                                     y2: "{y2}",
-                                    stroke: if stroke == "grid" { "var(--dx-chart-grid, currentColor)" } else if stroke == "grid-strong" { "var(--dx-chart-grid-strong, currentColor)" } else { "{stroke}" },
-                                    stroke_opacity: if stroke == "grid" { "0.14" } else if stroke == "grid-strong" { "0.26" } else { "1" },
+                                    stroke: "{stroke.as_svg()}",
+                                    stroke_opacity: "{stroke.stroke_opacity()}",
                                     stroke_width: "{stroke_width}",
                                     stroke_dasharray: if *dashed { Some("3 3") } else { None },
                                 }
@@ -205,9 +241,9 @@ pub fn Canvas(
                                     key: "p-{idx}",
                                     "data-part": "mark",
                                     d: "{d}",
-                                    fill: "{fill}",
+                                    fill: "{fill.as_svg()}",
                                     fill_opacity: "{fill_opacity}",
-                                    stroke: if stroke == "surface" { "var(--dx-chart-surface, #09090b)" } else { "{stroke}" },
+                                    stroke: "{stroke.as_svg()}",
                                     stroke_width: "{stroke_width}",
                                 }
                             },
@@ -218,9 +254,9 @@ pub fn Canvas(
                                     cx: "{cx}",
                                     cy: "{cy}",
                                     r: "{r}",
-                                    fill: "{fill}",
+                                    fill: "{fill.as_svg()}",
                                     fill_opacity: "{fill_opacity}",
-                                    stroke: if stroke == "surface" { "var(--dx-chart-surface, #09090b)" } else { "{stroke}" },
+                                    stroke: "{stroke.as_svg()}",
                                     stroke_width: "{stroke_width}",
                                 }
                             },

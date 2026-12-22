@@ -1,0 +1,657 @@
+//! Unified Scene Intermediate Representation (`SceneIr`), typed [`Paint`] tokens,
+//! `O(log N)` hit-testing, rich tooltip analytics, and idle peak callout geometry.
+
+mod analytics;
+mod candlestick;
+mod cartesian;
+mod polar;
+
+use std::borrow::Cow;
+use std::collections::BTreeSet;
+
+pub use analytics::{
+    compute_peak_callout, compute_tooltip_analytics, hit_test_scene, hit_test_scene_index,
+};
+
+use crate::data::{Candle, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE, DataPoint};
+use crate::math::lttb_downsample;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlotBox {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinearGradientDef {
+    pub id: String,
+    pub color: String,
+    pub top_opacity: f64,
+    pub bot_opacity: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextAlign {
+    Start,
+    Middle,
+    End,
+}
+
+impl TextAlign {
+    pub const fn svg_anchor(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Middle => "middle",
+            Self::End => "end",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextKind {
+    Axis,
+    Value,
+    Kpi,
+}
+
+/// Typed semantic or literal paint for [`SceneOp`] primitives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Paint {
+    /// Transparent / no paint (`"none"`).
+    None,
+    /// Standard subtle chart gridline token (`var(--dx-chart-grid, currentColor)`).
+    Grid,
+    /// Emphasized baseline/zero gridline token (`var(--dx-chart-grid-strong, currentColor)`).
+    GridStrong,
+    /// Card/chart surface cutout stroke (`var(--dx-chart-surface, #09090b)`).
+    Surface,
+    /// Bullish candlestick wick & body token (`var(--dx-chart-candle-up, #22c55e)`).
+    CandleUp,
+    /// Bearish candlestick wick & body token (`var(--dx-chart-candle-down, #f43f5e)`).
+    CandleDown,
+    /// Reference to a compiled [`LinearGradientDef`] by ID (`url(#id)`).
+    Gradient(String),
+    /// Literal CSS color string (hex, rgb, hsl, or custom var).
+    Color(String),
+}
+
+impl Paint {
+    /// Returns `true` if this paint represents a semantic gridline.
+    pub const fn is_grid(&self) -> bool {
+        matches!(self, Self::Grid | Self::GridStrong)
+    }
+
+    /// Resolves this paint to an SVG `fill` or `stroke` attribute string.
+    pub fn as_svg(&self) -> Cow<'_, str> {
+        match self {
+            Self::None => Cow::Borrowed("none"),
+            Self::Grid => Cow::Borrowed("var(--dx-chart-grid, currentColor)"),
+            Self::GridStrong => Cow::Borrowed("var(--dx-chart-grid-strong, currentColor)"),
+            Self::Surface => Cow::Borrowed("var(--dx-chart-surface, #09090b)"),
+            Self::CandleUp => Cow::Borrowed("var(--dx-chart-candle-up, #22c55e)"),
+            Self::CandleDown => Cow::Borrowed("var(--dx-chart-candle-down, #f43f5e)"),
+            Self::Gradient(id) => Cow::Owned(format!("url(#{id})")),
+            Self::Color(c) => Cow::Borrowed(c.as_str()),
+        }
+    }
+
+    /// Default stroke opacity for semantic line paints.
+    pub const fn stroke_opacity(&self) -> &'static str {
+        match self {
+            Self::Grid => "0.14",
+            Self::GridStrong => "0.26",
+            _ => "1",
+        }
+    }
+}
+
+/// Renderer-agnostic SVG draw primitive compiled into [`SceneIr`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum SceneOp {
+    Line {
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+        stroke: Paint,
+        stroke_width: f64,
+        dashed: bool,
+    },
+    Path {
+        d: String,
+        fill: Paint,
+        fill_opacity: f64,
+        stroke: Paint,
+        stroke_width: f64,
+    },
+    Circle {
+        cx: f64,
+        cy: f64,
+        r: f64,
+        fill: Paint,
+        fill_opacity: f64,
+        stroke: Paint,
+        stroke_width: f64,
+    },
+    Text {
+        x: f64,
+        y: f64,
+        text: String,
+        align: TextAlign,
+        kind: TextKind,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TooltipRow {
+    pub name: String,
+    pub color: String,
+    pub raw: f64,
+    pub value: String,
+    pub px: Option<f64>,
+    pub py: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HitBucket {
+    pub index: usize,
+    pub label: String,
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    pub in_r: Option<f64>,
+    pub out_r: Option<f64>,
+    pub start_deg: Option<f64>,
+    pub end_deg: Option<f64>,
+    pub rows: Vec<TooltipRow>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HitMode {
+    CartesianX,
+    CartesianY,
+    PolarSlice,
+    PolarRing,
+    PolarRadar,
+}
+
+/// Complete compiled chart scene — computed once inside `use_memo`, queried in `O(log N)` on hover.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneIr {
+    pub width: f64,
+    pub height: f64,
+    pub plot_box: PlotBox,
+    pub ops: Vec<SceneOp>,
+    pub gradients: Vec<LinearGradientDef>,
+    pub hit_buckets: Vec<HitBucket>,
+    pub hit_mode: HitMode,
+}
+
+/// Configuration passed into [`build_chart_scene`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneConfig {
+    pub kind: ChartKind,
+    pub curve: CurveKind,
+    pub width: f64,
+    pub height: f64,
+    pub show_grid: bool,
+    pub show_axes: bool,
+    pub show_labels: bool,
+    pub show_dots: bool,
+    pub inner_radius: f64,
+    pub center_label: String,
+    pub center_sublabel: String,
+    pub radial_semi: bool,
+    pub max_points: Option<usize>,
+    pub palette: Vec<String>,
+}
+
+impl Default for SceneConfig {
+    fn default() -> Self {
+        Self {
+            kind: ChartKind::Area,
+            curve: CurveKind::Monotone,
+            width: 560.0,
+            height: 240.0,
+            show_grid: true,
+            show_axes: true,
+            show_labels: true,
+            show_dots: false,
+            inner_radius: 0.62,
+            center_label: String::new(),
+            center_sublabel: String::new(),
+            radial_semi: true,
+            max_points: None,
+            palette: DEFAULT_PALETTE.iter().map(|s| (*s).to_string()).collect(),
+        }
+    }
+}
+
+/// Rich contextual analytics automatically computed for any hovered `HitBucket`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TooltipAnalytics {
+    pub cur_total: f64,
+    pub rank: usize,
+    pub count: usize,
+    pub prev_pct: Option<f64>,
+    pub vs_avg_pct: Option<f64>,
+    pub share_of_all: Option<f64>,
+    pub row_max: f64,
+    pub row_sum: f64,
+}
+
+/// Idle peak/slice callout arrow geometry.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PeakCallout {
+    pub ax: f64,
+    pub ay: f64,
+    pub kx: Option<f64>,
+    pub ky: Option<f64>,
+    pub ex: f64,
+    pub ey: f64,
+    pub tx: f64,
+    pub ty: f64,
+    pub box_w: f64,
+    pub text: String,
+    pub color: String,
+}
+
+pub(crate) type VisibleSeries = (String, String, Vec<DataPoint>);
+
+pub(crate) fn palette_color(palette: &[String], idx: usize) -> String {
+    if palette.is_empty() {
+        DEFAULT_PALETTE[idx % DEFAULT_PALETTE.len()].to_string()
+    } else {
+        palette[idx % palette.len()].clone()
+    }
+}
+
+pub(crate) fn empty_scene(w: f64, h: f64, hit_mode: HitMode) -> SceneIr {
+    SceneIr {
+        width: w,
+        height: h,
+        plot_box: PlotBox {
+            x: 0.0,
+            y: 0.0,
+            w,
+            h,
+        },
+        ops: Vec::new(),
+        gradients: Vec::new(),
+        hit_buckets: Vec::new(),
+        hit_mode,
+    }
+}
+
+/// Compiles chart data and options into a renderer-agnostic [`SceneIr`].
+pub fn build_chart_scene(
+    series: &[ChartSeries],
+    candles: &[Candle],
+    hidden_series: &BTreeSet<String>,
+    cfg: &SceneConfig,
+) -> SceneIr {
+    let w = cfg.width.max(120.0);
+    let h = cfg.height.max(60.0);
+
+    if cfg.kind == ChartKind::Candlestick {
+        return candlestick::build_candlestick_scene(candles, w, h, cfg);
+    }
+
+    let visible: Vec<VisibleSeries> = series
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !hidden_series.contains(&s.name))
+        .map(|(idx, s)| {
+            let color = s
+                .color
+                .clone()
+                .unwrap_or_else(|| palette_color(&cfg.palette, idx));
+            let pts = match cfg.max_points {
+                Some(cap) if cap >= 3 && s.points.len() > cap => lttb_downsample(&s.points, cap),
+                _ => s.points.clone(),
+            };
+            (s.name.clone(), color, pts)
+        })
+        .collect();
+
+    match cfg.kind {
+        ChartKind::Pie | ChartKind::Donut => polar::build_pie_donut_scene(&visible, w, h, cfg),
+        ChartKind::HorizontalBar => cartesian::build_horizontal_bar_scene(&visible, w, h, cfg),
+        ChartKind::Radar => polar::build_radar_scene(&visible, w, h),
+        ChartKind::RadialBar => polar::build_radial_bar_scene(&visible, w, h, cfg),
+        ChartKind::Candlestick => unreachable!(),
+        _ => cartesian::build_cartesian_scene(&visible, w, h, cfg),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_scene_ir_and_hit_test() {
+        let series = vec![ChartSeries::new(
+            "Sales",
+            vec![
+                DataPoint::new("Jan", 120.0),
+                DataPoint::new("Feb", 240.0),
+                DataPoint::new("Mar", 180.0),
+            ],
+        )];
+        let scene = build_chart_scene(&series, &[], &BTreeSet::new(), &SceneConfig::default());
+        assert_eq!(scene.hit_buckets.len(), 3);
+        let hit = hit_test_scene(&scene, scene.hit_buckets[1].x.unwrap(), 100.0).unwrap();
+        assert_eq!(hit.label, "Feb");
+        let meta = compute_tooltip_analytics(&scene, &hit);
+        assert_eq!(meta.rank, 1);
+        assert!((meta.prev_pct.unwrap() - 100.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_candlestick_axes_gridlines_and_value_labels() {
+        let candles = vec![
+            Candle {
+                label: "Mon".into(),
+                open: 410.0,
+                high: 468.0,
+                low: 392.0,
+                close: 452.0,
+            },
+            Candle {
+                label: "Tue".into(),
+                open: 452.0,
+                high: 486.0,
+                low: 430.0,
+                close: 441.0,
+            },
+            Candle {
+                label: "Wed".into(),
+                open: 441.0,
+                high: 512.0,
+                low: 438.0,
+                close: 498.0,
+            },
+        ];
+        let cfg = SceneConfig {
+            kind: ChartKind::Candlestick,
+            show_grid: true,
+            show_axes: true,
+            show_labels: true,
+            ..Default::default()
+        };
+        let sc = build_chart_scene(&[], &candles, &BTreeSet::new(), &cfg);
+        let grid_lines = sc
+            .ops
+            .iter()
+            .filter(|op| matches!(op, SceneOp::Line { stroke, .. } if stroke.is_grid()))
+            .count();
+        let axis_texts = sc
+            .ops
+            .iter()
+            .filter(|op| {
+                matches!(
+                    op,
+                    SceneOp::Text {
+                        kind: TextKind::Axis,
+                        ..
+                    }
+                )
+            })
+            .count();
+        let val_texts = sc
+            .ops
+            .iter()
+            .filter(|op| {
+                matches!(
+                    op,
+                    SceneOp::Text {
+                        kind: TextKind::Value,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert!(grid_lines >= 2);
+        assert!(axis_texts >= candles.len() + 2);
+        assert_eq!(val_texts, candles.len());
+    }
+
+    #[test]
+    fn test_stacked_area_edge_label_alignment() {
+        let s = vec![
+            ChartSeries::new(
+                "A",
+                vec![
+                    DataPoint::new("Jan", 100.0),
+                    DataPoint::new("Feb", 150.0),
+                    DataPoint::new("Mar", 200.0),
+                ],
+            ),
+            ChartSeries::new(
+                "B",
+                vec![
+                    DataPoint::new("Jan", 50.0),
+                    DataPoint::new("Feb", 75.0),
+                    DataPoint::new("Mar", 100.0),
+                ],
+            ),
+        ];
+        let cfg = SceneConfig {
+            kind: ChartKind::StackedArea,
+            show_labels: true,
+            ..Default::default()
+        };
+        let sc = build_chart_scene(&s, &[], &BTreeSet::new(), &cfg);
+        let vals: Vec<_> = sc
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                SceneOp::Text {
+                    align,
+                    kind: TextKind::Value,
+                    ..
+                } => Some(*align),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            vals,
+            vec![TextAlign::Start, TextAlign::Middle, TextAlign::End]
+        );
+    }
+
+    #[test]
+    fn all_15_chart_kinds_golden_invariants() {
+        let series = vec![
+            ChartSeries::new(
+                "A",
+                vec![
+                    DataPoint::new("Jan", 120.0),
+                    DataPoint::new("Feb", 180.0),
+                    DataPoint::new("Mar", 150.0),
+                    DataPoint::new("Apr", 220.0),
+                ],
+            ),
+            ChartSeries::new(
+                "B",
+                vec![
+                    DataPoint::new("Jan", 80.0),
+                    DataPoint::new("Feb", 95.0),
+                    DataPoint::new("Mar", 110.0),
+                    DataPoint::new("Apr", 130.0),
+                ],
+            ),
+        ];
+        let candles = vec![
+            Candle {
+                label: "D1".into(),
+                open: 100.0,
+                high: 120.0,
+                low: 95.0,
+                close: 115.0,
+            },
+            Candle {
+                label: "D2".into(),
+                open: 115.0,
+                high: 125.0,
+                low: 105.0,
+                close: 108.0,
+            },
+        ];
+        let expected: &[(ChartKind, HitMode, usize)] = &[
+            (ChartKind::Area, HitMode::CartesianX, 4),
+            (ChartKind::StackedArea, HitMode::CartesianX, 4),
+            (ChartKind::StackedAreaExpanded, HitMode::CartesianX, 4),
+            (ChartKind::Line, HitMode::CartesianX, 4),
+            (ChartKind::Bar, HitMode::CartesianX, 4),
+            (ChartKind::StackedBar, HitMode::CartesianX, 4),
+            (ChartKind::HorizontalBar, HitMode::CartesianY, 4),
+            (ChartKind::DivergingBar, HitMode::CartesianX, 4),
+            (ChartKind::Scatter, HitMode::CartesianX, 4),
+            (ChartKind::Pie, HitMode::PolarSlice, 4),
+            (ChartKind::Donut, HitMode::PolarSlice, 4),
+            (ChartKind::Radar, HitMode::PolarRadar, 4),
+            (ChartKind::RadialBar, HitMode::PolarRing, 4),
+            (ChartKind::Sparkline, HitMode::CartesianX, 4),
+            (ChartKind::Candlestick, HitMode::CartesianX, 2),
+        ];
+        let hidden = BTreeSet::new();
+        for &(kind, mode, buckets) in expected {
+            let cfg = SceneConfig {
+                kind,
+                ..SceneConfig::default()
+            };
+            let scene = build_chart_scene(&series, &candles, &hidden, &cfg);
+            assert_eq!(scene.hit_mode, mode, "{kind:?} hit_mode mismatch");
+            assert_eq!(scene.hit_buckets.len(), buckets, "{kind:?} bucket count");
+            assert!(!scene.ops.is_empty(), "{kind:?} produced empty ops");
+            for op in &scene.ops {
+                if let SceneOp::Path { d, .. } = op {
+                    assert!(
+                        !d.contains("NaN") && !d.contains("inf"),
+                        "{kind:?} path invalid: {d}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hit_test_scene_index_matches_cartesian_x() {
+        let series = vec![ChartSeries::new(
+            "Rev",
+            vec![
+                DataPoint::new("Q1", 10.0),
+                DataPoint::new("Q2", 40.0),
+                DataPoint::new("Q3", 25.0),
+                DataPoint::new("Q4", 80.0),
+            ],
+        )];
+        let scene = build_chart_scene(&series, &[], &BTreeSet::new(), &SceneConfig::default());
+        for (expected_idx, bucket) in scene.hit_buckets.iter().enumerate() {
+            let bx = bucket.x.unwrap();
+            assert_eq!(hit_test_scene_index(&scene, bx, 100.0), Some(expected_idx));
+        }
+    }
+
+    #[test]
+    fn line_and_area_scenes_split_on_nan_gaps() {
+        let series = vec![ChartSeries::new(
+            "Telemetry",
+            vec![
+                DataPoint::new("T1", 10.0),
+                DataPoint::new("T2", 25.0),
+                DataPoint::new("T3", f64::NAN),
+                DataPoint::new("T4", 30.0),
+                DataPoint::new("T5", 15.0),
+            ],
+        )];
+        let hidden = BTreeSet::new();
+
+        for kind in [ChartKind::Line, ChartKind::Area] {
+            let cfg = SceneConfig {
+                kind,
+                show_dots: true,
+                ..SceneConfig::default()
+            };
+            let scene = build_chart_scene(&series, &[], &hidden, &cfg);
+            let paths: Vec<&str> = scene
+                .ops
+                .iter()
+                .filter_map(|op| match op {
+                    SceneOp::Path { d, .. } => Some(d.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert!(!paths.is_empty());
+            for d in paths {
+                assert_eq!(d.matches('M').count(), 2, "{kind:?} must split on NaN: {d}");
+                assert!(!d.contains("NaN") && !d.contains("inf"));
+            }
+            let dot_count = scene
+                .ops
+                .iter()
+                .filter(|op| matches!(op, SceneOp::Circle { .. }))
+                .count();
+            assert_eq!(dot_count, 4, "{kind:?} must skip dot for NaN point");
+            assert!(scene.hit_buckets[2].rows[0].py.is_none());
+        }
+    }
+
+    #[test]
+    fn hit_test_polar_slice_ring_and_radar() {
+        let series = vec![ChartSeries::new(
+            "Share",
+            vec![
+                DataPoint::new("Alpha", 50.0),
+                DataPoint::new("Beta", 30.0),
+                DataPoint::new("Gamma", 20.0),
+            ],
+        )];
+        let hidden = BTreeSet::new();
+
+        let donut = build_chart_scene(
+            &series,
+            &[],
+            &hidden,
+            &SceneConfig {
+                kind: ChartKind::Donut,
+                ..SceneConfig::default()
+            },
+        );
+        let b0 = &donut.hit_buckets[0];
+        let mid_r = (b0.in_r.unwrap() + b0.out_r.unwrap()) * 0.5;
+        let mid_rad = ((b0.start_deg.unwrap() + b0.end_deg.unwrap()) * 0.5).to_radians();
+        let hx = donut.width * 0.5 + mid_r * mid_rad.cos();
+        let hy = donut.height * 0.5 + mid_r * mid_rad.sin();
+        assert_eq!(hit_test_scene_index(&donut, hx, hy), Some(0));
+
+        let radial = build_chart_scene(
+            &series,
+            &[],
+            &hidden,
+            &SceneConfig {
+                kind: ChartKind::RadialBar,
+                ..SceneConfig::default()
+            },
+        );
+        let r0 = &radial.hit_buckets[0];
+        let r_hit = hit_test_scene_index(&radial, r0.x.unwrap(), r0.y.unwrap());
+        assert_eq!(r_hit, Some(0));
+
+        let radar = build_chart_scene(
+            &series,
+            &[],
+            &hidden,
+            &SceneConfig {
+                kind: ChartKind::Radar,
+                ..SceneConfig::default()
+            },
+        );
+        let a1 = &radar.hit_buckets[1];
+        let a_hit = hit_test_scene_index(&radar, a1.x.unwrap(), a1.y.unwrap());
+        assert_eq!(a_hit, Some(1));
+    }
+}

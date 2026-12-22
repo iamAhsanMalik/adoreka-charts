@@ -1,0 +1,547 @@
+//! Interactive Performance Laboratory for `adoreka-charts` + `dioxus-ui-charts`.
+//! Measures real client-side dataset generation, LTTB downsampling, Scene IR compilation,
+//! SVG DOM element count, multi-chart dashboard rendering, live streaming, and JSON/CSV export.
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+
+use dioxus::prelude::*;
+use dioxus_ui_charts::core::{SceneConfig, build_chart_scene};
+use dioxus_ui_charts::prelude::*;
+use dx_docs_kit::prelude::TocEntry;
+
+pub const PERF_LAB_TOC: &[TocEntry] = &[
+    TocEntry {
+        id: "perf-overview",
+        label: "Performance Laboratory",
+    },
+    TocEntry {
+        id: "perf-controls",
+        label: "Stress Controls",
+    },
+    TocEntry {
+        id: "perf-stage",
+        label: "Live Render Stage",
+    },
+    TocEntry {
+        id: "perf-history",
+        label: "Recorded Runs & Export",
+    },
+];
+
+#[derive(Clone, PartialEq)]
+struct PerfRunRecord {
+    run_id: usize,
+    chart_kind: &'static str,
+    input_points: usize,
+    series_count: usize,
+    chart_count: usize,
+    max_points: Option<usize>,
+    gen_ms: f64,
+    compile_ms: f64,
+    rendered_buckets: usize,
+    scene_ops: usize,
+    svg_dom_nodes: Option<u32>,
+}
+
+fn now_ms() -> f64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window()
+            .and_then(|w| w.performance())
+            .map(|p| p.now())
+            .unwrap_or(0.0)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::sync::OnceLock;
+        use std::time::Instant;
+        static START: OnceLock<Instant> = OnceLock::new();
+        START.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.0
+    }
+}
+
+fn query_svg_node_count() -> Option<u32> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| {
+                d.query_selector_all("[data-perf-stage] [data-chart-canvas] *")
+                    .ok()
+            })
+            .map(|list| list.length())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        None
+    }
+}
+
+fn browser_user_agent() -> String {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window()
+            .and_then(|w| w.navigator().user_agent().ok())
+            .unwrap_or_else(|| "unknown".to_string())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        "native-target".to_string()
+    }
+}
+
+fn generate_series(points: usize, series_count: usize, phase: f64) -> Vec<ChartSeries> {
+    let palette = ["#818cf8", "#38bdf8", "#22c55e", "#f59e0b"];
+    (0..series_count)
+        .map(|s| {
+            let offset = (s as f64) * 1.15 + phase;
+            let data: Vec<DataPoint> = (0..points)
+                .map(|i| {
+                    let x = i as f64;
+                    let v = 420.0
+                        + (x * 0.017 + offset).sin() * 190.0
+                        + (x * 0.004 + offset * 0.5).cos() * 85.0
+                        + (s as f64) * 35.0;
+                    DataPoint::new(format!("T{i}"), v)
+                })
+                .collect();
+            ChartSeries::new(format!("Series {}", s + 1), data)
+                .with_color(palette[s % palette.len()])
+        })
+        .collect()
+}
+
+fn format_json(records: &[PerfRunRecord], ua: &str) -> String {
+    let mut out = String::from("{\n");
+    let _ = writeln!(out, "  \"source\": \"live_browser_measurement\",");
+    let _ = writeln!(out, "  \"user_agent\": {ua:?},");
+    out.push_str("  \"runs\": [\n");
+    for (idx, r) in records.iter().enumerate() {
+        let cap = match r.max_points {
+            Some(v) => v.to_string(),
+            None => "null".to_string(),
+        };
+        let nodes = match r.svg_dom_nodes {
+            Some(v) => v.to_string(),
+            None => "null".to_string(),
+        };
+        let comma = if idx + 1 < records.len() { "," } else { "" };
+        let _ = writeln!(
+            out,
+            "    {{\"run_id\": {}, \"chart_kind\": {:?}, \"input_points\": {}, \"series_count\": {}, \"chart_count\": {}, \"max_points\": {}, \"gen_ms\": {:.3}, \"compile_ms\": {:.3}, \"rendered_buckets\": {}, \"scene_ops\": {}, \"svg_dom_nodes\": {}}}{comma}",
+            r.run_id,
+            r.chart_kind,
+            r.input_points,
+            r.series_count,
+            r.chart_count,
+            cap,
+            r.gen_ms,
+            r.compile_ms,
+            r.rendered_buckets,
+            r.scene_ops,
+            nodes,
+        );
+    }
+    out.push_str("  ]\n}");
+    out
+}
+
+fn format_csv(records: &[PerfRunRecord]) -> String {
+    let mut out = String::from(
+        "run_id,chart_kind,input_points,series_count,chart_count,max_points,gen_ms,compile_ms,rendered_buckets,scene_ops,svg_dom_nodes\n",
+    );
+    for r in records {
+        let cap = r
+            .max_points
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "none".to_string());
+        let nodes = r
+            .svg_dom_nodes
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "unavailable".to_string());
+        let _ = writeln!(
+            out,
+            "{},{},{},{},{},{},{:.3},{:.3},{},{},{}",
+            r.run_id,
+            r.chart_kind,
+            r.input_points,
+            r.series_count,
+            r.chart_count,
+            cap,
+            r.gen_ms,
+            r.compile_ms,
+            r.rendered_buckets,
+            r.scene_ops,
+            nodes,
+        );
+    }
+    out
+}
+
+#[component]
+pub fn PerfLabView() -> Element {
+    let mut point_count = use_signal(|| 1_000usize);
+    let mut lttb_cap = use_signal(|| Some(200usize));
+    let mut chart_kind = use_signal(|| ChartKind::Area);
+    let mut series_count = use_signal(|| 2usize);
+    let mut chart_count = use_signal(|| 1usize);
+    let mut remount_tick = use_signal(|| 0u32);
+    let mut streaming = use_signal(|| false);
+    let mut stream_ticks = use_signal(|| 0u32);
+    let mut export_tab = use_signal(|| "json");
+    let mut runs = use_signal(Vec::<PerfRunRecord>::new);
+    let mut active_series = use_signal(|| generate_series(1_000, 2, 0.0));
+
+    let ua = use_memo(browser_user_agent);
+
+    // Scenario F: live streaming updates driven by reactive `use_resource` (zero idle timers)
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut s_sig = active_series;
+        let mut ticks_sig = stream_ticks;
+        let _stream_task = use_resource(move || async move {
+            if !*streaming.read() {
+                return;
+            }
+            loop {
+                gloo_timers::future::TimeoutFuture::new(120).await;
+                if !*streaming.peek() {
+                    break;
+                }
+                let next_tick = *ticks_sig.peek() + 1;
+                ticks_sig.set(next_tick);
+                let pts = (*point_count.peek()).min(2_000);
+                let sc = *series_count.peek();
+                s_sig.set(generate_series(pts, sc, (next_tick as f64) * 0.25));
+            }
+        });
+    }
+
+    let mut run_benchmark = move || {
+        let pts = *point_count.peek();
+        let sc = *series_count.peek();
+        let cc = *chart_count.peek();
+        let kind = *chart_kind.peek();
+        // Guard against rendering >10K raw SVG elements without LTTB downsampling
+        let effective_cap = match *lttb_cap.peek() {
+            None if pts > 10_000 => Some(500),
+            other => other,
+        };
+
+        let t0 = now_ms();
+        let generated = generate_series(pts, sc, 0.0);
+        let t1 = now_ms();
+
+        let cfg = SceneConfig {
+            kind,
+            max_points: effective_cap,
+            show_labels: false,
+            ..SceneConfig::default()
+        };
+        let hidden = BTreeSet::new();
+        let c0 = now_ms();
+        let compiled = build_chart_scene(&generated, &[], &hidden, &cfg);
+        let c1 = now_ms();
+
+        let buckets = compiled.hit_buckets.len();
+        let ops_len = compiled.ops.len();
+        active_series.set(generated);
+        let dom_nodes = query_svg_node_count();
+
+        let next_id = runs.peek().len() + 1;
+        runs.write().push(PerfRunRecord {
+            run_id: next_id,
+            chart_kind: kind.as_str(),
+            input_points: pts,
+            series_count: sc,
+            chart_count: cc,
+            max_points: effective_cap,
+            gen_ms: (t1 - t0).max(0.0),
+            compile_ms: (c1 - c0).max(0.0),
+            rendered_buckets: buckets,
+            scene_ops: ops_len,
+            svg_dom_nodes: dom_nodes,
+        });
+    };
+
+    let pts_val = *point_count.read();
+    let cap_val = *lttb_cap.read();
+    let kind_val = *chart_kind.read();
+    let sc_val = *series_count.read();
+    let cc_val = *chart_count.read();
+    let is_streaming = *streaming.read();
+    let ticks = *stream_ticks.read();
+    let tick_key = *remount_tick.read();
+    let recorded = runs.read().clone();
+    let latest = recorded.last().cloned();
+    let active_export = *export_tab.read();
+    let ua_str = ua.read().clone();
+
+    let effective_render_cap = match cap_val {
+        None if pts_val > 10_000 => Some(500),
+        other => other,
+    };
+
+    rsx! {
+        article { class: "dx-doc-article",
+            section { id: "perf-overview", class: "dx-component-header",
+                span { class: "dx-kicker", "LIVE BROWSER PERFORMANCE LABORATORY" }
+                h1 { class: "dx-h1", "Dioxus Charts Performance Lab" }
+                p { class: "dx-lead",
+                    "Real-time, client-side benchmark laboratory running the actual pure-Rust adoreka-charts engine and dioxus-ui-charts SVG primitives in your browser. Zero simulated or hardcoded numbers."
+                }
+            }
+
+            section { id: "perf-controls", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Stress Test Controls" }
+                div { class: "toolbar",
+                    span { class: "doc-pill", "Dataset:" }
+                    for &n in &[1_000usize, 10_000, 100_000, 1_000_000] {
+                        button {
+                            key: "pts-{n}",
+                            r#type: "button",
+                            class: "btn",
+                            "data-testid": "perf-size-{n}",
+                            "aria-pressed": if pts_val == n { "true" } else { "false" },
+                            onclick: move |_| point_count.set(n),
+                            if n >= 1_000_000 { "1M" } else { "{n / 1_000}K" }
+                        }
+                    }
+
+                    span { class: "doc-pill", "LTTB Cap:" }
+                    for &(label, cap) in &[("200", Some(200usize)), ("500", Some(500)), ("1K", Some(1_000)), ("Off (≤10K)", None)] {
+                        button {
+                            key: "cap-{label}",
+                            r#type: "button",
+                            class: "btn",
+                            "aria-pressed": if cap_val == cap { "true" } else { "false" },
+                            onclick: move |_| lttb_cap.set(cap),
+                            "{label}"
+                        }
+                    }
+                }
+
+                div { class: "toolbar",
+                    span { class: "doc-pill", "Chart:" }
+                    for &(label, k) in &[
+                        ("Area", ChartKind::Area),
+                        ("Line", ChartKind::Line),
+                        ("StackedArea", ChartKind::StackedArea),
+                        ("Bar", ChartKind::Bar),
+                        ("Scatter", ChartKind::Scatter),
+                        ("Sparkline", ChartKind::Sparkline),
+                    ] {
+                        button {
+                            key: "kind-{label}",
+                            r#type: "button",
+                            class: "btn",
+                            "aria-pressed": if kind_val == k { "true" } else { "false" },
+                            onclick: move |_| chart_kind.set(k),
+                            "{label}"
+                        }
+                    }
+
+                    span { class: "doc-pill", "Series:" }
+                    for &sc in &[1usize, 2, 4] {
+                        button {
+                            key: "sc-{sc}",
+                            r#type: "button",
+                            class: "btn",
+                            "aria-pressed": if sc_val == sc { "true" } else { "false" },
+                            onclick: move |_| series_count.set(sc),
+                            "{sc}"
+                        }
+                    }
+
+                    span { class: "doc-pill", "Charts:" }
+                    for &cc in &[1usize, 4, 10] {
+                        button {
+                            key: "cc-{cc}",
+                            r#type: "button",
+                            class: "btn",
+                            "data-testid": "perf-charts-{cc}",
+                            "aria-pressed": if cc_val == cc { "true" } else { "false" },
+                            onclick: move |_| chart_count.set(cc),
+                            "{cc}"
+                        }
+                    }
+                }
+
+                div { class: "toolbar",
+                    button {
+                        r#type: "button",
+                        class: "btn btn--primary",
+                        "data-testid": "perf-run",
+                        onclick: move |_| run_benchmark(),
+                        "Run Benchmark"
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn",
+                        "data-testid": "perf-stream",
+                        "aria-pressed": if is_streaming { "true" } else { "false" },
+                        onclick: move |_| {
+                            let next = !*streaming.read();
+                            streaming.set(next);
+                        },
+                        if is_streaming { "Stop Live Stream ({ticks})" } else { "Start Live Stream" }
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn",
+                        "data-testid": "perf-remount",
+                        onclick: move |_| {
+                            let next = *remount_tick.read() + 1;
+                            remount_tick.set(next);
+                        },
+                        "Remount Charts ({tick_key})"
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn",
+                        "data-testid": "perf-reset",
+                        onclick: move |_| {
+                            streaming.set(false);
+                            stream_ticks.set(0);
+                            runs.write().clear();
+                            point_count.set(1_000);
+                            lttb_cap.set(Some(200));
+                            chart_kind.set(ChartKind::Area);
+                            series_count.set(2);
+                            chart_count.set(1);
+                            active_series.set(generate_series(1_000, 2, 0.0));
+                        },
+                        "Reset"
+                    }
+                }
+
+                if let Some(ref r) = latest {
+                    div { class: "dx-perf-grid", "data-testid": "perf-summary",
+                        div { class: "dx-perf-card",
+                            strong { "Dataset Generation ({r.input_points} pts × {r.series_count})" }
+                            p { "{r.gen_ms:.2} ms (measured live on your device)" }
+                        }
+                        div { class: "dx-perf-card",
+                            strong { "LTTB + Scene IR Compile" }
+                            p { "{r.compile_ms:.2} ms · {r.rendered_buckets} buckets · {r.scene_ops} ops" }
+                        }
+                        div { class: "dx-perf-card",
+                            strong { "SVG DOM Nodes (Stage)" }
+                            p {
+                                if let Some(n) = r.svg_dom_nodes {
+                                    "{n} nodes across {r.chart_count} chart(s)"
+                                } else {
+                                    "unavailable"
+                                }
+                            }
+                        }
+                        div { class: "dx-perf-card",
+                            strong { "Runtime Environment" }
+                            p { "{ua_str}" }
+                        }
+                    }
+                }
+            }
+
+            section { id: "perf-stage", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Live Render Stage ({cc_val} chart(s))" }
+                div {
+                    key: "stage-{tick_key}",
+                    "data-perf-stage": "",
+                    class: if cc_val > 1 { "grid-2" } else { "" },
+                    for idx in 0..cc_val {
+                        chart::Root {
+                            key: "perf-chart-{idx}",
+                            kind: kind_val,
+                            series: active_series,
+                            max_points: effective_render_cap,
+                            show_values: false,
+                            show_callouts: false,
+                            tooltip_mode: TooltipMode::Pinned,
+                            chart::Header {
+                                chart::Title {
+                                    description: Some(format!(
+                                        "{pts_val} input pts · LTTB cap: {effective_render_cap:?} · {sc_val} series"
+                                    )),
+                                    "Benchmark Chart #{idx + 1}"
+                                }
+                                chart::Legend {}
+                            }
+                            chart::Canvas { aria_label: Some(format!("Performance benchmark chart {}", idx + 1)) }
+                            chart::Tooltip {}
+                        }
+                    }
+                }
+            }
+
+            section { id: "perf-history", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Recorded Live Measurements & Raw Export" }
+                if recorded.is_empty() {
+                    p { class: "dx-p",
+                        "No runs recorded yet. Click \"Run Benchmark\" above to capture live measurements on your device."
+                    }
+                } else {
+                    div { class: "kit-table-scroll",
+                        table { class: "kit-api-table", "data-testid": "perf-results-table",
+                            thead {
+                                tr {
+                                    th { "RUN" }
+                                    th { "KIND" }
+                                    th { "POINTS" }
+                                    th { "CAP" }
+                                    th { "GEN (MS)" }
+                                    th { "COMPILE (MS)" }
+                                    th { "OPS" }
+                                }
+                            }
+                            tbody {
+                                for r in recorded.iter() {
+                                    tr { key: "run-{r.run_id}",
+                                        td { "#{r.run_id}" }
+                                        td { code { class: "kit-inline-code", "{r.chart_kind}" } }
+                                        td { "{r.input_points}" }
+                                        td {
+                                            if let Some(c) = r.max_points { "{c}" } else { "none" }
+                                        }
+                                        td { "{r.gen_ms:.2}" }
+                                        td { "{r.compile_ms:.2}" }
+                                        td { "{r.scene_ops}" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    div { class: "toolbar",
+                        button {
+                            r#type: "button",
+                            class: "btn",
+                            "data-testid": "export-json-tab",
+                            "aria-pressed": if active_export == "json" { "true" } else { "false" },
+                            onclick: move |_| export_tab.set("json"),
+                            "JSON Export"
+                        }
+                        button {
+                            r#type: "button",
+                            class: "btn",
+                            "data-testid": "export-csv-tab",
+                            "aria-pressed": if active_export == "csv" { "true" } else { "false" },
+                            onclick: move |_| export_tab.set("csv"),
+                            "CSV Export"
+                        }
+                    }
+                    pre { class: "code-block", "data-testid": "perf-export-output",
+                        code {
+                            if active_export == "json" {
+                                "{format_json(&recorded, &ua_str)}"
+                            } else {
+                                "{format_csv(&recorded)}"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

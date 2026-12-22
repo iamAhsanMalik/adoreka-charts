@@ -100,12 +100,13 @@ pub fn Root(
         height_sig.set(height);
     }
 
-    // Only spawn the 50ms animation timer on wasm32 when auto_rotate is explicitly active,
-    // the user is not dragging, and the Globe projection is selected. Zero idle timers otherwise.
+    // Reactive 50ms animation timer on wasm32 driven by `use_resource`:
+    // subscribes to `rotate`, `is_dragging`, and `projection` so toggling auto-rotate on/off
+    // or ending a pointer drag cleanly starts or cancels the loop with zero idle timers.
     #[cfg(target_arch = "wasm32")]
     {
         let mut cam_rot = camera;
-        use_future(move || async move {
+        let _rotation = use_resource(move || async move {
             let active = *rotate.read()
                 && !*is_dragging.read()
                 && *projection.read() == MapProjection::Globe;

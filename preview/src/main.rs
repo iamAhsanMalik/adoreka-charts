@@ -3,6 +3,7 @@
 
 mod docs_data;
 mod docs_views;
+mod perf_lab;
 mod showcase;
 
 use dioxus::prelude::*;
@@ -13,6 +14,7 @@ use crate::docs_views::{
     AccessibilityView, ApiChartView, ApiSyncView, ApiWorldMapView, ChartCategoryView,
     InstallationView, ThemingView, WorldMapDocView,
 };
+use crate::perf_lab::{PERF_LAB_TOC, PerfLabView};
 use crate::showcase::OverviewShowcase;
 
 const PREVIEW_CSS: Asset = asset!("/assets/preview.css");
@@ -32,6 +34,11 @@ fn App() -> Element {
     let callouts_on = *show_callouts.read();
     let is_sync = *sync_enabled.read();
     let page_id = *active_id.read();
+    let toc = if page_id == "perf-lab" {
+        PERF_LAB_TOC
+    } else {
+        toc_for(page_id)
+    };
 
     rsx! {
         document::Stylesheet { href: PREVIEW_CSS }
@@ -44,9 +51,23 @@ fn App() -> Element {
             nav_items: NAV_ITEMS,
             active_id: page_id,
             on_select: move |id| active_id.set(id),
-            toc_items: toc_for(page_id),
+            toc_items: toc,
             snapshot_stats: SNAPSHOT_STATS,
             header_extra: Some(rsx! {
+                button {
+                    r#type: "button",
+                    class: "kit-pill-btn",
+                    "data-testid": "open-perf-lab",
+                    "aria-pressed": if page_id == "perf-lab" { "true" } else { "false" },
+                    onclick: move |_| {
+                        if *active_id.read() == "perf-lab" {
+                            active_id.set("overview");
+                        } else {
+                            active_id.set("perf-lab");
+                        }
+                    },
+                    "Perf Lab"
+                }
                 button {
                     r#type: "button",
                     class: "kit-pill-btn",
@@ -90,6 +111,7 @@ fn App() -> Element {
                         on_navigate: move |id| active_id.set(id),
                     }
                 },
+                "perf-lab" => rsx! { PerfLabView {} },
                 "installation" => rsx! { InstallationView {} },
                 "theming" => rsx! { ThemingView {} },
                 "charts-area" | "charts-bar" | "charts-radial" | "charts-line" | "charts-financial" => rsx! {

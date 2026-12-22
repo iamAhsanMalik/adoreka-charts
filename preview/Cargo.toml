@@ -9,3 +9,7 @@ publish = false
 dioxus = { workspace = true, default-features = true, features = ["web"] }
 dioxus-ui-charts = { workspace = true, features = ["full"] }
 dx-docs-kit = { git = "https://github.com/iamAhsanMalik/docs-kit", rev = "fcb9e4d6ed1643fd40ae3e472d0e26f78650f118" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+gloo-timers = { version = "0.4", features = ["futures"] }
+web-sys = { version = "0.3", features = ["Document", "Navigator", "NodeList", "Performance", "Window"] }

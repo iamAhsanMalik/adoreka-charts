@@ -1,0 +1,69 @@
+name: Rust Benchmarks
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+    paths:
+      - crates/adoreka-charts/**
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/benchmarks.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  criterion:
+    if: github.event.pull_request.draft != true
+    name: Criterion Core Benchmarks
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DioxusLabs/dioxus-ci/actions/setup-dioxus@v0.1.0
+        with:
+          toolchain: 1.98.1
+          targets: x86_64-unknown-linux-gnu
+          cache: "false"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: criterion-benches
+          cache-all-crates: "true"
+          cache-on-failure: "true"
+      - name: Run Criterion benchmarks
+        run: |
+          cargo bench -p adoreka-charts --bench chart_benchmarks -- \
+            --warm-up-time 1 --measurement-time 3 --sample-size 20
+      - name: Write benchmark summary
+        if: always()
+        run: |
+          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import glob, json, os
+          print("## Criterion Core Benchmarks (`adoreka-charts`)\n")
+          print("| Benchmark | Median | Mean | Std Dev |")
+          print("|---|---:|---:|---:|")
+          for path in sorted(glob.glob("target/criterion/**/new/estimates.json", recursive=True)):
+              rel = os.path.relpath(os.path.dirname(os.path.dirname(path)), "target/criterion")
+              with open(path) as f:
+                  d = json.load(f)
+              def fmt(ns):
+                  if ns >= 1e6: return f"{ns/1e6:.2f} ms"
+                  if ns >= 1e3: return f"{ns/1e3:.2f} µs"
+                  return f"{ns:.1f} ns"
+              med = fmt(d["median"]["point_estimate"])
+              mean = fmt(d["mean"]["point_estimate"])
+              std = fmt(d["std_dev"]["point_estimate"])
+              print(f"| `{rel}` | {med} | {mean} | {std} |")
+          EOF
+      - name: Upload Criterion results
+        uses: actions/upload-artifact@v4
+        with:
+          name: criterion-results-${{ github.sha }}
+          path: target/criterion
+          retention-days: 14

@@ -77,19 +77,26 @@ impl ChartContext {
     }
 
     /// Updates local hover state and broadcasts the active bucket label to `SyncGroup` if enabled.
+    /// Skips redundant `SyncGroup` signal writes when the active label has not changed.
     pub fn set_hover(&mut self, next: Option<HoverState>) {
         if let Some(mut sync) = self.sync
-            && *sync.enabled.read()
+            && *sync.enabled.peek()
         {
             match &next {
-                Some(h) => sync.active_label.set(Some(h.bucket.label.clone())),
+                Some(h) => {
+                    let changed =
+                        sync.active_label.peek().as_deref() != Some(h.bucket.label.as_str());
+                    if changed {
+                        sync.active_label.set(Some(h.bucket.label.clone()));
+                    }
+                }
                 None => {
                     let prev_lbl = self
                         .hover_state
-                        .read()
+                        .peek()
                         .as_ref()
                         .map(|h| h.bucket.label.clone());
-                    if prev_lbl.is_some() && *sync.active_label.read() == prev_lbl {
+                    if prev_lbl.is_some() && *sync.active_label.peek() == prev_lbl {
                         sync.active_label.set(None);
                     }
                 }
