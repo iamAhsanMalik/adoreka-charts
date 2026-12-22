@@ -255,7 +255,12 @@ fn append_run_forward(d: &mut String, run: &[(f64, f64)], curve: CurveKind) {
 /// Builds an SVG path string using Linear, Step-After, or Monotone cubic Hermite splines.
 /// Splits non-finite (`NaN`/`Inf`) gaps into disjoint `M` subpaths and guards duplicate-X.
 pub fn build_curve_path(pts: &[(f64, f64)], curve: CurveKind) -> String {
-    let mut d = String::new();
+    let bytes_per_pt = match curve {
+        CurveKind::Monotone => 48,
+        CurveKind::Step => 28,
+        CurveKind::Linear => 18,
+    };
+    let mut d = String::with_capacity(pts.len().saturating_mul(bytes_per_pt));
     for run in pts.split(|(x, y)| !x.is_finite() || !y.is_finite()) {
         if !run.is_empty() {
             append_run_forward(&mut d, run, curve);
@@ -323,10 +328,17 @@ fn append_area_band_run(
 /// Bezier control points so adjacent stacked area bands share an exact seam-free boundary.
 /// When `top` and `bottom` have equal length, non-finite points split into disjoint polygons.
 pub fn build_area_band_path(top: &[(f64, f64)], bottom: &[(f64, f64)], curve: CurveKind) -> String {
+    let bytes_per_pt = match curve {
+        CurveKind::Monotone => 96,
+        CurveKind::Step => 56,
+        CurveKind::Linear => 36,
+    };
+    let cap = top.len().max(bottom.len()).saturating_mul(bytes_per_pt);
+
     if top.len() == bottom.len() {
-        let mut d = String::new();
-        let mut run_top = Vec::new();
-        let mut run_bot = Vec::new();
+        let mut d = String::with_capacity(cap);
+        let mut run_top = Vec::with_capacity(top.len());
+        let mut run_bot = Vec::with_capacity(bottom.len());
         for (&t, &b) in top.iter().zip(bottom.iter()) {
             if t.0.is_finite() && t.1.is_finite() && b.0.is_finite() && b.1.is_finite() {
                 run_top.push(t);
@@ -353,7 +365,7 @@ pub fn build_area_band_path(top: &[(f64, f64)], bottom: &[(f64, f64)], curve: Cu
         .copied()
         .filter(|(x, y)| x.is_finite() && y.is_finite())
         .collect();
-    let mut d = String::new();
+    let mut d = String::with_capacity(cap);
     append_area_band_run(&mut d, &clean_top, &clean_bot, curve);
     d
 }
@@ -514,7 +526,6 @@ mod tests {
         let lower_band = build_area_band_path(&mid, &bot, CurveKind::Monotone);
         let upper_band = build_area_band_path(&top, &mid, CurveKind::Monotone);
 
-        // Extract cubic segments before the closing L (top edge) vs after L (bottom edge)
         let lower_top_part = lower_band.split(" L").next().unwrap();
         let upper_bot_part = upper_band
             .split(" L")
@@ -547,8 +558,6 @@ mod tests {
         assert_eq!(lower_top_cubics.len(), 3);
         assert_eq!(upper_bot_cubics.len(), 3);
 
-        // Every forward cubic (p0 -> cp1, cp2 -> p1) on lower_band's top edge must equal
-        // the exact reversed cubic (p1 -> cp2, cp1 -> p0) on upper_band's bottom edge.
         for (i, fwd) in lower_top_cubics.iter().enumerate() {
             let rev = upper_bot_cubics[2 - i];
             assert_eq!(fwd[0], rev[1], "cp1 must match reversed cp2 at seg {i}");

@@ -1,5 +1,5 @@
 //! `chart::Canvas` — renders `Rc<SceneIr>` to pure SVG (Blitz/SSR/Web/Desktop) with
-//! viewBox-scaled O(log N) binary-search hit-testing, an isolated `ChartHoverOverlay`
+//! viewBox-scaled `O(log N)` binary-search hit-testing, an isolated `ChartHoverOverlay`
 //! component so pointer moves never re-render static SVG geometry, `data-part` theming hooks,
 //! a visually-hidden accessible data table fallback, and Dioxus 0.8 `NamedKey` navigation.
 
@@ -225,13 +225,13 @@ pub fn Canvas(
                             SceneOp::Line { x1, y1, x2, y2, stroke, stroke_width, dashed } => rsx! {
                                 line {
                                     key: "l-{idx}",
-                                    "data-part": if stroke == "grid" || stroke == "grid-strong" { "grid" } else { "mark" },
+                                    "data-part": if stroke.is_grid() { "grid" } else { "mark" },
                                     x1: "{x1}",
                                     y1: "{y1}",
                                     x2: "{x2}",
                                     y2: "{y2}",
-                                    stroke: if stroke == "grid" { "var(--dx-chart-grid, currentColor)" } else if stroke == "grid-strong" { "var(--dx-chart-grid-strong, currentColor)" } else { "{stroke}" },
-                                    stroke_opacity: if stroke == "grid" { "0.14" } else if stroke == "grid-strong" { "0.26" } else { "1" },
+                                    stroke: "{stroke.as_svg()}",
+                                    stroke_opacity: "{stroke.stroke_opacity()}",
                                     stroke_width: "{stroke_width}",
                                     stroke_dasharray: if *dashed { Some("3 3") } else { None },
                                 }
@@ -241,9 +241,9 @@ pub fn Canvas(
                                     key: "p-{idx}",
                                     "data-part": "mark",
                                     d: "{d}",
-                                    fill: "{fill}",
+                                    fill: "{fill.as_svg()}",
                                     fill_opacity: "{fill_opacity}",
-                                    stroke: if stroke == "surface" { "var(--dx-chart-surface, #09090b)" } else { "{stroke}" },
+                                    stroke: "{stroke.as_svg()}",
                                     stroke_width: "{stroke_width}",
                                 }
                             },
@@ -254,9 +254,9 @@ pub fn Canvas(
                                     cx: "{cx}",
                                     cy: "{cy}",
                                     r: "{r}",
-                                    fill: "{fill}",
+                                    fill: "{fill.as_svg()}",
                                     fill_opacity: "{fill_opacity}",
-                                    stroke: if stroke == "surface" { "var(--dx-chart-surface, #09090b)" } else { "{stroke}" },
+                                    stroke: "{stroke.as_svg()}",
                                     stroke_width: "{stroke_width}",
                                 }
                             },

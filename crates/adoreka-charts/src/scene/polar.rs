@@ -1,0 +1,347 @@
+//! Polar chart scene builders: Pie, Donut, Radar, and RadialBar.
+
+use std::fmt::Write as _;
+
+use crate::data::{ChartKind, format_number};
+use crate::math::donut_arc_path;
+
+use super::{
+    HitBucket, HitMode, Paint, PlotBox, SceneConfig, SceneIr, SceneOp, TextAlign, TextKind,
+    TooltipRow, VisibleSeries, empty_scene, palette_color,
+};
+
+pub(crate) fn build_pie_donut_scene(
+    visible: &[VisibleSeries],
+    w: f64,
+    h: f64,
+    cfg: &SceneConfig,
+) -> SceneIr {
+    let Some((_, _, pts)) = visible.first() else {
+        return empty_scene(w, h, HitMode::PolarSlice);
+    };
+    let mut ops = Vec::with_capacity(pts.len() + 2);
+    let mut hit_buckets = Vec::with_capacity(pts.len());
+    let cx = w * 0.5;
+    let cy = h * 0.5;
+    let out_r = (w.min(h) * 0.5 - 24.0).max(24.0);
+    let in_r = if cfg.kind == ChartKind::Donut {
+        out_r * cfg.inner_radius.clamp(0.25, 0.85)
+    } else {
+        0.0
+    };
+    let total: f64 = pts.iter().map(|p| p.value.max(0.0)).sum::<f64>().max(1e-9);
+    let mut angle = -90.0_f64;
+
+    for (i, p) in pts.iter().enumerate() {
+        let v = p.value.max(0.0);
+        let sweep = (v / total) * 360.0;
+        let color = p
+            .color
+            .clone()
+            .unwrap_or_else(|| palette_color(&cfg.palette, i));
+        ops.push(SceneOp::Path {
+            d: donut_arc_path(cx, cy, in_r, out_r, angle + 90.0, angle + sweep + 90.0),
+            fill: Paint::Color(color.clone()),
+            fill_opacity: 1.0,
+            stroke: Paint::Surface,
+            stroke_width: 2.0,
+        });
+        hit_buckets.push(HitBucket {
+            index: i,
+            label: p.label.clone(),
+            x: None,
+            y: None,
+            in_r: Some(in_r),
+            out_r: Some(out_r),
+            start_deg: Some(angle),
+            end_deg: Some(angle + sweep),
+            rows: vec![TooltipRow {
+                name: p.label.clone(),
+                color,
+                raw: v,
+                value: format!("{} ({:.1}%)", format_number(v), (v / total) * 100.0),
+                px: None,
+                py: None,
+            }],
+        });
+        angle += sweep;
+    }
+
+    if cfg.kind == ChartKind::Donut && !cfg.center_label.is_empty() {
+        ops.push(SceneOp::Text {
+            x: cx,
+            y: cy + 5.0,
+            text: cfg.center_label.clone(),
+            align: TextAlign::Middle,
+            kind: TextKind::Kpi,
+        });
+        if !cfg.center_sublabel.is_empty() {
+            ops.push(SceneOp::Text {
+                x: cx,
+                y: cy + 22.0,
+                text: cfg.center_sublabel.clone(),
+                align: TextAlign::Middle,
+                kind: TextKind::Axis,
+            });
+        }
+    }
+
+    SceneIr {
+        width: w,
+        height: h,
+        plot_box: PlotBox {
+            x: 0.0,
+            y: 0.0,
+            w,
+            h,
+        },
+        ops,
+        gradients: Vec::new(),
+        hit_buckets,
+        hit_mode: HitMode::PolarSlice,
+    }
+}
+
+pub(crate) fn build_radar_scene(visible: &[VisibleSeries], w: f64, h: f64) -> SceneIr {
+    let axes: Vec<String> = visible
+        .iter()
+        .find(|(_, _, pts)| !pts.is_empty())
+        .map(|(_, _, pts)| pts.iter().map(|p| p.label.clone()).collect())
+        .unwrap_or_default();
+    if visible.is_empty() || axes.is_empty() {
+        return empty_scene(w, h, HitMode::PolarRadar);
+    }
+
+    let n = axes.len().max(3);
+    let cx = w * 0.5;
+    let cy = h * 0.5;
+    let r = (w.min(h) * 0.5 - 34.0).max(24.0);
+    let max_v = visible
+        .iter()
+        .flat_map(|(_, _, pts)| pts.iter().map(|p| p.value))
+        .fold(10.0_f64, f64::max);
+
+    let mut ops = Vec::with_capacity(4 + n * 2 + visible.len());
+    let mut hit_buckets = Vec::with_capacity(n);
+
+    for level in 1..=4 {
+        let lr = r * (level as f64 / 4.0);
+        let mut poly = String::with_capacity(n * 18 + 2);
+        for i in 0..n {
+            let a = (i as f64 / n as f64) * std::f64::consts::TAU - std::f64::consts::FRAC_PI_2;
+            let px = cx + lr * a.cos();
+            let py = cy + lr * a.sin();
+            let _ = write!(poly, "{}{px:.2} {py:.2}", if i == 0 { "M" } else { " L" });
+        }
+        poly.push_str(" Z");
+        ops.push(SceneOp::Path {
+            d: poly,
+            fill: Paint::None,
+            fill_opacity: 1.0,
+            stroke: Paint::Grid,
+            stroke_width: 1.0,
+        });
+    }
+
+    for (i, label) in axes.iter().enumerate() {
+        let a = (i as f64 / n as f64) * std::f64::consts::TAU - std::f64::consts::FRAC_PI_2;
+        let ex = cx + r * a.cos();
+        let ey = cy + r * a.sin();
+        ops.push(SceneOp::Line {
+            x1: cx,
+            y1: cy,
+            x2: ex,
+            y2: ey,
+            stroke: Paint::Grid,
+            stroke_width: 1.0,
+            dashed: false,
+        });
+        ops.push(SceneOp::Text {
+            x: cx + (r + 16.0) * a.cos(),
+            y: cy + (r + 16.0) * a.sin() + 4.0,
+            text: label.clone(),
+            align: TextAlign::Middle,
+            kind: TextKind::Axis,
+        });
+        let mut rows = Vec::with_capacity(visible.len());
+        for (name, color, pts) in visible {
+            let val = pts.get(i).map(|p| p.value).unwrap_or(0.0);
+            rows.push(TooltipRow {
+                name: name.clone(),
+                color: color.clone(),
+                raw: val,
+                value: format_number(val),
+                px: None,
+                py: None,
+            });
+        }
+        hit_buckets.push(HitBucket {
+            index: i,
+            label: label.clone(),
+            x: Some(ex),
+            y: Some(ey),
+            in_r: None,
+            out_r: None,
+            start_deg: None,
+            end_deg: None,
+            rows,
+        });
+    }
+
+    for (_, color, pts) in visible {
+        let mut poly = String::with_capacity(n * 18 + 2);
+        for i in 0..n {
+            let val = pts.get(i).map(|p| p.value).unwrap_or(0.0);
+            let a = (i as f64 / n as f64) * std::f64::consts::TAU - std::f64::consts::FRAC_PI_2;
+            let pr = (val / max_v).clamp(0.0, 1.0) * r;
+            let px = cx + pr * a.cos();
+            let py = cy + pr * a.sin();
+            let _ = write!(poly, "{}{px:.2} {py:.2}", if i == 0 { "M" } else { " L" });
+        }
+        poly.push_str(" Z");
+        ops.push(SceneOp::Path {
+            d: poly,
+            fill: Paint::Color(color.clone()),
+            fill_opacity: 0.22,
+            stroke: Paint::Color(color.clone()),
+            stroke_width: 2.0,
+        });
+    }
+
+    SceneIr {
+        width: w,
+        height: h,
+        plot_box: PlotBox {
+            x: 0.0,
+            y: 0.0,
+            w,
+            h,
+        },
+        ops,
+        gradients: Vec::new(),
+        hit_buckets,
+        hit_mode: HitMode::PolarRadar,
+    }
+}
+
+pub(crate) fn build_radial_bar_scene(
+    visible: &[VisibleSeries],
+    w: f64,
+    h: f64,
+    cfg: &SceneConfig,
+) -> SceneIr {
+    let Some((s_name, _, pts)) = visible.iter().find(|(_, _, p)| !p.is_empty()) else {
+        return empty_scene(w, h, HitMode::PolarRing);
+    };
+    let cx = w * 0.5;
+    let cy = if cfg.radial_semi { h * 0.78 } else { h * 0.5 };
+    let outer_max = if cfg.radial_semi {
+        (w * 0.44).min(h * 0.68)
+    } else {
+        (w.min(h) * 0.42).max(40.0)
+    };
+    let max_v = pts
+        .iter()
+        .map(|p| {
+            if p.value.is_finite() {
+                p.value.max(0.0)
+            } else {
+                0.0
+            }
+        })
+        .fold(0.0_f64, f64::max)
+        .max(1.0);
+    let ring_count = pts.len().max(1);
+    let ring_band = (outer_max * 0.68) / ring_count as f64;
+    let gap = (ring_band * 0.22).min(6.0);
+    let start_base = if cfg.radial_semi { 270.0 } else { 0.0 };
+    let full_sweep = if cfg.radial_semi { 180.0 } else { 359.5 };
+
+    let mut ops = Vec::with_capacity(pts.len() * 2 + 2);
+    let mut hit_buckets = Vec::with_capacity(pts.len());
+
+    for (i, p) in pts.iter().enumerate() {
+        let out_r = outer_max - (i as f64) * ring_band;
+        let in_r = (out_r - (ring_band - gap)).max(8.0);
+        let col = p
+            .color
+            .clone()
+            .unwrap_or_else(|| palette_color(&cfg.palette, i));
+        ops.push(SceneOp::Path {
+            d: donut_arc_path(cx, cy, in_r, out_r, start_base, start_base + full_sweep),
+            fill: Paint::Grid,
+            fill_opacity: 0.12,
+            stroke: Paint::None,
+            stroke_width: 0.0,
+        });
+        let v = if p.value.is_finite() {
+            p.value.max(0.0)
+        } else {
+            0.0
+        };
+        let sweep = ((v / max_v) * full_sweep).clamp(0.5, full_sweep);
+        ops.push(SceneOp::Path {
+            d: donut_arc_path(cx, cy, in_r, out_r, start_base, start_base + sweep),
+            fill: Paint::Color(col.clone()),
+            fill_opacity: 0.92,
+            stroke: Paint::None,
+            stroke_width: 0.0,
+        });
+        let mid_r = (in_r + out_r) * 0.5;
+        let mid_rad = (start_base + sweep - 90.0).to_radians();
+        let px = cx + mid_r * mid_rad.cos();
+        let py = cy + mid_r * mid_rad.sin();
+        hit_buckets.push(HitBucket {
+            index: i,
+            label: p.label.clone(),
+            x: Some(px),
+            y: Some(py),
+            in_r: Some(in_r),
+            out_r: Some(out_r),
+            start_deg: Some(start_base),
+            end_deg: Some(start_base + sweep),
+            rows: vec![TooltipRow {
+                name: s_name.clone(),
+                value: format_number(v),
+                raw: v,
+                color: col,
+                px: Some(px),
+                py: Some(py),
+            }],
+        });
+    }
+
+    if !cfg.center_label.is_empty() {
+        ops.push(SceneOp::Text {
+            x: cx,
+            y: cy - 4.0,
+            text: cfg.center_label.clone(),
+            align: TextAlign::Middle,
+            kind: TextKind::Kpi,
+        });
+    }
+    if !cfg.center_sublabel.is_empty() {
+        ops.push(SceneOp::Text {
+            x: cx,
+            y: cy + 14.0,
+            text: cfg.center_sublabel.clone(),
+            align: TextAlign::Middle,
+            kind: TextKind::Axis,
+        });
+    }
+
+    SceneIr {
+        width: w,
+        height: h,
+        plot_box: PlotBox {
+            x: cx,
+            y: cy,
+            w: outer_max * 2.0,
+            h: outer_max * 2.0,
+        },
+        ops,
+        gradients: Vec::new(),
+        hit_buckets,
+        hit_mode: HitMode::PolarRing,
+    }
+}
