@@ -6,9 +6,9 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use adoreka_charts::{
-    Candle, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE, ReferenceBand, ReferenceLine,
-    RendererMode, ScaleDomain, SceneConfig, TooltipIndicator, TooltipMode, ValueFormatter,
-    XScaleKind, YScaleKind, build_chart_scene,
+    Candle, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE, DownsampleMode, ReferenceBand,
+    ReferenceLine, RendererMode, ScaleDomain, SceneConfig, TooltipIndicator, TooltipMode,
+    ValueFormatter, XScaleKind, YScaleKind, build_chart_scene,
 };
 use dioxus::prelude::*;
 
@@ -68,6 +68,7 @@ pub fn Root(
     #[props(default)] center_sublabel: ReadSignal<String>,
     #[props(default = true)] radial_semi: ReadSignal<bool>,
     #[props(default)] max_points: ReadSignal<Option<usize>>,
+    #[props(default)] downsample_mode: ReadSignal<DownsampleMode>,
     #[props(default)] x_scale: ReadSignal<XScaleKind>,
     #[props(default)] x_domain: ReadSignal<ScaleDomain>,
     #[props(default)] y_scale: ReadSignal<YScaleKind>,
@@ -120,6 +121,7 @@ pub fn Root(
             center_sublabel: center_sublabel.read().clone(),
             radial_semi: *radial_semi.read(),
             max_points: *max_points.read(),
+            downsample_mode: *downsample_mode.read(),
             palette: resolved_palette,
             x_scale: *x_scale.read(),
             x_domain: *x_domain.read(),
