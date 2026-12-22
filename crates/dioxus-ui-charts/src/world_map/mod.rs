@@ -1,24 +1,23 @@
 //! Headless composable `world_map::*` primitives (`Root`, `Canvas`, `CountryCard`, `Controls`,
 //! `Legend`, `Tooltip`) powered by the 177-country Natural Earth 1:110m dataset:
 //! - `Memo<Rc<ProjectedWorldScene>>` so hovering countries never re-projects any geometry
-//! - Isolated `WorldMapSelectionOverlay` so clicking a country re-renders 1 `<path>`, not 177
+//! - Isolated `WorldMapSelectionOverlay` with pin-style selection callout on clicked countries
+//! - Floating cursor-following hover `world_map::Tooltip` (`TooltipMode::Cursor | Inline | Off`)
 //! - Apple Maps–inspired colorful palettes (`MapTheme::AppleDark`, `AppleLight`, `Political`, `Atlas`, `Monochrome`)
 //! - Click-anywhere support: country clicks resolve full static [`CountryInfo`] (flag, ISO-2/3,
 //!   capital, continent/subregion, currency, dial code, UTC offset, area km², coordinates +
 //!   extensible `custom_metadata`); ocean clicks unproject `(lon, lat)` + nearest country
-//! - Respects `prefers-reduced-motion: reduce` on 3D Globe auto-rotation
-//! - Fully flexible headless placement: users choose where and which fields to display via
-//!   `world_map::CountryCard`, `world_map::Controls`, `world_map::Legend`, or custom `use_world_map()` UI.
+//! - Respects `prefers-reduced-motion: reduce` on 3D Globe auto-rotation.
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use adoreka_charts::format_number;
 use adoreka_charts::world_map::{
     Continent, CountryInfo, MapCamera, MapProjection, MapRoute, MapTheme, PinnedCountryCallout,
-    ProjectedWorldScene, build_world_map_scene, iso2_to_flag, nearest_country,
+    ProjectedWorldScene, build_world_map_scene, iso2_to_flag, nearest_country, project_point,
     resolve_country_info, unproject_point,
 };
+use adoreka_charts::{TooltipMode, format_number};
 use dioxus::prelude::*;
 
 /// Event payload emitted when a user clicks any of the 177 countries on `world_map::Canvas`.
@@ -93,6 +92,8 @@ pub struct WorldMapContext {
     pub last_map_click: Signal<Option<MapClickEvent>>,
     /// Currently hovered or keyboard-selected country/region summary.
     pub hovered_region: Signal<Option<String>>,
+    /// Viewport client coordinates `(x, y)` for cursor-following hover tooltips (`None` on keyboard focus).
+    pub hover_client: Signal<Option<(f64, f64)>>,
     /// Optional callback fired when a user clicks a country polygon.
     pub on_country_click: Option<EventHandler<CountryClickEvent>>,
     /// Optional callback fired when a user clicks anywhere on the map (land or ocean).
@@ -207,6 +208,7 @@ pub fn Root(
     let selected_country = use_signal(|| None::<String>);
     let last_map_click = use_signal(|| None::<MapClickEvent>);
     let hovered_region = use_signal(|| None::<String>);
+    let hover_client = use_signal(|| None::<(f64, f64)>);
 
     #[cfg(target_arch = "wasm32")]
     {
@@ -270,6 +272,7 @@ pub fn Root(
         selected_country,
         last_map_click,
         hovered_region,
+        hover_client,
         on_country_click,
         on_map_click,
         scene,
@@ -307,10 +310,13 @@ fn resolve_initial_camera(
 
 /// Renders the memoized 177-country Natural Earth globe/flat map surface with Apple Maps–style
 /// color themes, exact orthographic horizon clipping, choropleth fills, great-circle SLERP routes,
-/// click-anywhere coordinate unprojection, isolated 1-path selection overlay, drag rotation,
-/// wheel zoom, keyboard nav, and a11y table.
+/// click-anywhere coordinate unprojection, isolated 1-path selection overlay + pin-style callout,
+/// drag rotation, wheel zoom, keyboard nav, and a11y table.
 #[component]
-pub fn Canvas(#[props(default)] class: String) -> Element {
+pub fn Canvas(
+    #[props(default)] class: String,
+    #[props(default = true)] show_selection_callout: bool,
+) -> Element {
     let mut ctx = use_world_map();
     let scene = Rc::clone(&ctx.scene.read());
     let active_theme = *ctx.theme.read();
@@ -358,6 +364,7 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                         evt.prevent_default();
                         active_pin_idx.set(None);
                         ctx.hovered_region.set(None);
+                        ctx.hover_client.set(None);
                         ctx.clear_selection();
                     }
                     return;
@@ -366,6 +373,7 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
             };
             if let Some(idx) = next {
                 active_pin_idx.set(Some(idx));
+                ctx.hover_client.set(None);
                 let c = &list[idx];
                 ctx.hovered_region.set(Some(format!(
                     "{} {} ({}) — {}",
@@ -410,6 +418,7 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                 if has_state {
                     evt.prevent_default();
                     ctx.hovered_region.set(None);
+                    ctx.hover_client.set(None);
                     ctx.clear_selection();
                 }
             }
@@ -473,8 +482,8 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                     ctx.is_dragging.set(true);
                 },
                 onpointermove: move |evt| {
+                    let pt = evt.client_coordinates();
                     if let Some((sx, sy, start_lon, start_lat)) = *drag_anchor.peek() {
-                        let pt = evt.client_coordinates();
                         let (lx, ly) = *last_drag_px.peek();
                         if (pt.x - lx).abs() < 0.75 && (pt.y - ly).abs() < 0.75 {
                             return;
@@ -489,6 +498,10 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                         c.lon = (start_lon - dx * 0.35 + 180.0).rem_euclid(360.0) - 180.0;
                         c.lat = (start_lat + dy * 0.25).clamp(-75.0, 75.0);
                         ctx.camera.set(c);
+                    } else if ctx.hovered_region.peek().is_some()
+                        && *ctx.show_country_on_hover.peek()
+                    {
+                        ctx.hover_client.set(Some((pt.x, pt.y)));
                     }
                 },
                 onpointerup: move |_| {
@@ -504,6 +517,9 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                     ctx.is_dragging.set(false);
                     if ctx.hovered_region.peek().is_some() {
                         ctx.hovered_region.set(None);
+                    }
+                    if ctx.hover_client.peek().is_some() {
+                        ctx.hover_client.set(None);
                     }
                 },
                 onclick: move |evt| {
@@ -646,7 +662,11 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                                     stroke: "{base_stroke}",
                                     stroke_width: "0.55",
                                     style: "cursor:pointer;",
-                                    onpointerenter: move |_| {
+                                    onpointerenter: move |evt| {
+                                        let pt = evt.client_coordinates();
+                                        if *ctx.show_country_on_hover.peek() {
+                                            ctx.hover_client.set(Some((pt.x, pt.y)));
+                                        }
                                         if ctx.hovered_region.peek().as_deref() != Some(hover_label.as_str()) {
                                             ctx.hovered_region.set(Some(hover_label.clone()));
                                         }
@@ -691,8 +711,8 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                     }
                 }
 
-                // Isolated 1-path selection overlay — clicking a country never re-diffs 177 paths
-                WorldMapSelectionOverlay {}
+                // Isolated 1-path selection overlay + pin-style callout — never re-diffs 177 paths
+                WorldMapSelectionOverlay { show_callout: show_selection_callout }
 
                 // Great-circle SLERP routes
                 if !scene.routes.is_empty() {
@@ -712,7 +732,11 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                                     g {
                                         key: "rt-{route.id}",
                                         "data-world-map-route": "{route.id}",
-                                        onpointerenter: move |_| {
+                                        onpointerenter: move |evt| {
+                                            let pt = evt.client_coordinates();
+                                            if *ctx.show_country_on_hover.peek() {
+                                                ctx.hover_client.set(Some((pt.x, pt.y)));
+                                            }
                                             ctx.hovered_region.set(Some(route_summary.clone()));
                                         },
                                         onpointerleave: move |_| {
@@ -769,7 +793,11 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
                                 g {
                                     key: "pc-{item.code}",
                                     "data-world-map-callout": "{item.code}",
-                                    onpointerenter: move |_| {
+                                    onpointerenter: move |evt| {
+                                        let pt = evt.client_coordinates();
+                                        if *ctx.show_country_on_hover.peek() {
+                                            ctx.hover_client.set(Some((pt.x, pt.y)));
+                                        }
                                         ctx.hovered_region.set(Some(hover_text.clone()));
                                     },
                                     onpointerleave: move |_| {
@@ -871,10 +899,10 @@ pub fn Canvas(#[props(default)] class: String) -> Element {
     }
 }
 
-/// Isolated 1-path selection overlay so clicking any country highlights it with zero
-/// re-diffing of the 177-country base `<g data-world-map-land>` layer.
+/// Isolated 1-path selection overlay + pin-style callout so clicking any country highlights it
+/// and displays an anchored callout without re-diffing the 177-country base layer.
 #[component]
-fn WorldMapSelectionOverlay() -> Element {
+fn WorldMapSelectionOverlay(show_callout: bool) -> Element {
     let ctx = use_world_map();
     let selected = ctx.selected_country.read().clone();
     let Some(name) = selected else {
@@ -883,6 +911,49 @@ fn WorldMapSelectionOverlay() -> Element {
     let scene = Rc::clone(&ctx.scene.read());
     let Some(country) = scene.countries.iter().find(|c| c.name == name) else {
         return rsx! {};
+    };
+
+    let already_pinned = ctx
+        .pinned_callouts
+        .read()
+        .iter()
+        .any(|p| p.name.eq_ignore_ascii_case(country.name));
+
+    let callout_geom = if show_callout && !already_pinned {
+        ctx.country_info(country.name).and_then(|info| {
+            let pt = project_point(
+                info.centroid_lon,
+                info.centroid_lat,
+                scene.projection,
+                *ctx.camera.read(),
+                scene.width,
+                scene.height,
+            );
+            if !pt.visible {
+                return None;
+            }
+            let title = format!("{} {} ({})", info.flag, info.name, info.iso2);
+            let sub = match info.metric_value {
+                Some(v) => format!("{} · {}", info.capital, format_number(v)),
+                None => format!("{} · {}", info.capital, info.utc_offset),
+            };
+            let max_chars = title.chars().count().max(sub.chars().count());
+            let box_w = ((max_chars as f64) * 5.9 + 20.0).clamp(112.0, 210.0);
+            let box_h = 34.0;
+            let on_right = pt.x < scene.width * 0.62;
+            let tx = (if on_right {
+                pt.x + 28.0
+            } else {
+                pt.x - box_w - 28.0
+            })
+            .clamp(8.0, (scene.width - box_w - 8.0).max(8.0));
+            let ty = (pt.y - 36.0).clamp(8.0, (scene.height - box_h - 8.0).max(8.0));
+            let bx = if on_right { tx } else { tx + box_w };
+            let by = ty + box_h * 0.5;
+            Some((info.iso2, pt.x, pt.y, bx, by, tx, ty, box_w, box_h, title, sub))
+        })
+    } else {
+        None
     };
 
     rsx! {
@@ -896,6 +967,54 @@ fn WorldMapSelectionOverlay() -> Element {
                 fill_opacity: "0.92",
                 stroke: "#ffffff",
                 stroke_width: "1.4",
+            }
+            if let Some((iso2, px, py, bx, by, tx, ty, box_w, box_h, title, sub)) = callout_geom {
+                g { "data-world-map-selection-callout": "{iso2}",
+                    line {
+                        x1: "{px}",
+                        y1: "{py}",
+                        x2: "{bx}",
+                        y2: "{by}",
+                        stroke: "var(--dx-accent, #6366f1)",
+                        stroke_width: "1.4",
+                        stroke_dasharray: "3 2",
+                    }
+                    circle {
+                        cx: "{px}",
+                        cy: "{py}",
+                        r: "4.2",
+                        fill: "var(--dx-accent, #6366f1)",
+                        stroke: "#ffffff",
+                        stroke_width: "1.4",
+                    }
+                    rect {
+                        x: "{tx}",
+                        y: "{ty}",
+                        width: "{box_w}",
+                        height: "{box_h}",
+                        rx: "7",
+                        fill: "var(--dx-chart-surface, #111114)",
+                        stroke: "var(--dx-accent, #6366f1)",
+                        stroke_width: "1.2",
+                    }
+                    text {
+                        x: "{tx + 8.0}",
+                        y: "{ty + 13.5}",
+                        fill: "currentColor",
+                        font_size: "10",
+                        font_weight: "600",
+                        "{title}"
+                    }
+                    text {
+                        x: "{tx + 8.0}",
+                        y: "{ty + 26.0}",
+                        fill: "currentColor",
+                        fill_opacity: "0.78",
+                        font_size: "9",
+                        font_weight: "500",
+                        "{sub}"
+                    }
+                }
             }
         }
     }
@@ -1197,17 +1316,41 @@ pub fn Legend(#[props(default)] class: String) -> Element {
 }
 
 /// Accessible `role="status"` live-region tooltip displaying the hovered or focused country/route.
+/// Defaults to `TooltipMode::Cursor` (floats smoothly next to the pointer, falling back to inline
+/// display when triggered via keyboard navigation).
 #[component]
-pub fn Tooltip(#[props(default)] class: String) -> Element {
+pub fn Tooltip(
+    #[props(default)] mode: TooltipMode,
+    #[props(default)] class: String,
+) -> Element {
     let ctx = use_world_map();
+    if mode == TooltipMode::Off {
+        return rsx! {};
+    }
     let enabled = *ctx.show_country_on_hover.read();
     let hovered = if enabled {
         ctx.hovered_region.read().clone()
     } else {
         None
     };
+    let cursor = *ctx.hover_client.read();
 
     let is_active = hovered.is_some();
+    let style = if !is_active {
+        "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;"
+            .to_string()
+    } else if mode == TooltipMode::Cursor
+        && let Some((cx, cy)) = cursor
+    {
+        format!(
+            "position:fixed;left:clamp(10px, {:.0}px, calc(100vw - 240px));top:clamp(12px, {:.0}px, calc(100vh - 64px));pointer-events:none;z-index:40;",
+            cx + 14.0,
+            cy - 34.0
+        )
+    } else {
+        String::new()
+    };
+
     rsx! {
         div {
             role: "status",
@@ -1215,12 +1358,9 @@ pub fn Tooltip(#[props(default)] class: String) -> Element {
             "aria-atomic": "true",
             class: "{class}",
             "data-world-map-tooltip": "",
+            "data-mode": mode.as_str(),
             "data-active": if is_active { "true" } else { "false" },
-            style: if !is_active {
-                "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;"
-            } else {
-                ""
-            },
+            style: "{style}",
             if let Some(ref region) = hovered {
                 "{region}"
             }

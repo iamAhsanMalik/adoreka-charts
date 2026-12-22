@@ -1,17 +1,19 @@
 //! `chart::Canvas` — renders `Rc<SceneIr>` to pure SVG (universal: Web/Desktop/Mobile/SSR/Blitz)
 //! or HiDPI HTML5 Canvas2D (`wasm32`, 1 DOM node for 50K+ raw marks, zero `document::eval`)
-//! with plot-box clipping for fixed domains/zoom, a single shared dark/light theme & DPR observer
-//! (`MutationObserver` + `matchMedia` + `resize`), inherited typography, full CSS `var(--*)` /
-//! `#RGB` / `#RRGGBB` / `oklch()` / `color-mix()` resolution, viewBox-scaled `O(log N)`
-//! binary-search hit-testing, zero-clone `HoverState`, an isolated `ChartHoverOverlay` component
-//! so pointer moves never re-render static chart geometry, `data-part` theming hooks, a
-//! visually-hidden accessible data table fallback, and Dioxus 0.8 `NamedKey` navigation.
+//! with click-to-highlight selection, plot-box clipping for fixed domains/zoom, a single shared
+//! dark/light theme & DPR observer (`MutationObserver` + `matchMedia` + `resize`), inherited
+//! typography, full CSS `var(--*)` / `#RGB` / `#RRGGBB` / `oklch()` / `color-mix()` resolution,
+//! viewBox-scaled `O(log N)` binary-search hit-testing, zero-clone `HoverState`, an isolated
+//! `ChartHoverOverlay` component so pointer moves never re-render static chart geometry,
+//! `data-part` theming hooks, a visually-hidden accessible data table fallback, and Dioxus 0.8
+//! `NamedKey` navigation.
 
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use adoreka_charts::{
-    HitMode, SceneOp, TextKind, TooltipMode, compute_peak_callout, hit_test_scene_index,
+    HitMode, SceneOp, TextKind, TooltipMode, compute_peak_callout, donut_arc_path,
+    hit_test_scene_index,
 };
 use dioxus::prelude::*;
 
@@ -149,10 +151,6 @@ fn resolve_canvas_paint(
 }
 
 /// Pure-Rust `web-sys` HTML5 Canvas2D renderer for `SceneIr` (zero `document::eval`).
-/// Supports HiDPI `devicePixelRatio` scaling, plot-box clipping for fixed domains/zoom,
-/// inherited CSS typography, full CSS variable & `oklch()`/`color-mix()` resolution,
-/// `CanvasGradient` area fills, `Path2d` vector curves, circles, dashed gridlines, and
-/// crisp axis/value labels.
 #[cfg(target_arch = "wasm32")]
 fn draw_scene_to_canvas2d(canvas_id: &str, scene: &adoreka_charts::SceneIr) {
     use adoreka_charts::{Paint, TextAlign};
@@ -503,10 +501,32 @@ mod shared_theme_bus {
     }
 }
 
+/// Converts element-local pointer coordinates into logical `SceneIr` viewBox coordinates.
+fn element_to_viewbox(
+    coords_x: f64,
+    coords_y: f64,
+    rect: Option<(f64, f64, f64, f64)>,
+    scene_w: f64,
+    scene_h: f64,
+) -> (f64, f64) {
+    if let Some((_, _, rw, rh)) = rect
+        && rw > 1.0
+        && rh > 1.0
+        && scene_w > 0.0
+        && scene_h > 0.0
+    {
+        let scale = (rw / scene_w).min(rh / scene_h).max(1e-6);
+        let ox = (rw - scene_w * scale) * 0.5;
+        let oy = (rh - scene_h * scale) * 0.5;
+        return ((coords_x - ox) / scale, (coords_y - oy) / scale);
+    }
+    (coords_x, coords_y)
+}
+
 /// Headless chart surface supporting both pure SVG and HiDPI HTML5 Canvas2D (`wasm32`)
-/// with plot-box clipping for fixed domains/zoom, a shared dark/light theme & DPR redraw observer,
-/// an isolated hover overlay, `data-part` styling hooks, keyboard navigation, and screen-reader
-/// data table fallback.
+/// with click-to-highlight selection, plot-box clipping for fixed domains/zoom, a shared
+/// dark/light theme & DPR redraw observer, an isolated hover/selection overlay, `data-part`
+/// styling hooks, keyboard navigation, and screen-reader data table fallback.
 #[component]
 pub fn Canvas(
     #[props(default)] class: String,
@@ -515,6 +535,7 @@ pub fn Canvas(
     let mut ctx = use_chart();
     let scene = Rc::clone(&ctx.scene.read());
     let is_canvas = ctx.active_renderer() == "canvas";
+    let has_selection = ctx.selected_bucket.read().is_some();
     let surface_id = use_signal(next_surface_id);
     let mut surface_rect = use_signal(|| None::<(f64, f64, f64, f64)>);
     let mut mounted_surface = use_signal(|| None::<Rc<MountedData>>);
@@ -541,7 +562,9 @@ pub fn Canvas(
         if buckets.is_empty() {
             return;
         }
-        let cur_idx = (*ctx.hover_state.peek()).map(|h| h.bucket_idx);
+        let cur_idx = (*ctx.hover_state.peek())
+            .map(|h| h.bucket_idx)
+            .or(*ctx.selected_bucket.peek());
 
         let next_idx = match evt.key() {
             Key::Named(NamedKey::ArrowRight | NamedKey::ArrowDown) => {
@@ -563,10 +586,27 @@ pub fn Canvas(
                 evt.prevent_default();
                 Some(buckets.len() - 1)
             }
+            Key::Named(NamedKey::Enter) => {
+                if let Some(idx) = cur_idx {
+                    evt.prevent_default();
+                    ctx.toggle_select_bucket(idx);
+                }
+                return;
+            }
+            Key::Character(ref s) if s == " " => {
+                if let Some(idx) = cur_idx {
+                    evt.prevent_default();
+                    ctx.toggle_select_bucket(idx);
+                }
+                return;
+            }
             Key::Named(NamedKey::Escape) => {
-                if ctx.hover_state.peek().is_some() {
+                let had_state =
+                    ctx.hover_state.peek().is_some() || ctx.selected_bucket.peek().is_some();
+                if had_state {
                     evt.prevent_default();
                     ctx.set_hover(None);
+                    ctx.clear_selection();
                 }
                 return;
             }
@@ -593,6 +633,7 @@ pub fn Canvas(
                 client_x: cx,
                 client_y: cy,
                 is_synced: false,
+                is_selected: false,
             }));
         }
     };
@@ -600,18 +641,13 @@ pub fn Canvas(
     let on_pointer = move |evt: PointerEvent| {
         let sc = Rc::clone(&ctx.scene.peek());
         let coords = evt.element_coordinates();
-        let (vx, vy) = if let Some((_, _, rw, rh)) = *surface_rect.peek() {
-            if rw > 1.0 && rh > 1.0 && sc.width > 0.0 && sc.height > 0.0 {
-                let scale = (rw / sc.width).min(rh / sc.height).max(1e-6);
-                let ox = (rw - sc.width * scale) * 0.5;
-                let oy = (rh - sc.height * scale) * 0.5;
-                ((coords.x - ox) / scale, (coords.y - oy) / scale)
-            } else {
-                (coords.x, coords.y)
-            }
-        } else {
-            (coords.x, coords.y)
-        };
+        let (vx, vy) = element_to_viewbox(
+            coords.x,
+            coords.y,
+            *surface_rect.peek(),
+            sc.width,
+            sc.height,
+        );
 
         if let Some(idx) = hit_test_scene_index(&sc, vx, vy) {
             let client = evt.client_coordinates();
@@ -631,16 +667,34 @@ pub fn Canvas(
                 client_x: client.x,
                 client_y: client.y,
                 is_synced: false,
+                is_selected: false,
             }));
         } else if ctx.hover_state.peek().is_some() {
             ctx.set_hover(None);
         }
     };
 
+    let on_click = move |evt: MouseEvent| {
+        let sc = Rc::clone(&ctx.scene.peek());
+        let coords = evt.element_coordinates();
+        let (vx, vy) = element_to_viewbox(
+            coords.x,
+            coords.y,
+            *surface_rect.peek(),
+            sc.width,
+            sc.height,
+        );
+        if let Some(idx) = hit_test_scene_index(&sc, vx, vy) {
+            ctx.toggle_select_bucket(idx);
+        } else if ctx.selected_bucket.peek().is_some() {
+            ctx.clear_selection();
+        }
+    };
+
     let view_box = format!("0 0 {} {}", scene.width, scene.height);
     let resolved_label = aria_label.unwrap_or_else(|| {
         format!(
-            "Interactive {} chart. Use arrow keys or pointer to inspect data points.",
+            "Interactive {} chart. Click or use arrow keys and Enter to inspect and highlight data points.",
             ctx.kind.read().as_str()
         )
     });
@@ -648,14 +702,17 @@ pub fn Canvas(
     let cid_str = format!("dx-chart-canvas-{sid_num}");
     let clip_id = format!("dx-chart-clip-{sid_num}");
     let clip_url = format!("url(#{clip_id})");
+    let canvas_opacity = if has_selection { "0.55" } else { "1" };
     let canvas_style = format!(
-        "display:block;width:100%;height:auto;aspect-ratio:{} / {};",
+        "display:block;width:100%;height:auto;aspect-ratio:{} / {};opacity:{canvas_opacity};transition:opacity 160ms ease;",
         scene.width, scene.height
     );
+    let scene_opacity = if has_selection { "0.52" } else { "1" };
 
     rsx! {
         div {
             "data-chart-canvas-wrap": "",
+            "data-has-selection": if has_selection { "true" } else { "false" },
             style: "position:relative;",
             class: "{class}",
             if is_canvas {
@@ -701,6 +758,7 @@ pub fn Canvas(
                     },
                     onpointermove: on_pointer,
                     onpointerdown: on_pointer,
+                    onclick: on_click,
                     onpointerleave: move |_| {
                         if ctx.hover_state.peek().is_some() {
                             ctx.set_hover(None);
@@ -724,6 +782,7 @@ pub fn Canvas(
                     "aria-roledescription": "interactive chart",
                     "aria-label": "{resolved_label}",
                     view_box: "{view_box}",
+                    style: "cursor:pointer;",
                     onmounted: move |evt| async move {
                         let data = evt.data();
                         mounted_surface.set(Some(data.clone()));
@@ -762,6 +821,7 @@ pub fn Canvas(
                     },
                     onpointermove: on_pointer,
                     onpointerdown: on_pointer,
+                    onclick: on_click,
                     onpointerleave: move |_| {
                         if ctx.hover_state.peek().is_some() {
                             ctx.set_hover(None);
@@ -798,7 +858,10 @@ pub fn Canvas(
                     }
 
                     // Static Scene IR Layer — never re-renders on pointer hover
-                    g { "data-chart-scene": "",
+                    g {
+                        "data-chart-scene": "",
+                        opacity: "{scene_opacity}",
+                        style: "transition:opacity 160ms ease;",
                         for (idx, op) in scene.ops.iter().enumerate() {
                             match op {
                                 SceneOp::Line { x1, y1, x2, y2, stroke, stroke_width, dashed } => rsx! {
@@ -860,7 +923,7 @@ pub fn Canvas(
                         }
                     }
 
-                    // Isolated hover crosshair, active markers, and idle peak callout layer
+                    // Isolated hover crosshair, pinned click-selection highlight, and idle peak callout
                     ChartHoverOverlay {}
                 }
             }
@@ -896,99 +959,285 @@ pub fn Canvas(
     }
 }
 
-/// Isolated reactive overlay component for hover crosshairs, active markers, and idle peak callouts.
+/// Isolated reactive overlay component for hover crosshairs, pinned click-to-highlight
+/// selection bands/arcs/halos, and idle peak callouts.
 #[component]
 fn ChartHoverOverlay() -> Element {
     let ctx = use_chart();
     let scene = Rc::clone(&ctx.scene.read());
     let hover = ctx.effective_hover();
+    let selected_idx = *ctx.selected_bucket.read();
     let show_callouts = *ctx.show_callouts.read();
 
+    let selected_bucket = selected_idx.and_then(|idx| scene.hit_buckets.get(idx));
     let active_bucket = hover.and_then(|h| scene.hit_buckets.get(h.bucket_idx));
-    let peak_callout = if show_callouts && active_bucket.is_none() {
+    let peak_callout = if show_callouts && active_bucket.is_none() && selected_bucket.is_none() {
         compute_peak_callout(&scene)
     } else {
         None
     };
 
+    let n_buckets = scene.hit_buckets.len().max(1);
+    let band_w = (scene.plot_box.w / (n_buckets as f64)).clamp(14.0, 52.0);
+    let band_h = (scene.plot_box.h / (n_buckets as f64)).clamp(14.0, 34.0);
+
     rsx! {
-        if let Some(bucket) = active_bucket {
-            g { "data-chart-overlay": "",
+        // Pinned click-to-highlight selection layer
+        if let Some(sel) = selected_bucket {
+            g {
+                "data-chart-selection": "",
+                "data-selected-index": "{sel.index}",
+                "data-selected-label": "{sel.label}",
                 match scene.hit_mode {
                     HitMode::CartesianX => rsx! {
-                        if let Some(bx) = bucket.x {
+                        if let Some(bx) = sel.x {
+                            rect {
+                                "data-part": "selection-band",
+                                x: "{(bx - band_w * 0.5).max(scene.plot_box.x)}",
+                                y: "{scene.plot_box.y}",
+                                width: "{band_w.min(scene.plot_box.w)}",
+                                height: "{scene.plot_box.h}",
+                                rx: "4",
+                                fill: "var(--dx-accent, #6366f1)",
+                                fill_opacity: "0.14",
+                            }
                             line {
-                                "data-part": "crosshair",
+                                "data-part": "selection-line",
                                 x1: "{bx}",
                                 y1: "{scene.plot_box.y}",
                                 x2: "{bx}",
                                 y2: "{scene.plot_box.y + scene.plot_box.h}",
-                                stroke: "currentColor",
-                                stroke_opacity: "0.28",
-                                stroke_width: "1.2",
-                                stroke_dasharray: "3 3",
+                                stroke: "var(--dx-accent, #6366f1)",
+                                stroke_opacity: "0.75",
+                                stroke_width: "1.6",
                             }
                         }
-                        for (ri, row) in bucket.rows.iter().enumerate() {
+                        for (ri, row) in sel.rows.iter().enumerate() {
                             if let (Some(px), Some(py)) = (row.px, row.py) {
                                 circle {
-                                    key: "hr-{ri}",
-                                    "data-part": "hover-dot",
+                                    key: "sh-{ri}",
                                     cx: "{px}",
                                     cy: "{py}",
-                                    r: "4.8",
+                                    r: "9.0",
                                     fill: "{row.color}",
-                                    stroke: "var(--dx-chart-surface, #09090b)",
-                                    stroke_width: "2",
+                                    fill_opacity: "0.24",
+                                }
+                                circle {
+                                    key: "sd-{ri}",
+                                    "data-part": "selection-dot",
+                                    cx: "{px}",
+                                    cy: "{py}",
+                                    r: "5.6",
+                                    fill: "{row.color}",
+                                    stroke: "#ffffff",
+                                    stroke_width: "2.2",
                                 }
                             }
                         }
                     },
                     HitMode::CartesianY => rsx! {
-                        if let Some(by) = bucket.y {
+                        if let Some(by) = sel.y {
+                            rect {
+                                "data-part": "selection-band",
+                                x: "{scene.plot_box.x}",
+                                y: "{(by - band_h * 0.5).max(scene.plot_box.y)}",
+                                width: "{scene.plot_box.w}",
+                                height: "{band_h.min(scene.plot_box.h)}",
+                                rx: "4",
+                                fill: "var(--dx-accent, #6366f1)",
+                                fill_opacity: "0.14",
+                            }
+                        }
+                        for (ri, row) in sel.rows.iter().enumerate() {
+                            if let (Some(px), Some(py)) = (row.px, row.py) {
+                                circle {
+                                    key: "sy-{ri}",
+                                    "data-part": "selection-dot",
+                                    cx: "{px}",
+                                    cy: "{py}",
+                                    r: "5.8",
+                                    fill: "{row.color}",
+                                    stroke: "#ffffff",
+                                    stroke_width: "2.2",
+                                }
+                            }
+                        }
+                    },
+                    HitMode::PolarSlice => {
+                        let col = sel
+                            .rows
+                            .first()
+                            .map(|r| r.color.as_ref())
+                            .unwrap_or("#6366f1");
+                        let arc_d = if let (Some(in_r), Some(out_r), Some(s), Some(e)) =
+                            (sel.in_r, sel.out_r, sel.start_deg, sel.end_deg)
+                        {
+                            Some(donut_arc_path(
+                                scene.width * 0.5,
+                                scene.height * 0.5,
+                                in_r,
+                                out_r + 3.0,
+                                s + 90.0,
+                                e + 90.0,
+                            ))
+                        } else {
+                            None
+                        };
+                        rsx! {
+                            if let Some(d) = arc_d {
+                                path {
+                                    "data-part": "selection-slice",
+                                    d: "{d}",
+                                    fill: "{col}",
+                                    fill_opacity: "1.0",
+                                    stroke: "#ffffff",
+                                    stroke_width: "2.4",
+                                }
+                            }
+                        }
+                    }
+                    HitMode::PolarRing => {
+                        let col = sel
+                            .rows
+                            .first()
+                            .map(|r| r.color.as_ref())
+                            .unwrap_or("#6366f1");
+                        let cx = if scene.plot_box.w > 0.0 {
+                            scene.plot_box.x
+                        } else {
+                            scene.width * 0.5
+                        };
+                        let cy = if scene.plot_box.h > 0.0 {
+                            scene.plot_box.y
+                        } else {
+                            scene.height * 0.5
+                        };
+                        let arc_d = if let (Some(in_r), Some(out_r), Some(s), Some(e)) =
+                            (sel.in_r, sel.out_r, sel.start_deg, sel.end_deg)
+                        {
+                            Some(donut_arc_path(cx, cy, in_r, out_r + 1.5, s, e))
+                        } else {
+                            None
+                        };
+                        rsx! {
+                            if let Some(d) = arc_d {
+                                path {
+                                    "data-part": "selection-ring",
+                                    d: "{d}",
+                                    fill: "{col}",
+                                    fill_opacity: "1.0",
+                                    stroke: "#ffffff",
+                                    stroke_width: "2.0",
+                                }
+                            }
+                        }
+                    }
+                    HitMode::PolarRadar => rsx! {
+                        if let (Some(ax), Some(ay)) = (sel.x, sel.y) {
                             line {
-                                "data-part": "crosshair",
-                                x1: "{scene.plot_box.x}",
-                                y1: "{by}",
-                                x2: "{scene.plot_box.x + scene.plot_box.w}",
-                                y2: "{by}",
-                                stroke: "currentColor",
-                                stroke_opacity: "0.28",
-                                stroke_width: "1.2",
-                                stroke_dasharray: "3 3",
+                                "data-part": "selection-line",
+                                x1: "{scene.width * 0.5}",
+                                y1: "{scene.height * 0.5}",
+                                x2: "{ax}",
+                                y2: "{ay}",
+                                stroke: "var(--dx-accent, #6366f1)",
+                                stroke_width: "2.0",
                             }
-                        }
-                        for (ri, row) in bucket.rows.iter().enumerate() {
-                            if let (Some(px), Some(py)) = (row.px, row.py) {
-                                circle {
-                                    key: "hy-{ri}",
-                                    "data-part": "hover-dot",
-                                    cx: "{px}",
-                                    cy: "{py}",
-                                    r: "4.8",
-                                    fill: "{row.color}",
-                                    stroke: "var(--dx-chart-surface, #09090b)",
-                                    stroke_width: "2",
-                                }
+                            circle {
+                                "data-part": "selection-dot",
+                                cx: "{ax}",
+                                cy: "{ay}",
+                                r: "6.0",
+                                fill: "var(--dx-accent, #6366f1)",
+                                stroke: "#ffffff",
+                                stroke_width: "2.0",
                             }
                         }
                     },
-                    HitMode::PolarSlice | HitMode::PolarRing | HitMode::PolarRadar => rsx! {
-                        for (ri, row) in bucket.rows.iter().enumerate() {
-                            if let (Some(px), Some(py)) = (row.px, row.py) {
-                                circle {
-                                    key: "hp-{ri}",
-                                    "data-part": "hover-dot",
-                                    cx: "{px}",
-                                    cy: "{py}",
-                                    r: "5.2",
-                                    fill: "{row.color}",
-                                    stroke: "var(--dx-chart-surface, #09090b)",
-                                    stroke_width: "2",
+                }
+            }
+        }
+
+        // Ephemeral pointer/keyboard hover overlay
+        if let Some(bucket) = active_bucket {
+            if selected_bucket.is_none_or(|s| s.index != bucket.index) {
+                g { "data-chart-overlay": "",
+                    match scene.hit_mode {
+                        HitMode::CartesianX => rsx! {
+                            if let Some(bx) = bucket.x {
+                                line {
+                                    "data-part": "crosshair",
+                                    x1: "{bx}",
+                                    y1: "{scene.plot_box.y}",
+                                    x2: "{bx}",
+                                    y2: "{scene.plot_box.y + scene.plot_box.h}",
+                                    stroke: "currentColor",
+                                    stroke_opacity: "0.28",
+                                    stroke_width: "1.2",
+                                    stroke_dasharray: "3 3",
                                 }
                             }
-                        }
-                    },
+                            for (ri, row) in bucket.rows.iter().enumerate() {
+                                if let (Some(px), Some(py)) = (row.px, row.py) {
+                                    circle {
+                                        key: "hr-{ri}",
+                                        "data-part": "hover-dot",
+                                        cx: "{px}",
+                                        cy: "{py}",
+                                        r: "4.8",
+                                        fill: "{row.color}",
+                                        stroke: "var(--dx-chart-surface, #09090b)",
+                                        stroke_width: "2",
+                                    }
+                                }
+                            }
+                        },
+                        HitMode::CartesianY => rsx! {
+                            if let Some(by) = bucket.y {
+                                line {
+                                    "data-part": "crosshair",
+                                    x1: "{scene.plot_box.x}",
+                                    y1: "{by}",
+                                    x2: "{scene.plot_box.x + scene.plot_box.w}",
+                                    y2: "{by}",
+                                    stroke: "currentColor",
+                                    stroke_opacity: "0.28",
+                                    stroke_width: "1.2",
+                                    stroke_dasharray: "3 3",
+                                }
+                            }
+                            for (ri, row) in bucket.rows.iter().enumerate() {
+                                if let (Some(px), Some(py)) = (row.px, row.py) {
+                                    circle {
+                                        key: "hy-{ri}",
+                                        "data-part": "hover-dot",
+                                        cx: "{px}",
+                                        cy: "{py}",
+                                        r: "4.8",
+                                        fill: "{row.color}",
+                                        stroke: "var(--dx-chart-surface, #09090b)",
+                                        stroke_width: "2",
+                                    }
+                                }
+                            }
+                        },
+                        HitMode::PolarSlice | HitMode::PolarRing | HitMode::PolarRadar => rsx! {
+                            for (ri, row) in bucket.rows.iter().enumerate() {
+                                if let (Some(px), Some(py)) = (row.px, row.py) {
+                                    circle {
+                                        key: "hp-{ri}",
+                                        "data-part": "hover-dot",
+                                        cx: "{px}",
+                                        cy: "{py}",
+                                        r: "5.2",
+                                        fill: "{row.color}",
+                                        stroke: "var(--dx-chart-surface, #09090b)",
+                                        stroke_width: "2",
+                                    }
+                                }
+                            }
+                        },
+                    }
                 }
             }
         }

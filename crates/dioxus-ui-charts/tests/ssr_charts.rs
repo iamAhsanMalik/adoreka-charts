@@ -1,8 +1,8 @@
 //! SSR integration tests for `dioxus-ui-charts` covering all 15 `ChartKind`s,
 //! `prelude` exports (matching README quick-start), `SyncGroup`, `XScaleKind::Time`,
 //! logarithmic scales, exact `ScaleDomain::fixed` `<clipPath>`, reference lines/bands,
-//! custom `ValueFormatter`, and (when `world-map` is enabled) `world_map::Root` +
-//! `Controls` + `Legend` + `CountryCard`.
+//! custom `ValueFormatter`, click-to-highlight selection hooks, and (when `world-map`
+//! is enabled) `world_map::Root` + `Controls` + `Legend` + `CountryCard` + `Tooltip`.
 
 use dioxus::prelude::*;
 use dioxus_ui_charts::prelude::*;
@@ -124,10 +124,10 @@ fn WorldMapHarness() -> Element {
             initial_projection: MapProjection::Flat,
             initial_theme: MapTheme::AppleDark,
             world_map::Controls {}
-            world_map::Canvas {}
+            world_map::Canvas { show_selection_callout: true }
             world_map::CountryCard { placement: InspectorPlacement::TopRight }
             world_map::Legend {}
-            world_map::Tooltip {}
+            world_map::Tooltip { mode: TooltipMode::Cursor }
         }
     }
 }
@@ -164,6 +164,10 @@ fn ssr_renders_all_15_chart_kinds_without_nan() {
         assert!(
             html.contains("data-renderer=\"svg\""),
             "SSR must fall back to SVG for {kind:?}"
+        );
+        assert!(
+            html.contains("data-has-selection=\"false\""),
+            "missing selection attribute for {kind:?}"
         );
         assert!(
             html.contains("data-chart-a11y-table"),
@@ -217,5 +221,7 @@ fn ssr_renders_world_map_v3_headless_parts() {
     assert!(html.contains("data-country=\"Malaysia\""));
     assert!(html.contains("data-world-map-controls"));
     assert!(html.contains("data-world-map-legend"));
+    assert!(html.contains("data-world-map-tooltip"));
+    assert!(html.contains("data-mode=\"cursor\""));
     assert!(!html.contains("NaN"));
 }
