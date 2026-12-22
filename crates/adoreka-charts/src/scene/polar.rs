@@ -60,7 +60,11 @@ pub(crate) fn build_pie_donut_scene(
                 name: Arc::from(p.label.as_str()),
                 color: col_arc,
                 raw: v,
-                value: Some(format!("{} ({:.1}%)", format_number(v), (v / total) * 100.0)),
+                value: Some(format!(
+                    "{} ({:.1}%)",
+                    format_number(v),
+                    (v / total) * 100.0
+                )),
                 px: None,
                 py: None,
             }],
