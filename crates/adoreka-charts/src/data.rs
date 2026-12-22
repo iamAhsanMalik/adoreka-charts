@@ -141,6 +141,23 @@ impl TooltipIndicator {
     }
 }
 
+/// Data-reduction strategy applied when `SceneConfig::max_points` is set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[non_exhaustive]
+pub enum DownsampleMode {
+    /// Chart-aware default: applies LTTB to `Line`, `Area`, `StackedArea`,
+    /// `StackedAreaExpanded`, and `Sparkline`; OHLC bucket aggregation to `Candlestick`;
+    /// and preserves all categories/points for `Bar`, `StackedBar`, `HorizontalBar`,
+    /// `DivergingBar`, `Scatter`, and polar charts.
+    #[default]
+    Auto,
+    /// Forces LTTB downsampling even on categorical/scatter/polar charts when `max_points` is set.
+    Lttb,
+    /// Disables downsampling even when `max_points` is set.
+    None,
+}
+
 /// Vertical axis assignment for dual Y-axis Cartesian charts (`Left` primary or `Right` secondary).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]

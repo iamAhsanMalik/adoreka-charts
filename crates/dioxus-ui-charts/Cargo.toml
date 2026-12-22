@@ -11,20 +11,23 @@ keywords.workspace = true
 categories.workspace = true
 
 [features]
-default = ["svg", "area", "bar", "line", "pie", "radar", "radial", "candlestick", "scatter", "sparkline"]
+default = ["svg", "cartesian", "polar", "candlestick"]
 full = ["default", "world-map", "serde"]
 svg = []
-area = ["adoreka-charts/area"]
-bar = ["adoreka-charts/bar"]
-line = ["adoreka-charts/line"]
-pie = ["adoreka-charts/pie"]
-radar = ["adoreka-charts/radar"]
-radial = ["adoreka-charts/radial"]
+cartesian = ["adoreka-charts/cartesian"]
+polar = ["adoreka-charts/polar"]
 candlestick = ["adoreka-charts/candlestick"]
-scatter = ["adoreka-charts/scatter"]
-sparkline = ["adoreka-charts/sparkline"]
 world-map = ["adoreka-charts/world-map"]
 serde = ["adoreka-charts/serde"]
+# Backwards-compatible aliases for fine-grained chart flags
+area = ["cartesian"]
+bar = ["cartesian"]
+line = ["cartesian"]
+scatter = ["cartesian"]
+sparkline = ["cartesian"]
+pie = ["polar"]
+radar = ["polar"]
+radial = ["polar"]
 
 [dependencies]
 dioxus = { workspace = true, features = ["html", "hooks", "signals", "macro"] }

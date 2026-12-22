@@ -46,10 +46,17 @@ jobs:
         with:
           cache-all-crates: "true"
           cache-on-failure: "true"
-      - name: Check Feature Matrix (No Default Features & WASM)
+      - name: Check Feature Matrix (No Default Features, Coarse Features & WASM)
         run: |
           cargo check -p adoreka-charts --no-default-features
+          cargo check -p adoreka-charts --no-default-features --features cartesian
+          cargo check -p adoreka-charts --no-default-features --features polar
+          cargo check -p adoreka-charts --no-default-features --features candlestick
+          cargo check -p adoreka-charts --no-default-features --features world-map
           cargo check -p dioxus-ui-charts --no-default-features
+          cargo check -p dioxus-ui-charts --no-default-features --features cartesian
+          cargo check -p dioxus-ui-charts --no-default-features --features polar
+          cargo check -p dioxus-ui-charts --no-default-features --features candlestick
           cargo check -p adoreka-charts --target wasm32-unknown-unknown --all-features
           cargo check -p dioxus-ui-charts --target wasm32-unknown-unknown --all-features
       - name: Clippy

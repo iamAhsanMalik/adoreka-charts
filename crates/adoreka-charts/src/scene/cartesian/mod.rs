@@ -13,7 +13,7 @@ mod lines;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::data::{ChartKind, YAxisSide};
+use crate::data::{ChartKind, DownsampleMode, YAxisSide};
 use crate::math::{nice_ticks, push_f64_2, rounded_right_bar_path};
 
 use super::{
@@ -607,13 +607,67 @@ pub(crate) fn build_cartesian_scene<'a>(
         }
     }
 
-    // Step 2: Apply LTTB downsampling AFTER brush slicing so zoomed views show full detail
+    // Step 2: Apply chart-aware LTTB downsampling AFTER brush slicing so zoomed views show full detail.
+    // Under `DownsampleMode::Auto`, LTTB only runs on continuous line/area/sparkline kinds —
+    // categorical bars and scatter plots keep all points to avoid distorting stacks or outliers.
+    let should_lttb = match cfg.downsample_mode {
+        DownsampleMode::None => false,
+        DownsampleMode::Lttb => true,
+        DownsampleMode::Auto => matches!(
+            cfg.kind,
+            ChartKind::Line
+                | ChartKind::Area
+                | ChartKind::StackedArea
+                | ChartKind::StackedAreaExpanded
+                | ChartKind::Sparkline
+        ),
+    };
     let mut source_indices: Vec<usize> = Vec::new();
-    if let Some(cap) = cfg.max_points
+    if should_lttb
+        && let Some(cap) = cfg.max_points
         && cap >= 3
         && order.len() > cap
     {
-        let kept_local = lttb_downsample_by(order.len(), |pos| raw_value_at(0, order[pos]), cap);
+        let series_count = visible.len();
+        let kept_local = if series_count <= 1 {
+            lttb_downsample_by(order.len(), |pos| raw_value_at(0, order[pos]), cap)
+        } else if is_stacked_area || is_expanded {
+            // Downsample on stacked totals across all visible series so peaks in upper layers stay intact
+            lttb_downsample_by(
+                order.len(),
+                |pos| {
+                    let idx = order[pos];
+                    let mut sum = 0.0_f64;
+                    let mut any = false;
+                    for si in 0..series_count {
+                        let v = raw_value_at(si, idx);
+                        if v.is_finite() {
+                            sum += v.max(0.0);
+                            any = true;
+                        }
+                    }
+                    if any { sum } else { f64::NAN }
+                },
+                cap,
+            )
+        } else {
+            // Multi-series line/area/sparkline: track the max finite envelope across all series
+            lttb_downsample_by(
+                order.len(),
+                |pos| {
+                    let idx = order[pos];
+                    let mut best = f64::NEG_INFINITY;
+                    for si in 0..series_count {
+                        let v = raw_value_at(si, idx);
+                        if v.is_finite() && v > best {
+                            best = v;
+                        }
+                    }
+                    if best.is_finite() { best } else { f64::NAN }
+                },
+                cap,
+            )
+        };
         source_indices = kept_local.iter().map(|&k| base_offset + k).collect();
         order = kept_local.iter().map(|&k| order[k]).collect();
         if let Some(ref xs) = sorted_x {
