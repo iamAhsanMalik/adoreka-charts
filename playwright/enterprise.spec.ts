@@ -45,7 +45,7 @@ test.describe("Click-to-Highlight, WorldMap Callouts & Scales/Export Lab", () =>
     ).toBeVisible();
   });
 
-  test("Scales & Export Lab renders log bar, time clipping, negative stack, and SVG/CSV", async ({
+  test("Scales & Export Lab renders dual Y-axis, brush zoom, log bar, time clipping, and SVG/CSV/PNG", async ({
     page,
   }) => {
     const consoleErrors: string[] = [];
@@ -61,7 +61,27 @@ test.describe("Click-to-Highlight, WorldMap Callouts & Scales/Export Lab", () =>
     await expect(page.locator("text=Target Band").first()).toBeVisible();
     await expect(page.locator("clipPath").first()).toBeAttached();
 
-    // Verify SVG and CSV live export outputs
+    // Verify dual Y-axis right labels (%) & interactive drag-to-zoom brush
+    const dualChart = page.locator("#ent-dual-brush [data-chart]").first();
+    const dualCanvas = dualChart.locator("[data-chart-canvas]");
+    await dualCanvas.scrollIntoViewIfNeeded();
+    await expect(dualCanvas.locator('text[text-anchor="start"]').first()).toBeVisible();
+
+    const box = await dualCanvas.boundingBox();
+    expect(box).not.toBeNull();
+    if (box) {
+      await page.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.5);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * 0.72, box.y + box.height * 0.5, {
+        steps: 6,
+      });
+      await page.mouse.up();
+    }
+    await expect(dualChart).toHaveAttribute("data-zoomed", "true");
+    await page.getByTestId("dual-brush-reset").click();
+    await expect(dualChart).toHaveAttribute("data-zoomed", "false");
+
+    // Verify SVG, CSV, and HiDPI Canvas2D PNG export outputs
     await expect(page.getByTestId("enterprise-export-output")).toContainText(
       '<svg xmlns="http://www.w3.org/2000/svg"'
     );
@@ -69,6 +89,10 @@ test.describe("Click-to-Highlight, WorldMap Callouts & Scales/Export Lab", () =>
     await expect(page.getByTestId("enterprise-export-output")).toContainText(
       "Category,Regional Revenue (MYR)"
     );
+    await page.getByTestId("enterprise-export-png").click();
+    const pngImg = page.getByTestId("enterprise-png-preview");
+    await expect(pngImg).toBeVisible();
+    await expect(pngImg).toHaveAttribute("src", /^data:image\/png;base64,/);
 
     expect(consoleErrors).toEqual([]);
   });

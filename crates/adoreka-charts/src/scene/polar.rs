@@ -24,7 +24,7 @@ pub(crate) fn build_pie_donut_scene(
     h: f64,
     cfg: &SceneConfig,
 ) -> SceneIr {
-    let Some((_, _, pts)) = visible.first() else {
+    let Some((_, _, pts, _)) = visible.first() else {
         return empty_scene(w, h, HitMode::PolarSlice);
     };
     let mut ops = Vec::with_capacity(pts.len() + 2);
@@ -122,8 +122,8 @@ pub(crate) fn build_radar_scene(
 ) -> SceneIr {
     let axes: Vec<&str> = visible
         .iter()
-        .find(|(_, _, pts)| !pts.is_empty())
-        .map(|(_, _, pts)| pts.iter().map(|p| p.label.as_str()).collect())
+        .find(|(_, _, pts, _)| !pts.is_empty())
+        .map(|(_, _, pts, _)| pts.iter().map(|p| p.label.as_str()).collect())
         .unwrap_or_default();
     if visible.is_empty() || axes.is_empty() {
         return empty_scene(w, h, HitMode::PolarRadar);
@@ -135,7 +135,7 @@ pub(crate) fn build_radar_scene(
     let r = (w.min(h) * 0.5 - 34.0).max(24.0);
     let max_v = visible
         .iter()
-        .flat_map(|(_, _, pts)| pts.iter().map(|p| p.value))
+        .flat_map(|(_, _, pts, _)| pts.iter().map(|p| p.value))
         .fold(10.0_f64, f64::max);
 
     let angles: Vec<(f64, f64)> = (0..n)
@@ -188,7 +188,7 @@ pub(crate) fn build_radar_scene(
             kind: TextKind::Axis,
         });
         let mut rows = Vec::with_capacity(visible.len());
-        for (name, color, pts) in visible {
+        for (name, color, pts, _) in visible {
             let val = pts.get(i).map(|p| p.value).unwrap_or(0.0);
             rows.push(TooltipRow {
                 name: Arc::clone(name),
@@ -212,7 +212,7 @@ pub(crate) fn build_radar_scene(
         });
     }
 
-    for (_, color, pts) in visible {
+    for (_, color, pts, _) in visible {
         let mut poly = String::with_capacity(n * 18 + 2);
         for (i, &(sa, ca)) in angles.iter().enumerate() {
             let val = pts.get(i).map(|p| p.value).unwrap_or(0.0);
@@ -257,7 +257,7 @@ pub(crate) fn build_radial_bar_scene(
     h: f64,
     cfg: &SceneConfig,
 ) -> SceneIr {
-    let Some((s_name, _, pts)) = visible.iter().find(|(_, _, p)| !p.is_empty()) else {
+    let Some((s_name, _, pts, _)) = visible.iter().find(|(_, _, p, _)| !p.is_empty()) else {
         return empty_scene(w, h, HitMode::PolarRing);
     };
     let cx = w * 0.5;

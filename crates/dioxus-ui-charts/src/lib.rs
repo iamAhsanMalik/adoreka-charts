@@ -44,7 +44,8 @@ pub use adoreka_charts as core;
 
 pub mod prelude {
     pub use crate::chart::{
-        self, ChartContext, ChartSelectEvent, ChartSyncContext, HoverState, use_chart,
+        self, ChartBrushEvent, ChartContext, ChartSelectEvent, ChartSyncContext, HoverState,
+        export_scene_to_png_data_url, use_chart,
     };
     #[cfg(feature = "world-map")]
     pub use crate::world_map::{

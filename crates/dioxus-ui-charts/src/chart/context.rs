@@ -1,5 +1,6 @@
 //! Reactive `ChartContext`, `ChartSyncContext`, zero-clone `HoverState`,
-//! click-to-highlight selection (`ChartSelectEvent`), and `use_chart()` hook.
+//! click-to-highlight selection (`ChartSelectEvent`), interactive brush/zoom
+//! (`ChartBrushEvent`), PNG/SVG/CSV export helpers, and `use_chart()` hook.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -9,6 +10,8 @@ use adoreka_charts::{
     TooltipMode, compute_tooltip_analytics,
 };
 use dioxus::prelude::*;
+
+use crate::chart::canvas::export_scene_to_png_data_url;
 
 /// Zero-clone active pointer, keyboard, or pinned-selection hover snapshot (`Copy`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -32,6 +35,17 @@ pub struct ChartSelectEvent {
     pub bucket_idx: Option<usize>,
     /// Category or timestamp label of the selected bucket, or `None` when cleared.
     pub label: Option<String>,
+}
+
+/// Event payload emitted when a user drags a horizontal zoom/brush window or resets zoom.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChartBrushEvent {
+    /// Inclusive `(start_idx, end_idx)` window in the full dataset, or `None` when zoom is reset.
+    pub range: Option<(usize, usize)>,
+    /// Label of the first visible bucket in the brushed window.
+    pub start_label: Option<String>,
+    /// Label of the last visible bucket in the brushed window.
+    pub end_label: Option<String>,
 }
 
 /// Shared cross-chart hover synchronization state provided by `chart::SyncGroup`.
@@ -66,6 +80,14 @@ pub struct ChartContext {
     pub selected_bucket: Signal<Option<usize>>,
     /// Optional callback emitted whenever `selected_bucket` changes.
     pub on_select: Option<EventHandler<ChartSelectEvent>>,
+    /// Whether horizontal drag-to-zoom / brush range selection is enabled.
+    pub brush_enabled: ReadSignal<bool>,
+    /// Active inclusive bucket zoom window `(start_idx, end_idx)` in the full dataset.
+    pub brush_range: Signal<Option<(usize, usize)>>,
+    /// Transient drag preview `(start_vx, cur_vx)` in viewBox pixels while brushing.
+    pub brush_preview: Signal<Option<(f64, f64)>>,
+    /// Optional callback emitted whenever `brush_range` changes.
+    pub on_brush: Option<EventHandler<ChartBrushEvent>>,
     /// Active tooltip positioning mode (`Cursor`, `Pinned`, `Inline`, or `Off`).
     pub tooltip_mode: ReadSignal<TooltipMode>,
     /// Tooltip swatch indicator shape (`Dot`, `Line`, or `Dashed`).
@@ -158,6 +180,67 @@ impl ChartContext {
     /// Clears any active bucket selection.
     pub fn clear_selection(&mut self) {
         self.select_bucket(None);
+    }
+
+    /// Applies a brushed sub-window `(sub_lo, sub_hi)` relative to the currently visible buckets.
+    pub fn apply_brush_subrange(&mut self, sub_lo: usize, sub_hi: usize) {
+        let (lo, hi) = if sub_lo <= sub_hi {
+            (sub_lo, sub_hi)
+        } else {
+            (sub_hi, sub_lo)
+        };
+        if hi <= lo {
+            return;
+        }
+        let sc = Rc::clone(&self.scene.peek());
+        let start_label = sc.hit_buckets.get(lo).map(|b| b.label.clone());
+        let end_label = sc.hit_buckets.get(hi).map(|b| b.label.clone());
+        let base_offset = (*self.brush_range.peek()).map(|(s, _)| s).unwrap_or(0);
+        let next = Some((base_offset + lo, base_offset + hi));
+        self.selected_bucket.set(None);
+        self.hover_state.set(None);
+        self.brush_range.set(next);
+        if let Some(cb) = self.on_brush {
+            cb.call(ChartBrushEvent {
+                range: next,
+                start_label,
+                end_label,
+            });
+        }
+    }
+
+    /// Resets any active brush/zoom window back to the full dataset.
+    pub fn reset_zoom(&mut self) {
+        if self.brush_range.peek().is_none() {
+            return;
+        }
+        self.brush_range.set(None);
+        self.brush_preview.set(None);
+        self.selected_bucket.set(None);
+        if let Some(cb) = self.on_brush {
+            cb.call(ChartBrushEvent {
+                range: None,
+                start_label: None,
+                end_label: None,
+            });
+        }
+    }
+
+    /// Exports the current compiled chart scene as a standalone XML SVG string.
+    pub fn export_svg(&self) -> String {
+        self.scene.read().to_svg_string()
+    }
+
+    /// Exports the current compiled chart scene's data buckets as an RFC-4180 CSV string.
+    pub fn export_csv(&self) -> String {
+        self.scene.read().to_csv_string()
+    }
+
+    /// Renders the current compiled chart scene to an offscreen HiDPI HTML5 Canvas2D on `wasm32`
+    /// and returns a `data:image/png;base64,...` data URL (returns `None` on non-wasm targets).
+    pub fn export_png(&self, scale: f64) -> Option<String> {
+        let sc = Rc::clone(&self.scene.read());
+        export_scene_to_png_data_url(&sc, scale)
     }
 
     /// Updates local hover state and broadcasts the active bucket label to `SyncGroup` if enabled.
