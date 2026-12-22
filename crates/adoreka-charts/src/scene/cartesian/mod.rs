@@ -614,7 +614,6 @@ pub(crate) fn build_cartesian_scene<'a>(
         && order.len() > cap
     {
         let kept_local = lttb_downsample_by(order.len(), |pos| raw_value_at(0, order[pos]), cap);
-        remapped = true;
         source_indices = kept_local.iter().map(|&k| base_offset + k).collect();
         order = kept_local.iter().map(|&k| order[k]).collect();
         if let Some(ref xs) = sorted_x {
