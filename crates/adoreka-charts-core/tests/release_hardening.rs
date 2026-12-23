@@ -770,4 +770,16 @@ fn scales_shapes_exports_analytics_and_dual_axis_nan_invariants() {
             "wide Flat map must split across antimeridian: {d}"
         );
     }
+
+    // 1000-bar dense grouped Bar chart must never panic in width clamping (slot_w < 3.0).
+    let pts: Vec<DataPoint> = (0..1000)
+        .map(|i| DataPoint::new(format!("B{i}"), (i % 100) as f64 + 1.0))
+        .collect();
+    let dense_bar = build_chart_scene(
+        &[ChartSeries::new("S", pts)],
+        &[],
+        &BTreeSet::new(),
+        &SceneConfig::new(ChartKind::Bar).with_max_points(None),
+    );
+    assert_eq!(dense_bar.hit_buckets.len(), 1000);
 }

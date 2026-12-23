@@ -196,7 +196,12 @@ pub(super) fn render_bars(
             }
         }
     } else {
-        let group_w = (slot_w * 0.72).clamp(3.0, slot_w.min(54.0));
+        let max_group_w = if slot_w.is_finite() {
+            slot_w.clamp(0.0, 54.0)
+        } else {
+            0.0
+        };
+        let group_w = (slot_w * 0.72).clamp(max_group_w.min(3.0), max_group_w);
         let sc = ctx.visible.len().max(1);
         let raw_per = group_w / (sc as f64);
         let gap = if raw_per > 8.0 {
