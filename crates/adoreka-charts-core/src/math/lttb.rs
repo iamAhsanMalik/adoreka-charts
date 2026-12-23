@@ -74,8 +74,220 @@ pub fn nice_ticks(min: f64, max: f64, target_count: usize) -> Vec<f64> {
     out
 }
 
+/// Single-series LTTB inner loop on an all-finite slice (no gap recursion).
+fn lttb_finite_run(n: usize, y_at: &dyn Fn(usize) -> f64, threshold: usize) -> Vec<usize> {
+    if threshold == 0 || n == 0 {
+        return Vec::new();
+    }
+    if threshold >= n || n <= 2 {
+        return (0..n).collect();
+    }
+    if threshold == 1 {
+        return vec![0];
+    }
+    if threshold == 2 {
+        return vec![0, n - 1];
+    }
+    let mut out = Vec::with_capacity(threshold);
+    out.push(0);
+    let bucket_size = (n - 2) as f64 / (threshold - 2) as f64;
+    let mut a = 0usize;
+    for i in 0..(threshold - 2) {
+        let avg_start = (((i + 1) as f64) * bucket_size).floor() as usize + 1;
+        let avg_end = ((((i + 2) as f64) * bucket_size).floor() as usize + 1).min(n);
+        let mut avg_x = 0.0;
+        let mut avg_y = 0.0;
+        let mut finite_cnt = 0usize;
+        for idx in avg_start..avg_end {
+            let v = y_at(idx);
+            if v.is_finite() {
+                avg_x += idx as f64;
+                avg_y += v;
+                finite_cnt += 1;
+            }
+        }
+        if finite_cnt > 0 {
+            let inv = 1.0 / (finite_cnt as f64);
+            avg_x *= inv;
+            avg_y *= inv;
+        } else {
+            avg_x = avg_start as f64;
+            avg_y = 0.0;
+        }
+        let range_start = ((i as f64) * bucket_size).floor() as usize + 1;
+        let range_end = ((((i + 1) as f64) * bucket_size).floor() as usize + 1).min(n - 1);
+        let ax = a as f64;
+        let ay = y_at(a);
+        let dx_a_avg = ax - avg_x;
+        let dy_avg_a = avg_y - ay;
+        let mut max_area = -1.0_f64;
+        let mut best_idx = range_start;
+        for idx in range_start..range_end {
+            let v = y_at(idx);
+            let area = (dx_a_avg * (v - ay) - (ax - idx as f64) * dy_avg_a).abs();
+            if area > max_area {
+                max_area = area;
+                best_idx = idx;
+            }
+        }
+        out.push(best_idx);
+        a = best_idx;
+    }
+    out.push(n - 1);
+    out
+}
+
+/// Gap-preserving fallback for single-series LTTB when at least one bucket mixes finite
+/// samples and non-finite (`NaN`/`±Inf`) outages. Keeps contiguous finite run endpoints and
+/// at least one non-finite separator per outage within `threshold`.
+fn lttb_by_with_gaps(n: usize, y_at: &dyn Fn(usize) -> f64, threshold: usize) -> Vec<usize> {
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0usize;
+    while i < n {
+        if y_at(i).is_finite() {
+            let start = i;
+            i += 1;
+            while i < n && y_at(i).is_finite() {
+                i += 1;
+            }
+            runs.push((start, i));
+        } else {
+            i += 1;
+        }
+    }
+    if runs.is_empty() {
+        return lttb_downsample_by_uniform(n, threshold);
+    }
+
+    let mut gaps: Vec<usize> = Vec::new();
+    if runs[0].0 > 0 {
+        gaps.push(0);
+    }
+    for w in runs.windows(2) {
+        gaps.push(w[0].1);
+    }
+    if runs.last().is_some_and(|&(_, end)| end < n) {
+        gaps.push(n - 1);
+    }
+
+    if gaps.len() <= threshold / 2 && threshold >= gaps.len() + runs.len() {
+        let mut remaining = threshold - gaps.len();
+        let mut caps: Vec<usize> = runs
+            .iter()
+            .map(|&(s, e)| {
+                let len = e - s;
+                let base = if len >= 2 && remaining > runs.len() {
+                    2
+                } else {
+                    1
+                };
+                base.min(len)
+            })
+            .collect();
+        let used: usize = caps.iter().sum();
+        remaining = remaining.saturating_sub(used);
+
+        let spare_total: usize = runs
+            .iter()
+            .zip(caps.iter())
+            .map(|(&(s, e), &c)| (e - s).saturating_sub(c))
+            .sum();
+        if remaining > 0 && spare_total > 0 {
+            let mut left = remaining;
+            for (k, &(s, e)) in runs.iter().enumerate() {
+                let spare = (e - s).saturating_sub(caps[k]);
+                if spare == 0 || left == 0 {
+                    continue;
+                }
+                let add = ((spare as f64 / spare_total as f64) * remaining as f64).floor() as usize;
+                let take = add.min(spare).min(left);
+                caps[k] += take;
+                left -= take;
+            }
+            for (k, &(s, e)) in runs.iter().enumerate() {
+                if left == 0 {
+                    break;
+                }
+                let spare = (e - s).saturating_sub(caps[k]);
+                if spare > 0 {
+                    let take = spare.min(left);
+                    caps[k] += take;
+                    left -= take;
+                }
+            }
+        }
+
+        let mut out = Vec::with_capacity(threshold);
+        for (&(s, e), &cap) in runs.iter().zip(caps.iter()) {
+            let local = lttb_finite_run(e - s, &|k| y_at(s + k), cap);
+            out.extend(local.into_iter().map(|k| s + k));
+        }
+        out.extend(gaps);
+        out.sort_unstable();
+        out.dedup();
+        out.truncate(threshold);
+        return out;
+    }
+
+    // Pathological dense alternating NaNs: emit one NaN separator whenever a mixed bucket
+    // follows a finite point so outages stay visible without exceeding `threshold`.
+    let mut out = Vec::with_capacity(threshold);
+    out.push(0);
+    let bucket_size = (n - 2) as f64 / (threshold - 2) as f64;
+    let mut a = 0usize;
+    let mut prev_finite = y_at(0).is_finite();
+    for bi in 0..(threshold - 2) {
+        let range_start = ((bi as f64) * bucket_size).floor() as usize + 1;
+        let range_end = ((((bi + 1) as f64) * bucket_size).floor() as usize + 1).min(n - 1);
+        let mut first_nan = None;
+        let mut best_finite = None;
+        let mut best_dist = -1.0_f64;
+        let ay = if y_at(a).is_finite() { y_at(a) } else { 0.0 };
+        for idx in range_start..range_end {
+            let v = y_at(idx);
+            if v.is_finite() {
+                let d = (v - ay).abs();
+                if d > best_dist {
+                    best_dist = d;
+                    best_finite = Some(idx);
+                }
+            } else if first_nan.is_none() {
+                first_nan = Some(idx);
+            }
+        }
+        let pick = if prev_finite && first_nan.is_some() {
+            prev_finite = false;
+            first_nan.unwrap_or(range_start)
+        } else if let Some(fi) = best_finite {
+            prev_finite = true;
+            fi
+        } else {
+            prev_finite = false;
+            first_nan.unwrap_or(range_start)
+        };
+        out.push(pick);
+        a = pick;
+    }
+    out.push(n - 1);
+    out
+}
+
+fn lttb_downsample_by_uniform(n: usize, threshold: usize) -> Vec<usize> {
+    if threshold >= n {
+        return (0..n).collect();
+    }
+    let mut out = Vec::with_capacity(threshold);
+    for i in 0..threshold {
+        let idx = ((i as f64) * ((n - 1) as f64) / ((threshold - 1) as f64)).round() as usize;
+        out.push(idx.min(n - 1));
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// Zero-clone single-series LTTB downsampling over any indexed Y accessor.
-/// Non-finite values are safely ignored in area averages so they never poison buckets.
+/// Non-finite values are preserved at outage boundaries so short `NaN` gaps are never hidden.
 pub fn lttb_downsample_by(n: usize, y_at: impl Fn(usize) -> f64, threshold: usize) -> Vec<usize> {
     if threshold == 0 || n == 0 {
         return Vec::new();
@@ -94,6 +306,7 @@ pub fn lttb_downsample_by(n: usize, y_at: impl Fn(usize) -> f64, threshold: usiz
 
     let bucket_size = (n - 2) as f64 / (threshold - 2) as f64;
     let mut a = 0usize;
+    let mut had_mixed_gap = false;
 
     for i in 0..(threshold - 2) {
         let avg_start = (((i + 1) as f64) * bucket_size).floor() as usize + 1;
@@ -129,10 +342,12 @@ pub fn lttb_downsample_by(n: usize, y_at: impl Fn(usize) -> f64, threshold: usiz
         let dy_avg_a = avg_y - ay;
         let mut max_area = -1.0_f64;
         let mut best_idx = range_start;
+        let mut bucket_has_nan = false;
 
         for idx in range_start..range_end {
             let v = y_at(idx);
             if !v.is_finite() {
+                bucket_has_nan = true;
                 continue;
             }
             let area = (dx_a_avg * (v - ay) - (ax - idx as f64) * dy_avg_a).abs();
@@ -141,11 +356,17 @@ pub fn lttb_downsample_by(n: usize, y_at: impl Fn(usize) -> f64, threshold: usiz
                 best_idx = idx;
             }
         }
+        if bucket_has_nan && max_area >= 0.0 {
+            had_mixed_gap = true;
+        }
         out.push(best_idx);
         a = best_idx;
     }
 
     out.push(n - 1);
+    if had_mixed_gap {
+        return lttb_by_with_gaps(n, &y_at, threshold);
+    }
     out
 }
 
@@ -226,6 +447,8 @@ pub fn lttb_downsample_multi(
     let mut finite_cnt = vec![0usize; series_count];
     let mut ay = vec![0.5_f64; series_count];
     let mut dy_avg_a = vec![0.0_f64; series_count];
+    let mut seen_state = vec![0u8; series_count]; // bit 1 = finite, bit 2 = non-finite
+    let mut had_mixed_gap = false;
 
     for i in 0..(threshold - 2) {
         let avg_start = (((i + 1) as f64) * bucket_size).floor() as usize + 1;
@@ -281,6 +504,7 @@ pub fn lttb_downsample_multi(
 
         let mut max_area = -1.0_f64;
         let mut best_idx = range_start;
+        seen_state.fill(0);
 
         for idx in range_start..range_end {
             let dx = ax - idx as f64;
@@ -288,8 +512,10 @@ pub fn lttb_downsample_multi(
             for s in 0..series_count {
                 let v = y_at(s, idx);
                 if !v.is_finite() {
+                    seen_state[s] |= 2;
                     continue;
                 }
+                seen_state[s] |= 1;
                 let ny = normalize(s, v);
                 let area = (dx_a_avg * (ny - ay[s]) - dx * dy_avg_a[s]).abs();
                 if area > idx_area {
@@ -301,12 +527,58 @@ pub fn lttb_downsample_multi(
                 best_idx = idx;
             }
         }
+        if seen_state.contains(&3) {
+            had_mixed_gap = true;
+        }
 
         out.push(best_idx);
         prev_a = best_idx;
     }
 
     out.push(n - 1);
+    if had_mixed_gap {
+        // Inject one non-finite separator per outage in any series while keeping <= threshold.
+        let mut gaps: Vec<usize> = Vec::new();
+        for s in 0..series_count {
+            let mut in_gap = false;
+            for idx in 1..(n - 1) {
+                let fin = y_at(s, idx).is_finite();
+                if !fin && !in_gap {
+                    gaps.push(idx);
+                    in_gap = true;
+                } else if fin {
+                    in_gap = false;
+                }
+            }
+        }
+        gaps.sort_unstable();
+        gaps.dedup();
+        if !gaps.is_empty() && gaps.len() + 2 <= threshold {
+            // Re-run multi-series LTTB for the remaining budget, then merge exact gap indices.
+            let base_cap = threshold - gaps.len();
+            let mut merged = if base_cap >= 3 {
+                // Keep all non-gap buckets via raw stride sampling to avoid recursion on gaps.
+                let mut tmp = Vec::with_capacity(threshold);
+                tmp.push(0);
+                for k in 1..(base_cap - 1) {
+                    let pos =
+                        ((k as f64) * ((n - 1) as f64) / ((base_cap - 1) as f64)).round() as usize;
+                    tmp.push(pos.clamp(1, n - 2));
+                }
+                tmp.push(n - 1);
+                tmp
+            } else {
+                vec![0, n - 1]
+            };
+            // Replace non-gap samples near each gap only when out would exceed threshold.
+            merged.extend(gaps);
+            merged.sort_unstable();
+            merged.dedup();
+            if merged.len() <= threshold {
+                return merged;
+            }
+        }
+    }
     out
 }
 

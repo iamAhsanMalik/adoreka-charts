@@ -96,27 +96,93 @@ pub fn time_ticks(min_ms: f64, max_ms: f64, target_count: usize) -> Vec<f64> {
     out
 }
 
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn ymd_hms_to_unix_ms(
+    year: i64,
+    month: u32,
+    day: u32,
+    hour: i64,
+    min: i64,
+    sec: i64,
+    frac_ms: f64,
+    tz_offset_secs: i64,
+) -> f64 {
+    // Howard Hinnant days-from-civil algorithm
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let m = month as i64;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + day as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let total_secs = days * 86_400 + hour * 3_600 + min * 60 + sec - tz_offset_secs;
+    (total_secs as f64) * 1000.0 + frac_ms
+}
+
 /// Parses a UTC timestamp label into Unix milliseconds.
 ///
-/// Accepts numeric Unix ms (`"1768435200000"`) or ASCII ISO-8601 strings:
-/// `"YYYY-MM-DD"`, `"YYYY-MM-DD HH:MM"`, `"YYYY-MM-DDTHH:MM:SSZ"`,
-/// optional fractional seconds (1–9 digits), and optional timezone offsets (`±HH:MM` / `±HHMM`).
+/// Accepts ASCII ISO-8601 strings:
+/// - Year: `"YYYY"` (`1000..=9999` → `YYYY-01-01T00:00:00Z`)
+/// - Year-month: `"YYYY-MM"` (`YYYY-MM-01T00:00:00Z`)
+/// - Compact date: `"YYYYMMDD"` (`YYYY-MM-DDT00:00:00Z`)
+/// - Full date/datetime: `"YYYY-MM-DD"`, `"YYYY-MM-DD HH:MM"`, `"YYYY-MM-DDTHH:MM:SSZ"`,
+///   optional fractional seconds (1–9 digits), and optional timezone offsets (`±HH:MM` / `±HHMM`)
+/// - Unambiguous numeric Unix milliseconds (`|ms| >= 1e11`, e.g. `"1768435200000"`) so bare
+///   years (`"2024"`), compact dates (`"20260101"`), or small integers (`"42"`) are never
+///   misinterpreted as 1970 milliseconds.
+///
 /// Rejects non-ASCII input safely (never panics on UTF-8 boundaries), impossible calendar dates,
 /// out-of-range clock/offset fields, and trailing garbage.
 pub fn parse_timestamp_ms(label: &str) -> Option<f64> {
     let trimmed = label.trim();
-    if let Ok(num) = trimmed.parse::<f64>()
-        && num.is_finite()
-    {
-        return Some(num);
-    }
-    if !trimmed.is_ascii() || trimmed.len() < 10 {
+    if !trimmed.is_ascii() || trimmed.is_empty() {
         return None;
     }
     let bytes = trimmed.as_bytes();
-    if bytes[4] != b'-' || bytes[7] != b'-' {
+
+    // Check compact ISO calendar forms before numeric fallback so "2024" and "20260101"
+    // are never misread as 1970 milliseconds.
+    if bytes.len() == 4
+        && let Some(year) = parse_ascii_digits(bytes)
+        && (1000..=9999).contains(&year)
+    {
+        return Some(ymd_hms_to_unix_ms(year as i64, 1, 1, 0, 0, 0, 0.0, 0));
+    }
+    if bytes.len() == 7
+        && bytes[4] == b'-'
+        && let Some(year) = parse_ascii_digits(&bytes[0..4])
+        && let Some(month) = parse_ascii_digits(&bytes[5..7])
+        && (1000..=9999).contains(&year)
+        && (1..=12).contains(&month)
+    {
+        return Some(ymd_hms_to_unix_ms(year as i64, month, 1, 0, 0, 0, 0.0, 0));
+    }
+    if bytes.len() == 8
+        && bytes.iter().all(|b| b.is_ascii_digit())
+        && let Some(year) = parse_ascii_digits(&bytes[0..4])
+        && let Some(month) = parse_ascii_digits(&bytes[4..6])
+        && let Some(day) = parse_ascii_digits(&bytes[6..8])
+        && (1000..=9999).contains(&year)
+    {
+        let max_day = days_in_month(year as i64, month);
+        if max_day > 0 && day >= 1 && day <= max_day {
+            return Some(ymd_hms_to_unix_ms(year as i64, month, day, 0, 0, 0, 0.0, 0));
+        }
         return None;
     }
+
+    if trimmed.len() >= 10 && bytes[4] == b'-' && bytes[7] == b'-' {
+        // Parse full ISO-8601 date/datetime below.
+    } else if let Ok(num) = trimmed.parse::<f64>()
+        && num.is_finite()
+        && num.abs() >= 1e11
+    {
+        return Some(num);
+    } else {
+        return None;
+    }
+
     let year = parse_ascii_digits(&bytes[0..4])? as i64;
     let month = parse_ascii_digits(&bytes[5..7])?;
     let day = parse_ascii_digits(&bytes[8..10])?;
@@ -209,16 +275,16 @@ pub fn parse_timestamp_ms(label: &str) -> Option<f64> {
         return None;
     }
 
-    // Howard Hinnant days-from-civil algorithm
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let m = month as i64;
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + day as i64 - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    let total_secs = days * 86_400 + hour * 3_600 + min * 60 + sec - tz_offset_secs;
-    Some((total_secs as f64) * 1000.0 + frac_ms)
+    Some(ymd_hms_to_unix_ms(
+        year,
+        month,
+        day,
+        hour,
+        min,
+        sec,
+        frac_ms,
+        tz_offset_secs,
+    ))
 }
 
 /// Formats a UTC Unix timestamp in milliseconds concisely based on the visible time span.
@@ -299,6 +365,28 @@ mod tests {
         // Valid leap day.
         assert!(parse_timestamp_ms("2024-02-29").is_some());
         assert!(parse_timestamp_ms("2000-02-29").is_some());
+
+        // Year, year-month, compact YYYYMMDD, and unambiguous Unix ms.
+        assert_eq!(
+            parse_timestamp_ms("2024"),
+            parse_timestamp_ms("2024-01-01T00:00:00Z")
+        );
+        assert_eq!(
+            parse_timestamp_ms("2024-03"),
+            parse_timestamp_ms("2024-03-01T00:00:00Z")
+        );
+        assert_eq!(
+            parse_timestamp_ms("20260101"),
+            parse_timestamp_ms("2026-01-01T00:00:00Z")
+        );
+        assert_eq!(
+            parse_timestamp_ms("1768435200000"),
+            Some(1_768_435_200_000.0)
+        );
+        // Reject impossible compact date and ambiguous small integers / Unix seconds.
+        assert_eq!(parse_timestamp_ms("20260231"), None);
+        assert_eq!(parse_timestamp_ms("42"), None);
+        assert_eq!(parse_timestamp_ms("1768435200"), None);
     }
 
     #[test]

@@ -289,3 +289,208 @@ fn continuous_x_fallback_emits_scene_warning() {
         );
     }
 }
+
+#[test]
+fn brush_anchor_handles_unsorted_newest_first_time_series() {
+    use adoreka_charts_core::{ChartData, capture_brush_anchor, resolve_brush_anchor};
+
+    let newest_first = vec![ChartSeries::new(
+        "latency",
+        vec![
+            DataPoint::new("2026-01-05", 50.0),
+            DataPoint::new("2026-01-04", 40.0),
+            DataPoint::new("2026-01-03", 30.0),
+            DataPoint::new("2026-01-02", 20.0),
+            DataPoint::new("2026-01-01", 10.0),
+        ],
+    )];
+    let hidden = BTreeSet::new();
+    // Sorted order is Jan 01..Jan 05; brush indices (0, 2) correspond to Jan 01..Jan 03.
+    let cfg = SceneConfig::new(ChartKind::Line)
+        .with_x_scale(XScaleKind::Time)
+        .with_brush_range(Some((0, 2)));
+    let anchor = capture_brush_anchor(ChartData::Series(&newest_first), &hidden, &cfg)
+        .expect("should capture ContinuousX anchor");
+    assert_eq!(
+        resolve_brush_anchor(
+            ChartData::Series(&newest_first),
+            &hidden,
+            &cfg,
+            Some(&anchor)
+        ),
+        Some((0, 2))
+    );
+
+    // Prepend a newer point (Jan 06): sorted Jan 01..Jan 03 must stay at (0, 2).
+    let mut updated = newest_first.clone();
+    updated[0]
+        .points
+        .insert(0, DataPoint::new("2026-01-06", 60.0));
+    assert_eq!(
+        resolve_brush_anchor(ChartData::Series(&updated), &hidden, &cfg, Some(&anchor)),
+        Some((0, 2))
+    );
+}
+
+#[test]
+fn brush_anchor_handles_mismatched_join_by_label_series() {
+    use adoreka_charts_core::{ChartData, capture_brush_anchor, resolve_brush_anchor};
+
+    let s1 = ChartSeries::new(
+        "A",
+        vec![
+            DataPoint::new("Jan", 10.0),
+            DataPoint::new("Mar", 30.0),
+            DataPoint::new("May", 50.0),
+        ],
+    );
+    let s2 = ChartSeries::new(
+        "B",
+        vec![
+            DataPoint::new("Feb", 20.0),
+            DataPoint::new("Mar", 35.0),
+            DataPoint::new("Apr", 40.0),
+            DataPoint::new("Jun", 60.0),
+        ],
+    );
+    let hidden = BTreeSet::new();
+    // Union insertion order: ["Jan", "Mar", "May", "Feb", "Apr", "Jun"].
+    let cfg = SceneConfig::new(ChartKind::Line)
+        .with_join_by_label(true)
+        .with_brush_range(Some((1, 4)));
+    let data = [s1.clone(), s2.clone()];
+    let anchor = capture_brush_anchor(ChartData::Series(&data), &hidden, &cfg)
+        .expect("should capture joined Labels anchor");
+    assert_eq!(
+        resolve_brush_anchor(ChartData::Series(&data), &hidden, &cfg, Some(&anchor)),
+        Some((1, 4))
+    );
+
+    // Drop "Jan" from A: union becomes ["Mar", "May", "Feb", "Apr", "Jun"] -> (0, 3).
+    let mut s1_trimmed = s1;
+    s1_trimmed.points.remove(0);
+    let trimmed = [s1_trimmed, s2];
+    assert_eq!(
+        resolve_brush_anchor(ChartData::Series(&trimmed), &hidden, &cfg, Some(&anchor)),
+        Some((0, 3))
+    );
+}
+
+#[cfg(feature = "candlestick")]
+#[test]
+fn brush_anchor_preserves_full_aggregated_candlestick_tail() {
+    use adoreka_charts_core::{
+        BrushAnchor, Candle, ChartData, DownsampleMode, capture_brush_anchor, resolve_brush_anchor,
+    };
+
+    let candles: Vec<Candle> = (0..100)
+        .map(|i| Candle::new(format!("C{i}"), 100.0, 105.0, 95.0, 102.0))
+        .collect();
+    let hidden = BTreeSet::new();
+    let agg_cfg = SceneConfig::new(ChartKind::Candlestick)
+        .with_downsample_mode(DownsampleMode::Lttb)
+        .with_max_points(Some(10));
+    let scene = build_chart_scene(&[], &candles, &hidden, &agg_cfg);
+    // Buckets 2..=4 cover raw indices 20..=49 (end candle is C49, NOT bucket label C40).
+    let raw_range = scene.source_range_for(2, 4);
+    assert_eq!(raw_range, (20, 49));
+
+    let brush_cfg = agg_cfg.clone().with_brush_range(Some(raw_range));
+    let anchor = capture_brush_anchor(ChartData::Candles(&candles), &hidden, &brush_cfg)
+        .expect("should capture candle Labels anchor");
+    assert_eq!(
+        anchor,
+        BrushAnchor::Labels("C20".to_string(), "C49".to_string())
+    );
+
+    // Drain 5 oldest candles -> resolves to (15, 44) keeping all 30 candles.
+    let drained = &candles[5..];
+    assert_eq!(
+        resolve_brush_anchor(
+            ChartData::Candles(drained),
+            &hidden,
+            &brush_cfg,
+            Some(&anchor)
+        ),
+        Some((15, 44))
+    );
+}
+
+#[test]
+fn lttb_preserves_short_nan_outages_in_single_and_multi_series() {
+    use adoreka_charts_core::{DownsampleMode, lttb_downsample_by, lttb_downsample_multi};
+
+    let n = 1_000usize;
+    let vals: Vec<f64> = (0..n)
+        .map(|i| {
+            if (500..505).contains(&i) {
+                f64::NAN
+            } else {
+                (i as f64 * 0.05).sin() * 50.0 + 100.0
+            }
+        })
+        .collect();
+    let kept = lttb_downsample_by(n, |i| vals[i], 50);
+    assert!(kept.len() <= 50);
+    assert_eq!(kept[0], 0);
+    assert_eq!(*kept.last().unwrap(), n - 1);
+    assert!(kept.windows(2).all(|w| w[0] < w[1]));
+    assert!(
+        kept.iter().any(|&i| !vals[i].is_finite()),
+        "short NaN outage must be preserved in single-series LTTB"
+    );
+
+    let series = vec![ChartSeries::new(
+        "uptime",
+        vals.iter()
+            .enumerate()
+            .map(|(i, &v)| DataPoint::new(format!("T{i}"), v))
+            .collect(),
+    )];
+    let sc = build_chart_scene(
+        &series,
+        &[],
+        &BTreeSet::new(),
+        &SceneConfig::new(ChartKind::Line)
+            .with_downsample_mode(DownsampleMode::Lttb)
+            .with_max_points(Some(50)),
+    );
+    let m_count = sc
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            adoreka_charts_core::SceneOp::Path {
+                d,
+                fill: adoreka_charts_core::Paint::None,
+                ..
+            } => Some(d.matches('M').count()),
+            _ => None,
+        })
+        .next()
+        .unwrap_or(0);
+    assert!(
+        m_count >= 2,
+        "line SVG path must break across NaN outage (got {m_count} M commands)"
+    );
+
+    // Multi-series: series 0 has a short NaN outage while series 1 is finite everywhere.
+    let s0: Vec<f64> = (0..n)
+        .map(|i| {
+            if (400..405).contains(&i) {
+                f64::NAN
+            } else {
+                (i as f64 * 0.03).cos() * 20.0 + 50.0
+            }
+        })
+        .collect();
+    let s1: Vec<f64> = (0..n)
+        .map(|i| (i as f64 * 0.02).sin() * 10.0 + 25.0)
+        .collect();
+    let kept_m = lttb_downsample_multi(n, 2, |si, i| if si == 0 { s0[i] } else { s1[i] }, 50);
+    assert!(kept_m.len() <= 50);
+    assert!(kept_m.windows(2).all(|w| w[0] < w[1]));
+    assert!(
+        kept_m.iter().any(|&i| !s0[i].is_finite()),
+        "short NaN outage must be preserved in multi-series LTTB"
+    );
+}

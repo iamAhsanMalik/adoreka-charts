@@ -6,6 +6,7 @@
 //! standalone SVG/CSV export, `O(log N)` hit-testing, and precomputed tooltip analytics.
 
 mod analytics;
+mod anchor;
 #[cfg(feature = "candlestick")]
 mod candlestick;
 #[cfg(feature = "cartesian")]
@@ -32,6 +33,7 @@ use std::sync::Arc;
 pub use analytics::{
     compute_peak_callout, compute_tooltip_analytics, hit_test_scene, hit_test_scene_index,
 };
+pub use anchor::{BrushAnchor, capture_brush_anchor, resolve_brush_anchor};
 pub use config::{JoinDuplicatePolicy, SceneConfig};
 pub use export::{to_csv_string, to_svg_string, to_svg_string_with_prefix};
 #[cfg(any(feature = "cartesian", feature = "polar", feature = "candlestick"))]
