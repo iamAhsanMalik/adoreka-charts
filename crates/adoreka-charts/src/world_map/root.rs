@@ -45,16 +45,20 @@ pub fn Root(
     #[props(default)] initial_projection: MapProjection,
     #[props(default)] initial_camera: MapCamera,
     #[props(default)] initial_theme: MapTheme,
-    /// Optional controlled projection signal.
+    /// Optional controlled projection signal (captured at mount; switching `Some`/`None`
+    /// after mount is ignored).
     #[props(default)]
     projection: Option<Signal<MapProjection>>,
-    /// Optional controlled camera signal.
+    /// Optional controlled camera signal (captured at mount; switching `Some`/`None`
+    /// after mount is ignored).
     #[props(default)]
     camera: Option<Signal<MapCamera>>,
-    /// Optional controlled theme signal.
+    /// Optional controlled theme signal (captured at mount; switching `Some`/`None`
+    /// after mount is ignored).
     #[props(default)]
     theme: Option<Signal<MapTheme>>,
-    /// Optional controlled selected-country signal.
+    /// Optional controlled selected-country signal (captured at mount; switching `Some`/`None`
+    /// after mount is ignored).
     #[props(default)]
     selected_country: Option<Signal<Option<String>>>,
     #[props(default = true)] show_country_on_hover: ReadSignal<bool>,

@@ -86,6 +86,13 @@ pub fn Tooltip(
     let Some((h, bucket, meta)) = active_pair else {
         return rsx! {
             div {
+                role: "status",
+                "aria-live": "polite",
+                "aria-atomic": "true",
+                "data-chart-sr-live": "",
+                style: "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;",
+            }
+            div {
                 "aria-hidden": "true",
                 "data-chart-tooltip": "",
                 "data-mode": mode.as_str(),
@@ -95,11 +102,26 @@ pub fn Tooltip(
         };
     };
 
-    // Only announce live updates on keyboard navigation or pinned selection so mousemove never
-    // floods screen readers.
+    // Only update the pre-mounted live region on keyboard navigation or pinned selection so
+    // mousemove never floods screen readers and NVDA/VoiceOver reliably announce changes.
     let announce_live = h.is_keyboard || h.is_selected;
-    let role_attr = if announce_live { "status" } else { "tooltip" };
-    let live_attr = if announce_live { Some("polite") } else { None };
+    let sr_announcement = if announce_live {
+        let mut s = bucket.label.clone();
+        if !bucket.rows.is_empty() {
+            s.push_str(": ");
+            for (i, r) in bucket.rows.iter().enumerate() {
+                if i > 0 {
+                    s.push_str(", ");
+                }
+                s.push_str(&r.name);
+                s.push(' ');
+                s.push_str(&scene.format_row_value(r));
+            }
+        }
+        s
+    } else {
+        String::new()
+    };
 
     let style_pos = if mode == TooltipMode::Cursor && !h.is_selected && !h.is_keyboard {
         let (cx, cy) = (*ctx.hover_pointer.read()).unwrap_or_else(|| {
@@ -121,9 +143,15 @@ pub fn Tooltip(
 
     rsx! {
         div {
-            role: role_attr,
-            "aria-live": live_attr,
-            "aria-atomic": if announce_live { Some("true") } else { None },
+            role: "status",
+            "aria-live": "polite",
+            "aria-atomic": "true",
+            "data-chart-sr-live": "",
+            style: "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;",
+            "{sr_announcement}"
+        }
+        div {
+            role: "tooltip",
             class: "{class}",
             style: "{style_pos}",
             "data-chart-tooltip": "",

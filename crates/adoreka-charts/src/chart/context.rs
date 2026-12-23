@@ -116,6 +116,8 @@ pub struct ChartContext {
     pub hover_pointer: Signal<Option<(f64, f64)>>,
     /// Currently pinned/highlighted bucket index toggled by click or Enter/Space.
     pub selected_bucket: Signal<Option<usize>>,
+    /// Label of the currently selected bucket for live-data re-anchoring across shifts/drains.
+    pub(crate) selected_label: Signal<Option<String>>,
     /// Optional callback emitted when hover changes bucket.
     pub on_hover: Option<EventHandler<Option<ChartHoverEvent>>>,
     /// Optional callback emitted whenever `selected_bucket` changes.
@@ -124,6 +126,8 @@ pub struct ChartContext {
     pub brush_enabled: ReadSignal<bool>,
     /// Active inclusive bucket zoom window `(start_idx, end_idx)` in the full dataset.
     pub brush_range: Signal<Option<(usize, usize)>>,
+    /// Start/end labels of the active brush window for live-data re-anchoring.
+    pub(crate) brush_labels: Signal<Option<(String, String)>>,
     /// Transient drag preview `(start_vx, cur_vx)` in viewBox pixels while brushing.
     pub brush_preview: Signal<Option<(f64, f64)>>,
     /// Optional callback emitted whenever `brush_range` changes.
@@ -241,15 +245,16 @@ impl ChartContext {
         if *self.selected_bucket.peek() == next {
             return;
         }
+        let label = next.and_then(|i| {
+            self.scene
+                .peek()
+                .hit_buckets
+                .get(i)
+                .map(|b| b.label.clone())
+        });
         self.selected_bucket.set(next);
+        self.selected_label.set(label.clone());
         if let Some(cb) = self.on_select {
-            let label = next.and_then(|i| {
-                self.scene
-                    .peek()
-                    .hit_buckets
-                    .get(i)
-                    .map(|b| b.label.clone())
-            });
             cb.call(ChartSelectEvent {
                 bucket_idx: next,
                 label,
@@ -283,8 +288,11 @@ impl ChartContext {
         }
         let next = Some((raw_lo, raw_hi));
         self.selected_bucket.set(None);
+        self.selected_label.set(None);
         self.set_hover(None);
         self.brush_range.set(next);
+        self.brush_labels
+            .set(start_label.clone().zip(end_label.clone()));
         if let Some(cb) = self.on_brush {
             cb.call(ChartBrushEvent {
                 range: next,
@@ -300,8 +308,10 @@ impl ChartContext {
             return;
         }
         self.brush_range.set(None);
+        self.brush_labels.set(None);
         self.brush_preview.set(None);
         self.selected_bucket.set(None);
+        self.selected_label.set(None);
         if let Some(cb) = self.on_brush {
             cb.call(ChartBrushEvent {
                 range: None,

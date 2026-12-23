@@ -356,14 +356,12 @@ pub fn Tooltip(
     let cursor = *ctx.hover_client.read();
     let is_active = hovered.is_some();
     let announce_live = is_active && cursor.is_none();
-    let role_attr = if !is_active {
-        None
-    } else if announce_live {
-        Some("status")
+    let sr_announcement = if announce_live {
+        hovered.clone().unwrap_or_default()
     } else {
-        Some("tooltip")
+        String::new()
     };
-    let live_attr = if announce_live { Some("polite") } else { None };
+    let role_attr = is_active.then_some("tooltip");
 
     let style = if !is_active {
         "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;"
@@ -382,10 +380,16 @@ pub fn Tooltip(
 
     rsx! {
         div {
+            role: "status",
+            "aria-live": "polite",
+            "aria-atomic": "true",
+            "data-world-map-sr-live": "",
+            style: "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;",
+            "{sr_announcement}"
+        }
+        div {
             role: role_attr,
             "aria-hidden": if !is_active { Some("true") } else { None },
-            "aria-live": live_attr,
-            "aria-atomic": if announce_live { Some("true") } else { None },
             class: "{class}",
             "data-world-map-tooltip": "",
             "data-mode": mode.as_str(),

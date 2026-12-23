@@ -519,6 +519,14 @@ fn draw_scene_to_canvas_el(
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
+pub(crate) fn canvas_client_size(canvas_id: &str) -> Option<(i32, i32)> {
+    let window = web_sys::window()?;
+    let document = window.document()?;
+    let el = document.get_element_by_id(canvas_id)?;
+    Some((el.client_width(), el.client_height()))
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "canvas"))]
 pub(crate) fn draw_scene_to_canvas2d(
     canvas_id: &str,
     scene: &std::rc::Rc<adoreka_charts_core::SceneIr>,

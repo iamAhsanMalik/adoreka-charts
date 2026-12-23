@@ -16,6 +16,7 @@ static NEXT_SUB_ID: AtomicU64 = AtomicU64::new(1);
 struct ThemeBus {
     initialized: bool,
     raf_pending: bool,
+    raf_id: Option<i32>,
     last_dpr: f64,
     subscribers: Vec<(u64, Signal<u32>)>,
     observer: Option<web_sys::MutationObserver>,
@@ -34,6 +35,7 @@ fn flush_notifications() {
     let targets: Vec<Signal<u32>> = BUS.with(|cell| {
         let mut bus = cell.borrow_mut();
         bus.raf_pending = false;
+        bus.raf_id = None;
         bus.subscribers.iter().map(|(_, s)| *s).collect()
     });
     for mut sig in targets {
@@ -54,10 +56,8 @@ fn schedule_notify() {
             let cb = bus
                 .raf_cb
                 .get_or_insert_with(|| Closure::new(move |_ts: f64| flush_notifications()));
-            if window
-                .request_animation_frame(cb.as_ref().unchecked_ref())
-                .is_ok()
-            {
+            if let Ok(id) = window.request_animation_frame(cb.as_ref().unchecked_ref()) {
+                bus.raf_id = Some(id);
                 return;
             }
         }
@@ -138,6 +138,9 @@ fn teardown(bus: &mut ThemeBus) {
     }
     if let (Some(win), Some(cb)) = (web_sys::window(), bus.resize_cb.take()) {
         let _ = win.remove_event_listener_with_callback("resize", cb.as_ref().unchecked_ref());
+    }
+    if let (Some(id), Some(win)) = (bus.raf_id.take(), web_sys::window()) {
+        let _ = win.cancel_animation_frame(id);
     }
     bus.raf_pending = false;
     bus.initialized = false;

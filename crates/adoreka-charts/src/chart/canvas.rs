@@ -44,7 +44,12 @@ pub fn Canvas(
     #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
     let last_draw = use_hook(|| {
         Rc::new(std::cell::RefCell::new(
-            None::<(std::rc::Weak<adoreka_charts_core::SceneIr>, bool, u32)>,
+            None::<(
+                std::rc::Weak<adoreka_charts_core::SceneIr>,
+                bool,
+                u32,
+                Option<(i32, i32)>,
+            )>,
         ))
     });
     #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
@@ -62,8 +67,12 @@ pub fn Canvas(
             if ctx.active_renderer() == "canvas" {
                 let sc = Rc::clone(&ctx.scene.read());
                 let weak = Rc::downgrade(&sc);
-                let already = draw_key.borrow().as_ref().is_some_and(|(w, d, t)| {
-                    std::rc::Weak::ptr_eq(w, &weak) && *d == dim_marks && *t == tick
+                let client_sz = crate::chart::canvas2d::canvas_client_size(&cid_eff);
+                let already = draw_key.borrow().as_ref().is_some_and(|(w, d, t, sz)| {
+                    std::rc::Weak::ptr_eq(w, &weak)
+                        && *d == dim_marks
+                        && *t == tick
+                        && *sz == client_sz
                 });
                 if already {
                     return;
@@ -76,7 +85,7 @@ pub fn Canvas(
                     tick,
                     &mut cache_mut,
                 ) {
-                    *draw_key.borrow_mut() = Some((weak, dim_marks, tick));
+                    *draw_key.borrow_mut() = Some((weak, dim_marks, tick, client_sz));
                 }
             } else {
                 *draw_key.borrow_mut() = None;
@@ -372,8 +381,14 @@ pub fn Canvas(
                                 let weak = Rc::downgrade(&sc);
                                 let dim = ctx.has_valid_selection();
                                 let tick = *theme_tick.peek();
+                                let client_sz = crate::chart::canvas2d::canvas_client_size(&mount_cid);
                                 let already = mount_draw_key.borrow().as_ref().is_some_and(
-                                    |(w, d, t)| std::rc::Weak::ptr_eq(w, &weak) && *d == dim && *t == tick,
+                                    |(w, d, t, sz)| {
+                                        std::rc::Weak::ptr_eq(w, &weak)
+                                            && *d == dim
+                                            && *t == tick
+                                            && *sz == client_sz
+                                    },
                                 );
                                 if !already {
                                     let mut cache_mut = mount_cache.borrow_mut();
@@ -384,7 +399,8 @@ pub fn Canvas(
                                         tick,
                                         &mut cache_mut,
                                     ) {
-                                        *mount_draw_key.borrow_mut() = Some((weak, dim, tick));
+                                        *mount_draw_key.borrow_mut() =
+                                            Some((weak, dim, tick, client_sz));
                                     }
                                 }
                             }

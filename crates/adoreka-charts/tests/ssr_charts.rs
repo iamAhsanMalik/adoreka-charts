@@ -468,3 +468,44 @@ fn ssr_world_map_scopes_gradients_and_emits_choropleth_a11y_table() {
     assert!(html.contains("data-world-map-a11y-table"));
     assert!(html.contains("1234"));
 }
+
+#[cfg(feature = "world-map")]
+#[component]
+fn SrLiveAndRadialLegendHarness() -> Element {
+    let series = vec![ChartSeries::new(
+        "Utilization",
+        vec![DataPoint::new("CPU", 75.0), DataPoint::new("RAM", 50.0)],
+    )];
+    rsx! {
+        div {
+            chart::Root {
+                kind: ChartKind::RadialBar,
+                series,
+                y_formatter: Some(ValueFormatter::suffix("%")),
+                chart::Legend {}
+                chart::Canvas {}
+                chart::Tooltip {}
+            }
+            world_map::Root {
+                id: Some("sr-map".to_string()),
+                world_map::Canvas {}
+                world_map::Tooltip {}
+            }
+        }
+    }
+}
+
+#[cfg(feature = "world-map")]
+#[test]
+fn ssr_emits_dedicated_sr_live_regions_and_avoids_double_percent_in_radial_legend() {
+    let mut dom = VirtualDom::new(SrLiveAndRadialLegendHarness);
+    dom.rebuild_in_place();
+    let html = dioxus_ssr::render(&dom);
+
+    assert!(html.contains("data-chart-sr-live"));
+    assert!(html.contains("data-world-map-sr-live"));
+    assert!(html.contains("75%"));
+    assert!(!html.contains("75%%"));
+    assert!(html.contains("50%"));
+    assert!(!html.contains("50%%"));
+}
