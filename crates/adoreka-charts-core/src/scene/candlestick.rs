@@ -61,24 +61,22 @@ fn aggregate_candles_ohlc(
             }
         }
 
-        let safe_open = open
-            .or(close)
-            .or_else(|| high.is_finite().then_some(high))
-            .unwrap_or(0.0);
-        let safe_close = close
-            .or(open)
-            .or_else(|| low.is_finite().then_some(low))
-            .unwrap_or(safe_open);
-        let safe_high = if high.is_finite() {
-            high
-        } else {
-            safe_open.max(safe_close)
-        };
-        let safe_low = if low.is_finite() {
-            low
-        } else {
-            safe_open.min(safe_close)
-        };
+        let (safe_open, safe_high, safe_low, safe_close) =
+            if open.is_none() && close.is_none() && !high.is_finite() && !low.is_finite() {
+                (f64::NAN, f64::NAN, f64::NAN, f64::NAN)
+            } else {
+                let o = open
+                    .or(close)
+                    .or_else(|| high.is_finite().then_some(high))
+                    .unwrap_or(f64::NAN);
+                let cl = close
+                    .or(open)
+                    .or_else(|| low.is_finite().then_some(low))
+                    .unwrap_or(o);
+                let hi = if high.is_finite() { high } else { o.max(cl) };
+                let lo = if low.is_finite() { low } else { o.min(cl) };
+                (o, hi, lo, cl)
+            };
 
         out.push(Candle {
             label: slice[0].label.clone(),
@@ -295,6 +293,63 @@ pub(crate) fn build_candlestick_scene(
     let col_down: Arc<str> = Arc::from(Paint::CandleDown.as_svg().as_ref());
 
     for (i, c) in active_candles.iter().enumerate() {
+        let cx = x_at(i);
+        let all_nan = !c.open.is_finite()
+            && !c.high.is_finite()
+            && !c.low.is_finite()
+            && !c.close.is_finite();
+        if all_nan {
+            hit_buckets.push(HitBucket {
+                index: i,
+                label: c.label.clone(),
+                x: Some(cx),
+                y: None,
+                in_r: None,
+                out_r: None,
+                start_deg: None,
+                end_deg: None,
+                primary_value: None,
+                rows: vec![
+                    TooltipRow {
+                        name: Arc::clone(&lbl_open),
+                        color: Arc::clone(&col_up),
+                        raw: f64::NAN,
+                        value: Some("—".to_string()),
+                        px: Some(cx),
+                        py: None,
+                        y_axis: YAxisSide::Left,
+                    },
+                    TooltipRow {
+                        name: Arc::clone(&lbl_high),
+                        color: Arc::clone(&col_up),
+                        raw: f64::NAN,
+                        value: Some("—".to_string()),
+                        px: Some(cx),
+                        py: None,
+                        y_axis: YAxisSide::Left,
+                    },
+                    TooltipRow {
+                        name: Arc::clone(&lbl_low),
+                        color: Arc::clone(&col_up),
+                        raw: f64::NAN,
+                        value: Some("—".to_string()),
+                        px: Some(cx),
+                        py: None,
+                        y_axis: YAxisSide::Left,
+                    },
+                    TooltipRow {
+                        name: Arc::clone(&lbl_close),
+                        color: Arc::clone(&col_up),
+                        raw: f64::NAN,
+                        value: Some("—".to_string()),
+                        px: Some(cx),
+                        py: None,
+                        y_axis: YAxisSide::Left,
+                    },
+                ],
+            });
+            continue;
+        }
         let open = if c.open.is_finite() {
             c.open
         } else {
@@ -315,7 +370,6 @@ pub(crate) fn build_candlestick_scene(
         } else {
             open.min(close)
         };
-        let cx = x_at(i);
         let up = close >= open;
         let paint = if up {
             Paint::CandleUp

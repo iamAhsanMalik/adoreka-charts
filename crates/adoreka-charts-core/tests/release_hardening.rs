@@ -494,3 +494,280 @@ fn lttb_preserves_short_nan_outages_in_single_and_multi_series() {
         "short NaN outage must be preserved in multi-series LTTB"
     );
 }
+
+#[test]
+fn lttb_multi_with_single_nan_preserves_both_spike_and_gap() {
+    use adoreka_charts_core::lttb_downsample_multi;
+
+    let n = 10_000usize;
+    let spike_idx = 4_327usize;
+    let nan_idx = 1_234usize;
+    let s0: Vec<f64> = (0..n)
+        .map(|i| if i == spike_idx { 10_000.0 } else { 1.0 })
+        .collect();
+    let s1: Vec<f64> = (0..n)
+        .map(|i| if i == nan_idx { f64::NAN } else { 2.0 })
+        .collect();
+    let kept = lttb_downsample_multi(n, 2, |si, i| if si == 0 { s0[i] } else { s1[i] }, 800);
+    assert!(kept.len() <= 800);
+    assert_eq!(kept[0], 0);
+    assert_eq!(*kept.last().unwrap(), n - 1);
+    assert!(kept.windows(2).all(|w| w[0] < w[1]));
+    assert!(
+        kept.contains(&spike_idx),
+        "single-point spike at {spike_idx} must survive a single NaN in series 1"
+    );
+    assert!(
+        kept.contains(&nan_idx),
+        "missing value at {nan_idx} must survive multi-series LTTB"
+    );
+}
+
+#[test]
+fn lttb_many_outages_never_drops_latest_point() {
+    use adoreka_charts_core::{lttb_downsample_by, lttb_downsample_multi};
+
+    // 40 finite segments (39 gaps), budget = 100 -> must NOT truncate tail or drop n - 1!
+    let mut vals = Vec::new();
+    for seg in 0..40 {
+        for j in 0..5 {
+            vals.push((seg * 10 + j) as f64);
+        }
+        if seg < 39 {
+            vals.push(f64::NAN);
+        }
+    }
+    let n = vals.len();
+    let kept = lttb_downsample_by(n, |i| vals[i], 100);
+    assert!(kept.len() <= 100, "len={} > 100", kept.len());
+    assert_eq!(kept[0], 0);
+    assert_eq!(
+        *kept.last().unwrap(),
+        n - 1,
+        "latest point n - 1 was dropped!"
+    );
+    assert!(kept.windows(2).all(|w| w[0] < w[1]));
+
+    // Also test the exact repro: n = 32, 3 runs, 2 gaps, threshold = 6.
+    let vals32: Vec<f64> = (0..32)
+        .map(|i| {
+            if i == 10 || i == 21 {
+                f64::NAN
+            } else {
+                i as f64
+            }
+        })
+        .collect();
+    let kept32 = lttb_downsample_by(32, |i| vals32[i], 6);
+    assert!(kept32.len() <= 6);
+    assert_eq!(kept32[0], 0);
+    assert_eq!(*kept32.last().unwrap(), 31);
+
+    // Multi-series dense outages exceeding threshold (39 gaps, budget 30).
+    let other: Vec<f64> = (0..n).map(|i| (i as f64 * 0.1).sin()).collect();
+    let kept_dense =
+        lttb_downsample_multi(n, 2, |si, i| if si == 0 { vals[i] } else { other[i] }, 30);
+    assert!(kept_dense.len() <= 30);
+    assert_eq!(kept_dense[0], 0);
+    assert_eq!(*kept_dense.last().unwrap(), n - 1);
+    assert!(kept_dense.windows(2).all(|w| w[0] < w[1]));
+    assert!(kept_dense.iter().any(|&i| !vals[i].is_finite()));
+}
+
+#[test]
+fn scales_shapes_exports_analytics_and_dual_axis_nan_invariants() {
+    use adoreka_charts_core::{
+        Scale, ScaleDomain, YAxisSide, YScaleKind, compute_tooltip_analytics, donut_arc_path,
+        nice_ticks, parse_timestamp_ms, time_ticks, to_csv_string, to_svg_string,
+    };
+
+    // Scale::Log::map(NaN) == NaN, sub-1e-9 domain, Scale::Linear inverted / tiny / huge.
+    let log_sc = Scale::Log {
+        base: 10.0,
+        domain_min: 1.0,
+        domain_max: 100.0,
+        range_start: 200.0,
+        range_end: 0.0,
+    };
+    assert!(log_sc.map(f64::NAN).is_nan());
+    let tiny_log = Scale::Log {
+        base: 10.0,
+        domain_min: 1e-12,
+        domain_max: 1e-10,
+        range_start: 200.0,
+        range_end: 0.0,
+    };
+    assert!((tiny_log.map(1e-11) - 100.0).abs() < 1e-6);
+    let tiny_lin = Scale::Linear {
+        domain_min: 0.0,
+        domain_max: 1e-15,
+        range_start: 200.0,
+        range_end: 0.0,
+    };
+    assert!((tiny_lin.map(1e-15) - 0.0).abs() < 1e-6);
+    let inv_lin = Scale::Linear {
+        domain_min: 100.0,
+        domain_max: 0.0,
+        range_start: 200.0,
+        range_end: 0.0,
+    };
+    assert!((inv_lin.map(50.0) - 100.0).abs() < 1e-6);
+    let huge_lin = Scale::Linear {
+        domain_min: -1e308,
+        domain_max: 1e308,
+        range_start: 200.0,
+        range_end: 0.0,
+    };
+    assert!((huge_lin.map(0.0) - 100.0).abs() < 1e-6);
+    assert!(huge_lin.map(1e308).is_finite());
+
+    // nice_ticks sub-femtoscale & f64::MAX
+    let st = nice_ticks(0.0, 5e-16, 5);
+    assert!(st.last().copied().unwrap_or(0.0) < 1e-14);
+    let ht = nice_ticks(f64::MAX, f64::MAX, 5);
+    assert!(ht.iter().all(|v| v.is_finite()));
+
+    // donut_arc_path 100% slice at small radius emits two semicircular arcs.
+    let full = donut_arc_path(100.0, 100.0, 0.0, 24.0, 0.0, 360.0);
+    assert_eq!(full.matches('A').count(), 2, "got {full}");
+    assert!(donut_arc_path(100.0, 100.0, 10.0, 10.0, 0.0, 90.0).is_empty());
+    assert!(donut_arc_path(100.0, 100.0, 0.0, 24.0, 90.0, 90.0).is_empty());
+
+    // parse_timestamp_ms rejects 1e308; time_ticks handles ±1e308.
+    assert_eq!(parse_timestamp_ms("1e308"), None);
+    let tt = time_ticks(-1e308, 1e308, 5);
+    assert!(tt.iter().all(|v| v.is_finite()));
+
+    // Dual Y-axis NaN Left + finite Right does NOT leak Right-axis into summary/analytics.
+    let left = ChartSeries::new(
+        "Rev",
+        vec![
+            DataPoint::new("Jan", 100.0),
+            DataPoint::new("Feb", f64::NAN),
+            DataPoint::new("Mar", 120.0),
+        ],
+    );
+    let right = ChartSeries::new(
+        "Users",
+        vec![
+            DataPoint::new("Jan", 50_000.0),
+            DataPoint::new("Feb", 80_000.0),
+            DataPoint::new("Mar", 60_000.0),
+        ],
+    )
+    .with_y_axis(YAxisSide::Right);
+    let sc = build_chart_scene(
+        &[left, right],
+        &[],
+        &BTreeSet::new(),
+        &SceneConfig::new(ChartKind::Line),
+    );
+    assert!(sc.stats.bucket_totals[1].is_nan());
+    let ana = compute_tooltip_analytics(&sc, &sc.hit_buckets[1]);
+    assert!(ana.cur_total.is_nan());
+    assert_eq!(ana.prev_pct, None);
+    assert_eq!(ana.vs_avg_pct, None);
+
+    // Bar chart NaN cell exports empty CSV field, not 0; "+inf"/"+NaN" formula guarded; SVG strips \0.
+    let b1 = ChartSeries::new(
+        "A",
+        vec![
+            DataPoint::new("+inf", 10.0),
+            DataPoint::new("Bad\x07Ctrl", f64::NAN),
+        ],
+    );
+    let bsc = build_chart_scene(
+        &[b1],
+        &[],
+        &BTreeSet::new(),
+        &SceneConfig::new(ChartKind::Bar),
+    );
+    let csv = to_csv_string(&bsc);
+    assert!(csv.contains("\"'+inf\",10"));
+    assert!(
+        csv.contains(",\n"),
+        "NaN bar cell must be empty in CSV: {csv}"
+    );
+    let svg = to_svg_string(&bsc);
+    assert!(!svg.contains('\x07'));
+
+    // Unconstrained build_y_scale linear [1..101] has no ticks above domain_max.
+    let sc_y = build_chart_scene(
+        &[ChartSeries::new(
+            "s",
+            vec![DataPoint::new("a", 1.0), DataPoint::new("b", 101.0)],
+        )],
+        &[],
+        &BTreeSet::new(),
+        &SceneConfig::new(ChartKind::Line),
+    );
+    let (_, dmax) = sc_y.y_scale.unwrap().domain();
+    assert!(dmax >= 101.0);
+
+    // HorizontalBar Log snaps x_scale to tick bounds.
+    let hb = build_chart_scene(
+        &[ChartSeries::new(
+            "s",
+            vec![DataPoint::new("a", 15.0), DataPoint::new("b", 250.0)],
+        )],
+        &[],
+        &BTreeSet::new(),
+        &SceneConfig::new(ChartKind::HorizontalBar)
+            .with_y_scale(YScaleKind::log10())
+            .with_y_domain(ScaleDomain::auto()),
+    );
+    let (hlo, hhi) = hb.x_scale.unwrap().domain();
+    assert!(hlo <= 10.0 && hhi >= 1000.0, "got ({hlo}, {hhi})");
+
+    // Candlestick all-NaN aggregated bucket does not pull Y-axis to 0.
+    #[cfg(feature = "candlestick")]
+    {
+        let mut candles: Vec<adoreka_charts_core::Candle> = (0..100)
+            .map(|i| adoreka_charts_core::Candle::new(format!("C{i}"), 500.0, 520.0, 490.0, 510.0))
+            .collect();
+        for c in &mut candles[40..46] {
+            c.open = f64::NAN;
+            c.high = f64::NAN;
+            c.low = f64::NAN;
+            c.close = f64::NAN;
+        }
+        let cs = build_chart_scene(
+            &[],
+            &candles,
+            &BTreeSet::new(),
+            &SceneConfig::new(ChartKind::Candlestick)
+                .with_downsample_mode(adoreka_charts_core::DownsampleMode::Lttb)
+                .with_max_points(Some(20)),
+        );
+        let (cmin, _) = cs.y_scale.unwrap().domain();
+        assert!(cmin > 400.0, "all-NaN bucket pulled Y-axis down to {cmin}");
+        let lbls = adoreka_charts_core::resolve_brush_labels(
+            adoreka_charts_core::ChartData::Candles(&candles),
+            &BTreeSet::new(),
+            &SceneConfig::new(ChartKind::Candlestick).with_brush_range(Some((20, 49))),
+        );
+        assert_eq!(lbls, Some(("C20".to_string(), "C49".to_string())));
+    }
+
+    // WorldMap wide Flat map antimeridian wrap breaks polyline cleanly.
+    #[cfg(feature = "world-map")]
+    {
+        use adoreka_charts_core::world_map::{MapCamera, MapProjection, project_polyline_path};
+        let d = project_polyline_path(
+            &[(179.0, 0.0), (-179.0, 0.0)],
+            MapProjection::Flat,
+            MapCamera {
+                lon: 0.0,
+                lat: 0.0,
+                zoom: 1.0,
+            },
+            1800.0,
+            400.0,
+        );
+        assert_eq!(
+            d.matches('M').count(),
+            2,
+            "wide Flat map must split across antimeridian: {d}"
+        );
+    }
+}

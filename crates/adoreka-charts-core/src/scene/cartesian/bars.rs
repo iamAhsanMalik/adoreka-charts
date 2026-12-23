@@ -38,8 +38,20 @@ pub(super) fn render_bars(
             let pos_col: Arc<str> = Arc::from(palette_color(&ctx.cfg.palette, 0));
             let neg_col: Arc<str> = Arc::from(palette_color(&ctx.cfg.palette, 3));
             for (i, bucket) in hit_buckets.iter_mut().enumerate().take(ctx.n) {
-                let val = ctx.value_at(0, i);
-                let v = if val.is_finite() { val } else { 0.0 };
+                let raw_v = ctx.value_at(0, i);
+                if !raw_v.is_finite() {
+                    bucket.rows.push(TooltipRow {
+                        name: Arc::clone(&s.name),
+                        color: Arc::clone(&pos_col),
+                        raw: f64::NAN,
+                        value: Some("—".to_string()),
+                        px: Some(ctx.x_at(i)),
+                        py: None,
+                        y_axis: s.y_axis,
+                    });
+                    continue;
+                }
+                let v = raw_v;
                 let x = ctx.x_at(i) - bar_w * 0.5;
                 let y_val = ctx.y_at(v);
                 let bh = zero_y - y_val;
@@ -107,13 +119,19 @@ pub(super) fn render_bars(
             };
             for (si, s) in ctx.visible.iter().enumerate() {
                 let raw_v = ctx.value_at(si, i);
-                let v = if !raw_v.is_finite() {
-                    0.0
-                } else if ctx.is_log_y {
-                    raw_v.max(0.0)
-                } else {
-                    raw_v
-                };
+                if !raw_v.is_finite() {
+                    bucket.rows.push(TooltipRow {
+                        name: Arc::clone(&s.name),
+                        color: Arc::clone(&s.color),
+                        raw: f64::NAN,
+                        value: Some("—".to_string()),
+                        px: Some(ctx.x_at(i)),
+                        py: None,
+                        y_axis: s.y_axis,
+                    });
+                    continue;
+                }
+                let v = if ctx.is_log_y { raw_v.max(0.0) } else { raw_v };
                 let (d, py_anchor) = if v >= 0.0 {
                     let y_top = ctx.y_at(pos_acc + v);
                     let y_bot = if ctx.is_log_y && pos_acc <= 0.0 {
@@ -178,18 +196,37 @@ pub(super) fn render_bars(
             }
         }
     } else {
-        let group_w = (slot_w * 0.72).clamp(3.0, 54.0);
-        let gap = if group_w > 12.0 { 4.0 } else { 1.0 };
+        let group_w = (slot_w * 0.72).clamp(3.0, slot_w.min(54.0));
         let sc = ctx.visible.len().max(1);
-        let bar_w = ((group_w - gap * (sc - 1) as f64) / (sc as f64)).max(2.0);
+        let raw_per = group_w / (sc as f64);
+        let gap = if raw_per > 8.0 {
+            3.0
+        } else if raw_per > 4.0 {
+            1.0
+        } else {
+            0.0
+        };
+        let bar_w = ((group_w - gap * (sc - 1) as f64) / (sc as f64)).max(1.0);
         let actual_group_w = bar_w * (sc as f64) + gap * (sc - 1) as f64;
         for (i, bucket) in hit_buckets.iter_mut().enumerate().take(ctx.n) {
             let start_x = ctx.x_at(i) - actual_group_w * 0.5;
             for (si, s) in ctx.visible.iter().enumerate() {
                 let side = s.y_axis;
                 let raw_v = ctx.value_at(si, i);
-                let v = if raw_v.is_finite() { raw_v } else { 0.0 };
                 let x = start_x + (si as f64) * (bar_w + gap);
+                if !raw_v.is_finite() {
+                    bucket.rows.push(TooltipRow {
+                        name: Arc::clone(&s.name),
+                        color: Arc::clone(&s.color),
+                        raw: f64::NAN,
+                        value: Some("—".to_string()),
+                        px: Some(x + bar_w * 0.5),
+                        py: None,
+                        y_axis: side,
+                    });
+                    continue;
+                }
+                let v = raw_v;
                 let y = ctx.y_at_side(side, v);
                 let z_y = if side == YAxisSide::Right {
                     zero_y2

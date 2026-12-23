@@ -107,18 +107,43 @@ pub fn hit_test_scene_index(scene: &SceneIr, rel_x: f64, rel_y: f64) -> Option<u
             if is_semi && rel_y > cy + 4.0 {
                 return None;
             }
-            scene.hit_buckets.iter().position(|b| {
+            // Prefer strict ring interior before ±4px midpoint fallback so outer padding never
+            // steals hits from an adjacent inner ring.
+            if let Some(strict) = scene.hit_buckets.iter().position(|b| {
                 let in_r = b.in_r.unwrap_or(0.0);
                 let out_r = b.out_r.unwrap_or(0.0);
-                let radial_hit = dist >= (in_r - 4.0).max(0.0) && dist <= out_r + 4.0;
-                if !radial_hit {
+                if dist < in_r || dist > out_r {
                     return false;
                 }
                 match (b.start_deg, b.end_deg) {
                     (Some(s), Some(e)) => angle_in_arc(deg, s, e),
                     _ => true,
                 }
-            })
+            }) {
+                return Some(strict);
+            }
+            scene
+                .hit_buckets
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| {
+                    let in_r = b.in_r.unwrap_or(0.0);
+                    let out_r = b.out_r.unwrap_or(0.0);
+                    let radial_hit = dist >= (in_r - 4.0).max(0.0) && dist <= out_r + 4.0;
+                    if !radial_hit {
+                        return false;
+                    }
+                    match (b.start_deg, b.end_deg) {
+                        (Some(s), Some(e)) => angle_in_arc(deg, s, e),
+                        _ => true,
+                    }
+                })
+                .min_by(|(_, a), (_, b)| {
+                    let ma = (a.in_r.unwrap_or(0.0) + a.out_r.unwrap_or(0.0)) * 0.5;
+                    let mb = (b.in_r.unwrap_or(0.0) + b.out_r.unwrap_or(0.0)) * 0.5;
+                    (dist - ma).abs().total_cmp(&(dist - mb).abs())
+                })
+                .map(|(i, _)| i)
         }
         HitMode::PolarRadar => {
             let cx = scene.width * 0.5;
@@ -171,12 +196,11 @@ pub fn compute_tooltip_analytics(scene: &SceneIr, bucket: &HitBucket) -> Tooltip
             .position(|b| b.index == bucket.index)
     };
 
-    let (cur_total, sum_abs, sum_signed, rank, prev_total) = if has_stats {
+    let (cur_opt, sum_abs, sum_signed, finite_count, rank, prev_total) = if has_stats {
         let cur_opt = slot
             .and_then(|i| scene.stats.bucket_totals.get(i).copied())
             .filter(|v| v.is_finite())
             .or_else(|| bucket_summary(bucket));
-        let cur = cur_opt.unwrap_or(0.0);
         let prev = slot.and_then(|i| {
             if i > 0 {
                 scene
@@ -189,7 +213,8 @@ pub fn compute_tooltip_analytics(scene: &SceneIr, bucket: &HitBucket) -> Tooltip
                 None
             }
         });
-        let rank = if cur_opt.is_some() {
+        let fc = scene.stats.sorted_desc_totals.len();
+        let rank = if let Some(cur) = cur_opt {
             let threshold = cur + 1e-9;
             scene
                 .stats
@@ -197,14 +222,22 @@ pub fn compute_tooltip_analytics(scene: &SceneIr, bucket: &HitBucket) -> Tooltip
                 .partition_point(|&v| v > threshold)
                 + 1
         } else {
-            scene.stats.sorted_desc_totals.len().max(1)
+            fc.max(1)
         };
-        (cur, scene.stats.sum_abs, scene.stats.sum_signed, rank, prev)
+        (
+            cur_opt,
+            scene.stats.sum_abs,
+            scene.stats.sum_signed,
+            fc,
+            rank,
+            prev,
+        )
     } else {
         let cur_opt = bucket_summary(bucket);
         let cur = cur_opt.unwrap_or(0.0);
         let mut s_abs = 0.0_f64;
         let mut s_signed = 0.0_f64;
+        let mut fc = 0usize;
         let mut higher = 0usize;
         let mut prev: Option<f64> = None;
         let mut last: Option<f64> = None;
@@ -216,37 +249,48 @@ pub fn compute_tooltip_analytics(scene: &SceneIr, bucket: &HitBucket) -> Tooltip
             if let Some(t) = t_opt {
                 s_abs += t.abs();
                 s_signed += t;
+                fc += 1;
                 if cur_opt.is_some() && t > cur && (t - cur).abs() >= 1e-9 {
                     higher += 1;
                 }
             }
             last = t_opt;
         }
-        (cur, s_abs, s_signed, higher + 1, prev)
+        let rank = if cur_opt.is_some() {
+            higher + 1
+        } else {
+            fc.max(1)
+        };
+        (cur_opt, s_abs, s_signed, fc, rank, prev)
     };
 
-    let avg_all = if count == 0 {
+    let avg_all = if finite_count == 0 {
         0.0
     } else {
-        sum_signed / count as f64
+        sum_signed / finite_count as f64
     };
 
-    let prev_pct = prev_total.and_then(|prev| {
-        if prev.abs() > 1e-9 {
-            Some(((cur_total - prev) / prev.abs()) * 100.0)
+    let (cur_total, prev_pct, vs_avg_pct, share_of_all) = if let Some(cur) = cur_opt {
+        let p = prev_total.and_then(|prev| {
+            if prev.abs() > 1e-9 {
+                Some(((cur - prev) / prev.abs()) * 100.0)
+            } else {
+                None
+            }
+        });
+        let va = if avg_all.abs() > 1e-9 {
+            Some(((cur - avg_all) / avg_all.abs()) * 100.0)
         } else {
             None
-        }
-    });
-    let vs_avg_pct = if avg_all.abs() > 1e-9 {
-        Some(((cur_total - avg_all) / avg_all.abs()) * 100.0)
+        };
+        let sh = if sum_abs > 1e-9 {
+            Some((cur.abs() / sum_abs) * 100.0)
+        } else {
+            None
+        };
+        (cur, p, va, sh)
     } else {
-        None
-    };
-    let share_of_all = if sum_abs > 1e-9 {
-        Some((cur_total.abs() / sum_abs) * 100.0)
-    } else {
-        None
+        (f64::NAN, None, None, None)
     };
     let row_max = bucket
         .rows

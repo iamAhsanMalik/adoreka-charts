@@ -65,8 +65,11 @@ mod inner {
                     .map(|p| Cow::Borrowed(p.label.as_str()))
                     .unwrap_or_else(|| Cow::Owned((i + 1).to_string())),
                 Self::Numeric(n) => match n.x() {
-                    Some(xs) if i < xs.len() => Cow::Owned(xs[i].to_string()),
-                    _ => Cow::Owned(i.to_string()),
+                    Some(xs) => xs
+                        .get(i)
+                        .map(|v| Cow::Owned(v.to_string()))
+                        .unwrap_or_else(|| Cow::Owned((i + 1).to_string())),
+                    None => Cow::Owned(i.to_string()),
                 },
                 Self::Categorical(c) => c
                     .labels()
@@ -219,7 +222,18 @@ mod inner {
         if len == 0 {
             return None;
         }
-        let first = sources.into_iter().next()?;
+        let first_idx = sources
+            .iter()
+            .position(|src| {
+                let slen = match src {
+                    SingleSource::Points(pts) => pts.len(),
+                    SingleSource::Numeric(n) => n.len(),
+                    SingleSource::Categorical(c) => c.len(),
+                };
+                slen == len
+            })
+            .unwrap_or(0);
+        let first = sources.swap_remove(first_idx);
         let (has_labels, numeric_x) = match &first {
             SingleSource::Numeric(n) => (n.x().is_some(), n.x()),
             SingleSource::Points(_) | SingleSource::Categorical(_) => (true, None),
@@ -256,6 +270,24 @@ mod inner {
             return Some(BrushAnchor::Labels(s, e));
         }
         None
+    }
+
+    pub fn resolve_labels_impl(
+        data: ChartData<'_>,
+        hidden_series: &BTreeSet<String>,
+        cfg: &SceneConfig,
+    ) -> Option<(String, String)> {
+        let range = cfg.brush_range?;
+        let raw = build_raw_order(data, hidden_series, cfg)?;
+        let (lo, len, remapped) = compute_brush_window(raw.len(), Some(range));
+        if !remapped || len < 2 {
+            return None;
+        }
+        let hi = lo + len - 1;
+        Some((
+            raw.label_at_sorted(lo).into_owned(),
+            raw.label_at_sorted(hi).into_owned(),
+        ))
     }
 
     pub fn resolve_impl(
@@ -347,6 +379,24 @@ pub fn resolve_brush_anchor(
     #[cfg(not(any(feature = "cartesian", feature = "candlestick")))]
     {
         let _ = (data, hidden_series, cfg, anchor);
+        None
+    }
+}
+
+/// Resolves the exact inclusive raw `(start_label, end_label)` for `cfg.brush_range` in sorted
+/// or joined dataset space (returning the **last** raw candle label on aggregated OHLC groups).
+pub fn resolve_brush_labels(
+    data: ChartData<'_>,
+    hidden_series: &BTreeSet<String>,
+    cfg: &SceneConfig,
+) -> Option<(String, String)> {
+    #[cfg(any(feature = "cartesian", feature = "candlestick"))]
+    {
+        inner::resolve_labels_impl(data, hidden_series, cfg)
+    }
+    #[cfg(not(any(feature = "cartesian", feature = "candlestick")))]
+    {
+        let _ = (data, hidden_series, cfg);
         None
     }
 }

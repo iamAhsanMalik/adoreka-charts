@@ -15,15 +15,20 @@ pub fn nice_ticks(min: f64, max: f64, target_count: usize) -> Vec<f64> {
     if lo > hi {
         std::mem::swap(&mut lo, &mut hi);
     }
-    let scale_ref = lo.abs().max(hi.abs()).max(1.0);
-    if (hi - lo).abs() <= f64::EPSILON * scale_ref * 4.0 {
-        let pad = (lo.abs() * 0.1).max(1.0);
+    let scale_ref = lo.abs().max(hi.abs());
+    let flat_span = if scale_ref == 0.0 {
+        true
+    } else {
+        (hi - lo).abs() <= f64::EPSILON * scale_ref * 4.0
+    };
+    if flat_span {
         if lo == 0.0 && hi == 0.0 {
             lo = 0.0;
             hi = 10.0;
         } else {
-            lo -= pad;
-            hi += pad;
+            let pad = (lo.abs() * 0.1).max(f64::MIN_POSITIVE * 1e6);
+            lo = (lo - pad).clamp(-f64::MAX, f64::MAX);
+            hi = (hi + pad).clamp(-f64::MAX, f64::MAX);
         }
     }
     let raw_step = (hi / count as f64) - (lo / count as f64);
@@ -70,6 +75,9 @@ pub fn nice_ticks(min: f64, max: f64, target_count: usize) -> Vec<f64> {
     }
     if out.is_empty() {
         out.push(lo);
+    }
+    if hi.is_finite() && out.last().is_some_and(|&last| last < hi - nice_step * 1e-6) {
+        out.push(hi);
     }
     out
 }
@@ -122,12 +130,33 @@ fn lttb_finite_run(n: usize, y_at: &dyn Fn(usize) -> f64, threshold: usize) -> V
         let dy_avg_a = avg_y - ay;
         let mut max_area = -1.0_f64;
         let mut best_idx = range_start;
-        for idx in range_start..range_end {
-            let v = y_at(idx);
-            let area = (dx_a_avg * (v - ay) - (ax - idx as f64) * dy_avg_a).abs();
-            if area > max_area {
-                max_area = area;
-                best_idx = idx;
+        if avg_y.is_finite() && dy_avg_a.is_finite() {
+            for idx in range_start..range_end {
+                let v = y_at(idx);
+                let area = (dx_a_avg * (v - ay) - (ax - idx as f64) * dy_avg_a).abs();
+                if area.is_finite() && area > max_area {
+                    max_area = area;
+                    best_idx = idx;
+                }
+            }
+        }
+        if max_area < 0.0 {
+            // Overflow guard near ±f64::MAX: use half-scaled differences so troughs stay visible.
+            let h_ay = ay * 0.5;
+            let mut h_sum = 0.0;
+            let mut h_cnt = 0usize;
+            for idx in avg_start..avg_end {
+                h_sum += y_at(idx) * 0.5;
+                h_cnt += 1;
+            }
+            let h_avg_y = if h_cnt > 0 { h_sum / h_cnt as f64 } else { 0.0 };
+            let h_dy = h_avg_y - h_ay;
+            for idx in range_start..range_end {
+                let area = (dx_a_avg * (y_at(idx) * 0.5 - h_ay) - (ax - idx as f64) * h_dy).abs();
+                if area.is_finite() && area > max_area {
+                    max_area = area;
+                    best_idx = idx;
+                }
             }
         }
         out.push(best_idx);
@@ -171,21 +200,32 @@ fn lttb_by_with_gaps(n: usize, y_at: &dyn Fn(usize) -> f64, threshold: usize) ->
     }
 
     if gaps.len() <= threshold / 2 && threshold >= gaps.len() + runs.len() {
-        let mut remaining = threshold - gaps.len();
-        let mut caps: Vec<usize> = runs
-            .iter()
-            .map(|&(s, e)| {
-                let len = e - s;
-                let base = if len >= 2 && remaining > runs.len() {
-                    2
-                } else {
-                    1
-                };
-                base.min(len)
-            })
-            .collect();
-        let used: usize = caps.iter().sum();
-        remaining = remaining.saturating_sub(used);
+        let mut caps: Vec<usize> = vec![1; runs.len()];
+        let mut remaining = (threshold - gaps.len()).saturating_sub(runs.len());
+
+        // Prioritize keeping both endpoints of the last run (preserves latest data `n - 1`)
+        // and the first run (`0`), then upgrade remaining runs to 2 endpoints while budget lasts.
+        let run_count = runs.len();
+        if run_count > 0 && remaining > 0 {
+            let last_k = run_count - 1;
+            if runs[last_k].1 - runs[last_k].0 >= 2 && caps[last_k] < 2 {
+                caps[last_k] = 2;
+                remaining -= 1;
+            }
+        }
+        if run_count > 1 && remaining > 0 && runs[0].1 - runs[0].0 >= 2 && caps[0] < 2 {
+            caps[0] = 2;
+            remaining -= 1;
+        }
+        for k in 0..run_count {
+            if remaining == 0 {
+                break;
+            }
+            if runs[k].1 - runs[k].0 >= 2 && caps[k] < 2 {
+                caps[k] = 2;
+                remaining -= 1;
+            }
+        }
 
         let spare_total: usize = runs
             .iter()
@@ -218,14 +258,23 @@ fn lttb_by_with_gaps(n: usize, y_at: &dyn Fn(usize) -> f64, threshold: usize) ->
         }
 
         let mut out = Vec::with_capacity(threshold);
-        for (&(s, e), &cap) in runs.iter().zip(caps.iter()) {
-            let local = lttb_finite_run(e - s, &|k| y_at(s + k), cap);
-            out.extend(local.into_iter().map(|k| s + k));
+        for (k, (&(s, e), &cap)) in runs.iter().zip(caps.iter()).enumerate() {
+            if cap == 1 {
+                // On the final run ending at `n`, emit the latest sample `n - 1` rather than `s`.
+                if k + 1 == run_count && e == n {
+                    out.push(e - 1);
+                } else {
+                    out.push(s);
+                }
+            } else {
+                let local = lttb_finite_run(e - s, &|j| y_at(s + j), cap);
+                out.extend(local.into_iter().map(|j| s + j));
+            }
         }
         out.extend(gaps);
         out.sort_unstable();
         out.dedup();
-        out.truncate(threshold);
+        debug_assert!(out.len() <= threshold);
         return out;
     }
 
@@ -344,16 +393,43 @@ pub fn lttb_downsample_by(n: usize, y_at: impl Fn(usize) -> f64, threshold: usiz
         let mut best_idx = range_start;
         let mut bucket_has_nan = false;
 
-        for idx in range_start..range_end {
-            let v = y_at(idx);
-            if !v.is_finite() {
-                bucket_has_nan = true;
-                continue;
+        if avg_y.is_finite() && dy_avg_a.is_finite() {
+            for idx in range_start..range_end {
+                let v = y_at(idx);
+                if !v.is_finite() {
+                    bucket_has_nan = true;
+                    continue;
+                }
+                let area = (dx_a_avg * (v - ay) - (ax - idx as f64) * dy_avg_a).abs();
+                if area.is_finite() && area > max_area {
+                    max_area = area;
+                    best_idx = idx;
+                }
             }
-            let area = (dx_a_avg * (v - ay) - (ax - idx as f64) * dy_avg_a).abs();
-            if area > max_area {
-                max_area = area;
-                best_idx = idx;
+        } else {
+            let mut h_sum = 0.0_f64;
+            let mut h_cnt = 0usize;
+            for idx in avg_start..avg_end {
+                let v = y_at(idx);
+                if v.is_finite() {
+                    h_sum += v * 0.5;
+                    h_cnt += 1;
+                }
+            }
+            let h_ay = ay * 0.5;
+            let h_avg_y = if h_cnt > 0 { h_sum / h_cnt as f64 } else { 0.0 };
+            let h_dy = h_avg_y - h_ay;
+            for idx in range_start..range_end {
+                let v = y_at(idx);
+                if !v.is_finite() {
+                    bucket_has_nan = true;
+                    continue;
+                }
+                let area = (dx_a_avg * (v * 0.5 - h_ay) - (ax - idx as f64) * h_dy).abs();
+                if area.is_finite() && area > max_area {
+                    max_area = area;
+                    best_idx = idx;
+                }
             }
         }
         if bucket_has_nan && max_area >= 0.0 {
@@ -370,68 +446,23 @@ pub fn lttb_downsample_by(n: usize, y_at: impl Fn(usize) -> f64, threshold: usiz
     out
 }
 
-/// Multi-series normalized LTTB downsampling in `O(N * S)` time.
-///
-/// Each series is normalized independently to `[0, 1]` over its finite `[min, max]` span
-/// (constant or all-`NaN` series map to `0.5`) so dual Y-axis charts, orders-of-magnitude
-/// differences, and negative troughs contribute equally when selecting bucket representatives.
-/// Guarantees exact `threshold` output indices including `0` and `n - 1`.
-pub fn lttb_downsample_multi(
+/// Inner normalized multi-series LTTB loop returning `(indices, had_mixed_gap)`.
+fn lttb_multi_core(
     n: usize,
     series_count: usize,
-    y_at: impl Fn(usize, usize) -> f64,
+    y_at: &dyn Fn(usize, usize) -> f64,
+    norms: &[(f64, f64, f64)],
     threshold: usize,
-) -> Vec<usize> {
-    if series_count == 0 || threshold == 0 || n == 0 {
-        return Vec::new();
-    }
-    if series_count == 1 {
-        return lttb_downsample_by(n, |i| y_at(0, i), threshold);
-    }
+) -> (Vec<usize>, bool) {
     if threshold >= n || n <= 2 {
-        return (0..n).collect();
+        return ((0..n).collect(), false);
     }
     if threshold == 1 {
-        return vec![0];
+        return (vec![0], false);
     }
     if threshold == 2 {
-        return vec![0, n - 1];
+        return (vec![0, n - 1], false);
     }
-
-    // Compute per-series finite (lo, inv_span, scale_half) normalization factors.
-    // When `hi - lo` overflows to `inf` (e.g. `lo = -1e308, hi = 1e308`), scale by `0.5` first.
-    let mut norms = Vec::with_capacity(series_count);
-    for s in 0..series_count {
-        let mut lo = f64::INFINITY;
-        let mut hi = f64::NEG_INFINITY;
-        for i in 0..n {
-            let v = y_at(s, i);
-            if v.is_finite() {
-                if v < lo {
-                    lo = v;
-                }
-                if v > hi {
-                    hi = v;
-                }
-            }
-        }
-        if !lo.is_finite() || !hi.is_finite() || hi <= lo {
-            norms.push((0.0, 0.0, 1.0));
-        } else {
-            let span = hi - lo;
-            if span.is_finite() && (1.0 / span).is_finite() {
-                norms.push((lo, 1.0 / span, 1.0));
-            } else {
-                let half_span = hi * 0.5 - lo * 0.5;
-                if half_span.is_finite() && half_span > 0.0 && (1.0 / half_span).is_finite() {
-                    norms.push((lo * 0.5, 1.0 / half_span, 0.5));
-                } else {
-                    norms.push((0.0, 0.0, 1.0));
-                }
-            }
-        }
-    }
-
     let normalize = |s: usize, v: f64| -> f64 {
         let (lo, inv, k) = norms[s];
         if inv == 0.0 { 0.5 } else { (v * k - lo) * inv }
@@ -536,50 +567,159 @@ pub fn lttb_downsample_multi(
     }
 
     out.push(n - 1);
-    if had_mixed_gap {
-        // Inject one non-finite separator per outage in any series while keeping <= threshold.
-        let mut gaps: Vec<usize> = Vec::new();
-        for s in 0..series_count {
-            let mut in_gap = false;
-            for idx in 1..(n - 1) {
-                let fin = y_at(s, idx).is_finite();
-                if !fin && !in_gap {
-                    gaps.push(idx);
-                    in_gap = true;
-                } else if fin {
-                    in_gap = false;
+    (out, had_mixed_gap)
+}
+
+/// Multi-series normalized LTTB downsampling in `O(N * S)` time.
+///
+/// Each series is normalized independently to `[0, 1]` over its finite `[min, max]` span
+/// (constant or all-`NaN` series map to `0.5`) so dual Y-axis charts, orders-of-magnitude
+/// differences, and negative troughs contribute equally when selecting bucket representatives.
+/// Preserves both visual spikes and non-finite `NaN` outages within `threshold`.
+pub fn lttb_downsample_multi(
+    n: usize,
+    series_count: usize,
+    y_at: impl Fn(usize, usize) -> f64,
+    threshold: usize,
+) -> Vec<usize> {
+    if series_count == 0 || threshold == 0 || n == 0 {
+        return Vec::new();
+    }
+    if series_count == 1 {
+        return lttb_downsample_by(n, |i| y_at(0, i), threshold);
+    }
+    if threshold >= n || n <= 2 {
+        return (0..n).collect();
+    }
+    if threshold == 1 {
+        return vec![0];
+    }
+    if threshold == 2 {
+        return vec![0, n - 1];
+    }
+
+    // Compute per-series finite (lo, inv_span, scale_half) normalization factors.
+    // When `hi - lo` overflows to `inf` (e.g. `lo = -1e308, hi = 1e308`), scale by `0.5` first.
+    let mut norms = Vec::with_capacity(series_count);
+    for s in 0..series_count {
+        let mut lo = f64::INFINITY;
+        let mut hi = f64::NEG_INFINITY;
+        for i in 0..n {
+            let v = y_at(s, i);
+            if v.is_finite() {
+                if v < lo {
+                    lo = v;
+                }
+                if v > hi {
+                    hi = v;
                 }
             }
         }
-        gaps.sort_unstable();
-        gaps.dedup();
-        if !gaps.is_empty() && gaps.len() + 2 <= threshold {
-            // Re-run multi-series LTTB for the remaining budget, then merge exact gap indices.
-            let base_cap = threshold - gaps.len();
-            let mut merged = if base_cap >= 3 {
-                // Keep all non-gap buckets via raw stride sampling to avoid recursion on gaps.
-                let mut tmp = Vec::with_capacity(threshold);
-                tmp.push(0);
-                for k in 1..(base_cap - 1) {
-                    let pos =
-                        ((k as f64) * ((n - 1) as f64) / ((base_cap - 1) as f64)).round() as usize;
-                    tmp.push(pos.clamp(1, n - 2));
-                }
-                tmp.push(n - 1);
-                tmp
+        if !lo.is_finite() || !hi.is_finite() || hi <= lo {
+            norms.push((0.0, 0.0, 1.0));
+        } else {
+            let span = hi - lo;
+            if span.is_finite() && (1.0 / span).is_finite() {
+                norms.push((lo, 1.0 / span, 1.0));
             } else {
-                vec![0, n - 1]
-            };
-            // Replace non-gap samples near each gap only when out would exceed threshold.
-            merged.extend(gaps);
-            merged.sort_unstable();
-            merged.dedup();
-            if merged.len() <= threshold {
-                return merged;
+                let half_span = hi * 0.5 - lo * 0.5;
+                if half_span.is_finite() && half_span > 0.0 && (1.0 / half_span).is_finite() {
+                    norms.push((lo * 0.5, 1.0 / half_span, 0.5));
+                } else {
+                    norms.push((0.0, 0.0, 1.0));
+                }
             }
         }
     }
-    out
+
+    let (out, had_mixed_gap) = lttb_multi_core(n, series_count, &y_at, &norms, threshold);
+    if !had_mixed_gap {
+        return out;
+    }
+
+    // Collect unique outage start indices across all series (excluding endpoints 0 and n - 1).
+    let mut gaps: Vec<usize> = Vec::new();
+    for s in 0..series_count {
+        let mut in_gap = false;
+        for idx in 1..(n - 1) {
+            let fin = y_at(s, idx).is_finite();
+            if !fin && !in_gap {
+                gaps.push(idx);
+                in_gap = true;
+            } else if fin {
+                in_gap = false;
+            }
+        }
+    }
+    gaps.sort_unstable();
+    gaps.dedup();
+    if gaps.is_empty() {
+        return out;
+    }
+
+    if gaps.len() + 2 <= threshold {
+        // Reserve budget for exact outage separators and run TRUE normalized LTTB on the rest
+        // so spikes and troughs are preserved alongside every missing-data gap.
+        let lttb_budget = threshold - gaps.len();
+        let (mut merged, _) = lttb_multi_core(n, series_count, &y_at, &norms, lttb_budget);
+        merged.extend(gaps);
+        merged.sort_unstable();
+        merged.dedup();
+        return merged;
+    }
+
+    // Dense alternating outages exceeding budget: bucket-level gap preservation so outages stay
+    // visible without exceeding `threshold` or dropping `n - 1`.
+    let normalize = |s: usize, v: f64| -> f64 {
+        let (lo, inv, k) = norms[s];
+        if inv == 0.0 { 0.5 } else { (v * k - lo) * inv }
+    };
+    let mut dense = Vec::with_capacity(threshold);
+    dense.push(0);
+    let bucket_size = (n - 2) as f64 / (threshold - 2) as f64;
+    let mut prev_finite: Vec<bool> = (0..series_count).map(|s| y_at(s, 0).is_finite()).collect();
+    let mut prev_a = 0usize;
+    for i in 0..(threshold - 2) {
+        let range_start = ((i as f64) * bucket_size).floor() as usize + 1;
+        let range_end = ((((i + 1) as f64) * bucket_size).floor() as usize + 1).min(n - 1);
+        let mut gap_pick = None;
+        let mut best_finite = None;
+        let mut best_dist = -1.0_f64;
+        for idx in range_start..range_end {
+            let mut max_d = -1.0_f64;
+            for (s, &was_finite) in prev_finite.iter().enumerate() {
+                let v = y_at(s, idx);
+                if !v.is_finite() {
+                    if was_finite && gap_pick.is_none() {
+                        gap_pick = Some(idx);
+                    }
+                    continue;
+                }
+                let pa = y_at(s, prev_a);
+                let base = if pa.is_finite() {
+                    normalize(s, pa)
+                } else {
+                    0.5
+                };
+                let d = (normalize(s, v) - base).abs();
+                if d > max_d {
+                    max_d = d;
+                }
+            }
+            if max_d > best_dist {
+                best_dist = max_d;
+                best_finite = Some(idx);
+            }
+        }
+        let pick = gap_pick.or(best_finite).unwrap_or(range_start);
+        for (s, pf) in prev_finite.iter_mut().enumerate() {
+            *pf = y_at(s, pick).is_finite();
+        }
+        dense.push(pick);
+        prev_a = pick;
+    }
+    dense.push(n - 1);
+    dense
 }
 
 /// Zero-clone Largest-Triangle-Three-Buckets (LTTB) downsampling returning kept point indices.

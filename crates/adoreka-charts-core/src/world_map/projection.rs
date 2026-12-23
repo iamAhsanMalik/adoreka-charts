@@ -318,7 +318,11 @@ fn append_flat_ring(
     } else {
         ring
     };
-    if slice.len() < 3 {
+    if slice.len() < 3
+        || !slice
+            .iter()
+            .all(|&(lo, la)| lo.is_finite() && la.is_finite())
+    {
         return;
     }
 
@@ -434,7 +438,11 @@ fn append_globe_ring(
         ring
     };
     let n = slice.len();
-    if n < 3 {
+    if n < 3
+        || !slice
+            .iter()
+            .all(|&(lo, la)| lo.is_finite() && la.is_finite())
+    {
         return;
     }
 
@@ -666,7 +674,11 @@ impl ProjectionFrame {
                 prev = None;
                 continue;
             }
-            let jump = prev.is_some_and(|pr| (p.x - pr.x).abs() > self.width * 0.45);
+            let jump_limit = match self.projection {
+                MapProjection::Flat => self.scale * 180.0,
+                MapProjection::Globe => self.r * 1.5,
+            };
+            let jump = prev.is_some_and(|pr| (p.x - pr.x).abs() > jump_limit);
             if !started || jump {
                 push_cmd_1(&mut d, b'M', p.x, p.y);
                 started = true;
@@ -704,6 +716,15 @@ pub fn project_polyline_path(
     if pts.len() < 2 || !camera_valid(cam, width, height) {
         return String::new();
     }
+    let zoom = if cam.zoom.is_finite() {
+        cam.zoom.clamp(0.5, 12.0)
+    } else {
+        1.0
+    };
+    let jump_limit = match projection {
+        MapProjection::Flat => (width / 360.0).min(height / 180.0) * zoom * 180.0,
+        MapProjection::Globe => width.min(height) * 0.44 * zoom * 1.5,
+    };
     let mut d = String::with_capacity(pts.len() * 14);
     let mut started = false;
     let mut prev: Option<ProjectedPoint> = None;
@@ -714,7 +735,7 @@ pub fn project_polyline_path(
             prev = None;
             continue;
         }
-        let jump = prev.is_some_and(|pr| (p.x - pr.x).abs() > width * 0.45);
+        let jump = prev.is_some_and(|pr| (p.x - pr.x).abs() > jump_limit);
         if !started || jump {
             push_cmd_1(&mut d, b'M', p.x, p.y);
             started = true;

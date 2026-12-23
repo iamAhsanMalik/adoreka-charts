@@ -81,16 +81,26 @@ pub(crate) fn build_y_scale(
             let y_min = domain
                 .min
                 .unwrap_or_else(|| t.first().copied().unwrap_or(0.0));
-            let y_max = domain
+            let raw_y_max = domain
                 .max
-                .unwrap_or_else(|| t.last().copied().unwrap_or(10.0))
-                .max(y_min + 1e-6);
-            Scale::Linear {
+                .unwrap_or_else(|| t.last().copied().unwrap_or(10.0));
+            let y_max = if raw_y_max <= y_min {
+                y_min + (y_min.abs() * 1e-6).max(f64::MIN_POSITIVE * 1e6)
+            } else {
+                raw_y_max
+            };
+            let sc = Scale::Linear {
                 domain_min: y_min,
                 domain_max: y_max,
                 range_start: pad_t + plot_h,
                 range_end: pad_t,
-            }
+            };
+            let ticks = if domain.is_constrained() {
+                sc.ticks_in_domain(target_ticks)
+            } else {
+                t
+            };
+            return (sc, ticks);
         }
     };
 
