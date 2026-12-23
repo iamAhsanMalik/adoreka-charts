@@ -7,9 +7,9 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use adoreka_charts_core::{
-    CategoricalSeries, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE, NumericSeries,
-    RendererMode, SceneIr, TooltipAnalytics, TooltipIndicator, TooltipMode,
-    compute_tooltip_analytics,
+    BrushAnchor, CategoricalSeries, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE,
+    NumericSeries, RendererMode, SceneIr, SceneWarning, TooltipAnalytics, TooltipIndicator,
+    TooltipMode, compute_tooltip_analytics,
 };
 use dioxus::prelude::*;
 
@@ -118,6 +118,8 @@ pub struct ChartContext {
     pub selected_bucket: Signal<Option<usize>>,
     /// Label of the currently selected bucket for live-data re-anchoring across shifts/drains.
     pub(crate) selected_label: Signal<Option<String>>,
+    /// Last selection value applied internally so external writes to `selected_bucket` take precedence.
+    pub(crate) last_applied_selected: Signal<Option<usize>>,
     /// Optional callback emitted when hover changes bucket.
     pub on_hover: Option<EventHandler<Option<ChartHoverEvent>>>,
     /// Optional callback emitted whenever `selected_bucket` changes.
@@ -126,8 +128,10 @@ pub struct ChartContext {
     pub brush_enabled: ReadSignal<bool>,
     /// Active inclusive bucket zoom window `(start_idx, end_idx)` in the full dataset.
     pub brush_range: Signal<Option<(usize, usize)>>,
-    /// Start/end labels of the active brush window for live-data re-anchoring.
-    pub(crate) brush_labels: Signal<Option<(String, String)>>,
+    /// Persistent sorted/joined-space anchor for the active brush window.
+    pub(crate) brush_anchor: Signal<Option<BrushAnchor>>,
+    /// Last brush range applied internally so external writes to `brush_range` take precedence.
+    pub(crate) last_applied_brush: Signal<Option<(usize, usize)>>,
     /// Transient drag preview `(start_vx, cur_vx)` in viewBox pixels while brushing.
     pub brush_preview: Signal<Option<(f64, f64)>>,
     /// Optional callback emitted whenever `brush_range` changes.
@@ -240,6 +244,12 @@ impl ChartContext {
         self.select_bucket(next);
     }
 
+    /// Returns non-fatal scene compilation diagnostics (e.g., `XScaleFallback`,
+    /// `DuplicateJoinedLabel`).
+    pub fn warnings(&self) -> Vec<SceneWarning> {
+        self.scene.read().warnings.clone()
+    }
+
     /// Programmatically selects or clears a highlighted bucket and notifies `on_select`.
     pub fn select_bucket(&mut self, next: Option<usize>) {
         if *self.selected_bucket.peek() == next {
@@ -252,6 +262,7 @@ impl ChartContext {
                 .get(i)
                 .map(|b| b.label.clone())
         });
+        self.last_applied_selected.set(next);
         self.selected_bucket.set(next);
         self.selected_label.set(label.clone());
         if let Some(cb) = self.on_select {
@@ -288,11 +299,14 @@ impl ChartContext {
         }
         let next = Some((raw_lo, raw_hi));
         self.selected_bucket.set(None);
+        self.last_applied_selected.set(None);
         self.selected_label.set(None);
         self.set_hover(None);
+        // Clear anchor so Root captures the exact sorted/joined raw endpoint anchor (never a
+        // truncated grouped candlestick label).
+        self.brush_anchor.set(None);
+        self.last_applied_brush.set(next);
         self.brush_range.set(next);
-        self.brush_labels
-            .set(start_label.clone().zip(end_label.clone()));
         if let Some(cb) = self.on_brush {
             cb.call(ChartBrushEvent {
                 range: next,
@@ -308,9 +322,11 @@ impl ChartContext {
             return;
         }
         self.brush_range.set(None);
-        self.brush_labels.set(None);
+        self.last_applied_brush.set(None);
+        self.brush_anchor.set(None);
         self.brush_preview.set(None);
         self.selected_bucket.set(None);
+        self.last_applied_selected.set(None);
         self.selected_label.set(None);
         if let Some(cb) = self.on_brush {
             cb.call(ChartBrushEvent {

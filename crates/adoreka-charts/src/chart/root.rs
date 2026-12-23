@@ -7,10 +7,11 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use adoreka_charts_core::{
-    Candle, CategoricalSeries, ChartData, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE,
-    DownsampleMode, JoinDuplicatePolicy, NumericSeries, ReferenceBand, ReferenceLine, RendererMode,
-    ScaleDomain, SceneConfig, TooltipIndicator, TooltipMode, ValueFormatter, XScaleKind,
-    YScaleKind, build_chart_scene, build_chart_scene_data,
+    BrushAnchor, Candle, CategoricalSeries, ChartData, ChartKind, ChartSeries, CurveKind,
+    DEFAULT_PALETTE, DownsampleMode, HitBucket, JoinDuplicatePolicy, NumericSeries, ReferenceBand,
+    ReferenceLine, RendererMode, ScaleDomain, SceneConfig, SceneWarning, TooltipIndicator,
+    TooltipMode, ValueFormatter, XScaleKind, YScaleKind, build_chart_scene, build_chart_scene_data,
+    capture_brush_anchor, resolve_brush_anchor,
 };
 use dioxus::prelude::*;
 
@@ -57,70 +58,116 @@ impl Drop for ResizeObserverGuard {
     }
 }
 
-/// Pure reconciliation step for live-data brush/zoom windows. Returns `Some(next_range)`
-/// only when the brush range must be updated or cleared (avoiding spurious reactive writes).
-fn reconcile_brush_range(
-    raw_len: usize,
-    raw_labels: Option<&[String]>,
-    cur_range: Option<(usize, usize)>,
-    cur_labels: Option<&(String, String)>,
-) -> Option<Option<(usize, usize)>> {
-    let (raw_lo, raw_hi) = cur_range?;
-    let lo = raw_lo.min(raw_hi);
-    let hi = raw_lo.max(raw_hi);
-    if raw_len < 2 {
-        return Some(None);
-    }
-    if let (Some(labels), Some((s_lbl, e_lbl))) = (raw_labels, cur_labels) {
-        let same_ends = labels.get(lo).map(String::as_str) == Some(s_lbl.as_str())
-            && labels.get(hi).map(String::as_str) == Some(e_lbl.as_str());
-        if same_ends && hi > lo {
-            return None;
-        }
-        let new_lo = labels.iter().position(|l| l == s_lbl);
-        let new_hi = labels.iter().rposition(|l| l == e_lbl);
-        return match (new_lo, new_hi) {
-            (Some(a), Some(b)) if b > a => Some(Some((a, b))),
-            _ => Some(None),
+/// Pure decision helper distinguishing external controlled writes to `selected_bucket` from
+/// live-data updates so caller-driven selections never snap back to old labels.
+#[derive(Debug, PartialEq, Eq)]
+enum SelectionAction {
+    NoOp,
+    Update {
+        next_sel: Option<Option<usize>>,
+        next_last: Option<usize>,
+        next_label: Option<String>,
+        emit_clear: bool,
+    },
+}
+
+fn reconcile_selection_state(
+    buckets: &[HitBucket],
+    cur_sel: Option<usize>,
+    last_applied: Option<usize>,
+    cur_label: Option<&str>,
+) -> SelectionAction {
+    if cur_sel != last_applied {
+        return match cur_sel {
+            Some(sel) => {
+                if let Some(b) = buckets.get(sel) {
+                    SelectionAction::Update {
+                        next_sel: None,
+                        next_last: Some(sel),
+                        next_label: Some(b.label.clone()),
+                        emit_clear: false,
+                    }
+                } else {
+                    SelectionAction::Update {
+                        next_sel: Some(None),
+                        next_last: None,
+                        next_label: None,
+                        emit_clear: true,
+                    }
+                }
+            }
+            None => SelectionAction::Update {
+                next_sel: None,
+                next_last: None,
+                next_label: None,
+                emit_clear: false,
+            },
         };
     }
-    if lo >= raw_len - 1 || hi >= raw_len || hi <= lo {
-        Some(None)
+
+    let Some(sel) = cur_sel else {
+        return SelectionAction::NoOp;
+    };
+    if let Some(lbl) = cur_label {
+        if buckets.get(sel).map(|b| b.label.as_str()) == Some(lbl) {
+            SelectionAction::NoOp
+        } else if let Some(new_idx) = buckets.iter().position(|b| b.label == lbl) {
+            SelectionAction::Update {
+                next_sel: Some(Some(new_idx)),
+                next_last: Some(new_idx),
+                next_label: Some(lbl.to_string()),
+                emit_clear: false,
+            }
+        } else {
+            SelectionAction::Update {
+                next_sel: Some(None),
+                next_last: None,
+                next_label: None,
+                emit_clear: true,
+            }
+        }
+    } else if sel >= buckets.len() {
+        SelectionAction::Update {
+            next_sel: Some(None),
+            next_last: None,
+            next_label: None,
+            emit_clear: true,
+        }
     } else {
-        None
+        SelectionAction::Update {
+            next_sel: None,
+            next_last: Some(sel),
+            next_label: Some(buckets[sel].label.clone()),
+            emit_clear: false,
+        }
     }
 }
 
-/// Pure reconciliation step for live-data bucket selection. Re-anchors by label when items
-/// are prepended/drained and clears when the label disappears or the dataset shrinks.
-fn reconcile_selected_bucket(
-    bucket_labels: &[String],
-    cur_sel: Option<usize>,
-    cur_label: Option<&str>,
-) -> (Option<Option<usize>>, Option<Option<String>>) {
-    match cur_sel {
-        None => {
-            if cur_label.is_some() {
-                (None, Some(None))
-            } else {
-                (None, None)
-            }
-        }
-        Some(sel) => {
-            if let Some(lbl) = cur_label {
-                if bucket_labels.get(sel).map(String::as_str) == Some(lbl) {
-                    (None, None)
-                } else if let Some(new_idx) = bucket_labels.iter().position(|l| l == lbl) {
-                    (Some(Some(new_idx)), None)
-                } else {
-                    (Some(None), Some(None))
-                }
-            } else if sel >= bucket_labels.len() {
-                (Some(None), Some(None))
-            } else {
-                (None, Some(Some(bucket_labels[sel].clone())))
-            }
-        }
+/// Pure decision helper classifying a brush update as external (capture new anchor),
+/// freshly dragged (`brush_anchor` is `None`), or live-data shift (re-resolve existing anchor).
+#[derive(Debug, PartialEq)]
+enum BrushAction {
+    NoOp,
+    Capture,
+    ClearAnchor,
+}
+
+fn decide_brush_action(
+    cur_brush: Option<(usize, usize)>,
+    last_applied: Option<(usize, usize)>,
+    has_anchor: bool,
+) -> BrushAction {
+    if cur_brush != last_applied {
+        return if cur_brush.is_some() {
+            BrushAction::Capture
+        } else {
+            BrushAction::ClearAnchor
+        };
+    }
+    if cur_brush.is_some() && !has_anchor {
+        BrushAction::Capture
+    } else {
+        BrushAction::NoOp
     }
 }
 
@@ -191,6 +238,10 @@ pub fn Root(
     on_hover: Option<EventHandler<Option<ChartHoverEvent>>>,
     #[props(default)] on_select: Option<EventHandler<ChartSelectEvent>>,
     #[props(default)] on_brush: Option<EventHandler<ChartBrushEvent>>,
+    /// Optional callback emitted whenever `SceneIr::warnings` changes (e.g., `XScaleFallback`
+    /// or `DuplicateJoinedLabel`).
+    #[props(default)]
+    on_warnings: Option<EventHandler<Vec<SceneWarning>>>,
     #[props(default)] tooltip_mode: ReadSignal<TooltipMode>,
     #[props(default)] tooltip_indicator: ReadSignal<TooltipIndicator>,
     #[props(default = true)] show_tooltip_total: ReadSignal<bool>,
@@ -208,9 +259,12 @@ pub fn Root(
     let local_selected = use_signal(|| None::<usize>);
     let mut selected_sig = selected_bucket.unwrap_or(local_selected);
     let mut selected_label = use_signal(|| None::<String>);
+    let mut last_applied_selected = use_signal(|| *selected_sig.peek());
     let local_brush = use_signal(|| None::<(usize, usize)>);
     let mut brush_sig = brush_range.unwrap_or(local_brush);
-    let mut brush_labels = use_signal(|| None::<(String, String)>);
+    let mut brush_anchor = use_signal(|| None::<BrushAnchor>);
+    let mut last_applied_brush = use_signal(|| *brush_sig.peek());
+    let mut prev_warnings = use_signal(Vec::<SceneWarning>::new);
     let brush_preview = use_signal(|| None::<(f64, f64)>);
     let measured_width = use_signal(|| None::<f64>);
     let mut prev_kind = use_signal(|| *kind.peek());
@@ -343,52 +397,27 @@ pub fn Root(
         Rc::new(build_chart_scene(&series.read(), &[], &hidden, &cfg))
     });
 
-    // Clear or re-anchor stale brush/selection state when switching chart kind or streaming data.
+    // Clear or re-anchor stale brush/selection state when switching chart kind, receiving
+    // external controlled updates, or streaming live data.
     use_effect(move || {
         let cur_kind = *kind.read();
-        let sc = scene.read();
-        let bucket_labels: Vec<String> = sc.hit_buckets.iter().map(|b| b.label.clone()).collect();
-        drop(sc);
+        let cur_brush = *brush_sig.read();
+        let cur_sel = *selected_sig.read();
+        let sc = Rc::clone(&scene.read());
 
-        let (raw_len, raw_labels): (usize, Option<Vec<String>>) =
-            if cur_kind == ChartKind::Candlestick {
-                let c = candles.read();
-                let lbls = (brush_labels.peek().is_some())
-                    .then(|| c.iter().map(|item| item.label.clone()).collect());
-                (c.len(), lbls)
-            } else {
-                let num = numeric_series.read();
-                if !num.is_empty() {
-                    let first = &num[0];
-                    let lbls = first
-                        .x()
-                        .filter(|_| brush_labels.peek().is_some())
-                        .map(|xs| xs.iter().map(|x| x.to_string()).collect());
-                    (first.len(), lbls)
-                } else {
-                    let cat = categorical_series.read();
-                    if !cat.is_empty() {
-                        let first = &cat[0];
-                        let lbls = (brush_labels.peek().is_some())
-                            .then(|| first.labels().iter().map(|l| l.to_string()).collect());
-                        (first.len(), lbls)
-                    } else {
-                        let s = series.read();
-                        let len = s.first().map_or(0, |it| it.points.len());
-                        let lbls = s
-                            .first()
-                            .filter(|_| brush_labels.peek().is_some())
-                            .map(|it| it.points.iter().map(|p| p.label.clone()).collect());
-                        (len, lbls)
-                    }
-                }
-            };
+        if let Some(cb) = on_warnings
+            && *prev_warnings.peek() != sc.warnings
+        {
+            prev_warnings.set(sc.warnings.clone());
+            cb.call(sc.warnings.clone());
+        }
 
         if *prev_kind.peek() != cur_kind {
             prev_kind.set(cur_kind);
-            if brush_sig.peek().is_some() {
+            if cur_brush.is_some() {
+                last_applied_brush.set(None);
+                brush_anchor.set(None);
                 brush_sig.set(None);
-                brush_labels.set(None);
                 if let Some(cb) = on_brush {
                     cb.call(ChartBrushEvent {
                         range: None,
@@ -397,9 +426,10 @@ pub fn Root(
                     });
                 }
             }
-            if selected_sig.peek().is_some() {
-                selected_sig.set(None);
+            if cur_sel.is_some() {
+                last_applied_selected.set(None);
                 selected_label.set(None);
+                selected_sig.set(None);
                 if let Some(cb) = on_select {
                     cb.call(ChartSelectEvent {
                         bucket_idx: None,
@@ -410,39 +440,91 @@ pub fn Root(
             return;
         }
 
-        let cur_brush = *brush_sig.peek();
-        let cur_brush_lbls = brush_labels.peek().clone();
-        if let Some(next_brush) = reconcile_brush_range(
-            raw_len,
-            raw_labels.as_deref(),
-            cur_brush,
-            cur_brush_lbls.as_ref(),
-        ) {
-            brush_sig.set(next_brush);
-            if next_brush.is_none() {
-                brush_labels.set(None);
-                if let Some(cb) = on_brush {
-                    cb.call(ChartBrushEvent {
-                        range: None,
-                        start_label: None,
-                        end_label: None,
-                    });
+        let build_anchor_cfg = |range: Option<(usize, usize)>| {
+            SceneConfig::new(cur_kind)
+                .with_x_scale(*x_scale.peek())
+                .with_join_by_label(*join_by_label.peek())
+                .with_join_duplicate_policy(*join_duplicate_policy.peek())
+                .with_brush_range(range)
+        };
+        let with_chart_data = |f: &mut dyn FnMut(ChartData<'_>)| {
+            if cur_kind == ChartKind::Candlestick {
+                let c = candles.peek();
+                f(ChartData::Candles(&c));
+                return;
+            }
+            let num = numeric_series.peek();
+            if !num.is_empty() {
+                f(ChartData::NumericOwned(&num));
+                return;
+            }
+            let cat = categorical_series.peek();
+            if !cat.is_empty() {
+                f(ChartData::CategoricalOwned(&cat));
+                return;
+            }
+            let s = series.peek();
+            f(ChartData::Series(&s));
+        };
+
+        let last_brush = *last_applied_brush.peek();
+        let has_anchor = brush_anchor.peek().is_some();
+        match decide_brush_action(cur_brush, last_brush, has_anchor) {
+            BrushAction::ClearAnchor => {
+                last_applied_brush.set(None);
+                brush_anchor.set(None);
+            }
+            BrushAction::Capture => {
+                let cfg = build_anchor_cfg(cur_brush);
+                let hidden = hidden_sig.peek();
+                let mut captured = None;
+                with_chart_data(&mut |data| {
+                    captured = capture_brush_anchor(data, &hidden, &cfg);
+                });
+                last_applied_brush.set(cur_brush);
+                brush_anchor.set(captured);
+            }
+            BrushAction::NoOp if cur_brush.is_some() => {
+                let cfg = build_anchor_cfg(cur_brush);
+                let hidden = hidden_sig.peek();
+                let anchor_snap = brush_anchor.peek().clone();
+                let mut resolved = None;
+                with_chart_data(&mut |data| {
+                    resolved = resolve_brush_anchor(data, &hidden, &cfg, anchor_snap.as_ref());
+                });
+                if resolved != cur_brush {
+                    last_applied_brush.set(resolved);
+                    brush_sig.set(resolved);
+                    if resolved.is_none() {
+                        brush_anchor.set(None);
+                        if let Some(cb) = on_brush {
+                            cb.call(ChartBrushEvent {
+                                range: None,
+                                start_label: None,
+                                end_label: None,
+                            });
+                        }
+                    }
                 }
             }
+            BrushAction::NoOp => {}
         }
 
-        let cur_sel = *selected_sig.peek();
+        let last_sel = *last_applied_selected.peek();
         let cur_sel_lbl = selected_label.peek().clone();
-        let (next_sel, next_sel_lbl) =
-            reconcile_selected_bucket(&bucket_labels, cur_sel, cur_sel_lbl.as_deref());
-        if let Some(nl) = next_sel_lbl {
-            selected_label.set(nl);
-        }
-        if let Some(ns) = next_sel {
-            selected_sig.set(ns);
-            if ns.is_none()
-                && let Some(cb) = on_select
-            {
+        if let SelectionAction::Update {
+            next_sel,
+            next_last,
+            next_label,
+            emit_clear,
+        } = reconcile_selection_state(&sc.hit_buckets, cur_sel, last_sel, cur_sel_lbl.as_deref())
+        {
+            last_applied_selected.set(next_last);
+            selected_label.set(next_label);
+            if let Some(ns) = next_sel {
+                selected_sig.set(ns);
+            }
+            if emit_clear && let Some(cb) = on_select {
                 cb.call(ChartSelectEvent {
                     bucket_idx: None,
                     label: None,
@@ -467,11 +549,13 @@ pub fn Root(
         hover_pointer,
         selected_bucket: selected_sig,
         selected_label,
+        last_applied_selected,
         on_hover,
         on_select,
         brush_enabled,
         brush_range: brush_sig,
-        brush_labels,
+        brush_anchor,
+        last_applied_brush,
         brush_preview,
         on_brush,
         tooltip_mode,
@@ -505,56 +589,92 @@ pub fn Root(
 
 #[cfg(test)]
 mod tests {
-    use super::{reconcile_brush_range, reconcile_selected_bucket};
+    use adoreka_charts_core::HitBucket;
+
+    use super::{BrushAction, SelectionAction, decide_brush_action, reconcile_selection_state};
+
+    fn make_buckets(labels: &[&str]) -> Vec<HitBucket> {
+        labels
+            .iter()
+            .enumerate()
+            .map(|(index, lbl)| HitBucket {
+                index,
+                label: (*lbl).to_string(),
+                x: None,
+                y: None,
+                in_r: None,
+                out_r: None,
+                start_deg: None,
+                end_deg: None,
+                primary_value: None,
+                rows: Vec::new(),
+            })
+            .collect()
+    }
 
     #[test]
-    fn reconcile_brush_reanchors_on_drain_oldest_and_clears_when_gone() {
-        let labels = vec!["C", "D", "E", "F"]
-            .into_iter()
-            .map(String::from)
-            .collect::<Vec<_>>();
-        let anchor = ("C".to_string(), "E".to_string());
-        // Previously spanned (2, 4) before A and B were drained -> re-anchors to (0, 2).
+    fn external_brush_and_selection_writes_override_old_anchors() {
+        // User previously brushed (1, 3), then caller sets brush_range = Some((4, 8)).
         assert_eq!(
-            reconcile_brush_range(labels.len(), Some(&labels), Some((2, 4)), Some(&anchor)),
-            Some(Some((0, 2)))
+            decide_brush_action(Some((4, 8)), Some((1, 3)), true),
+            BrushAction::Capture
         );
-        // Once C is drained, brush clears cleanly.
-        let drained = vec!["D", "E", "F"]
-            .into_iter()
-            .map(String::from)
-            .collect::<Vec<_>>();
+        // Caller clears brush_range -> clears anchor.
         assert_eq!(
-            reconcile_brush_range(drained.len(), Some(&drained), Some((0, 2)), Some(&anchor)),
-            Some(None)
+            decide_brush_action(None, Some((1, 3)), true),
+            BrushAction::ClearAnchor
         );
-        // Positional-only brush clears when raw data shrinks past end.
+        // Fresh internal drag cleared anchor -> captures from sorted/joined space.
         assert_eq!(
-            reconcile_brush_range(3, None, Some((1, 4)), None),
-            Some(None)
+            decide_brush_action(Some((2, 5)), Some((2, 5)), false),
+            BrushAction::Capture
+        );
+        // Live data tick with unchanged range & anchor -> re-resolve.
+        assert_eq!(
+            decide_brush_action(Some((2, 5)), Some((2, 5)), true),
+            BrushAction::NoOp
+        );
+
+        let buckets = make_buckets(&["B", "C", "D"]);
+        // External write moves selection from old "D" (idx 2) to idx 0 ("B").
+        assert_eq!(
+            reconcile_selection_state(&buckets, Some(0), Some(2), Some("D")),
+            SelectionAction::Update {
+                next_sel: None,
+                next_last: Some(0),
+                next_label: Some("B".to_string()),
+                emit_clear: false,
+            }
         );
     }
 
     #[test]
     fn reconcile_selection_reanchors_by_label_and_clears_when_evicted() {
-        let buckets = vec!["B", "C", "D"]
-            .into_iter()
-            .map(String::from)
-            .collect::<Vec<_>>();
+        let buckets = make_buckets(&["B", "C", "D"]);
         // Selected "C" was at idx 2, now at idx 1 after "A" drained.
         assert_eq!(
-            reconcile_selected_bucket(&buckets, Some(2), Some("C")),
-            (Some(Some(1)), None)
+            reconcile_selection_state(&buckets, Some(2), Some(2), Some("C")),
+            SelectionAction::Update {
+                next_sel: Some(Some(1)),
+                next_last: Some(1),
+                next_label: Some("C".to_string()),
+                emit_clear: false,
+            }
         );
-        // Selected "A" was drained -> clears selection and label.
+        // Selected "A" was drained -> clears selection and emits clear.
         assert_eq!(
-            reconcile_selected_bucket(&buckets, Some(0), Some("A")),
-            (Some(None), Some(None))
+            reconcile_selection_state(&buckets, Some(0), Some(0), Some("A")),
+            SelectionAction::Update {
+                next_sel: Some(None),
+                next_last: None,
+                next_label: None,
+                emit_clear: true,
+            }
         );
         // No-op when label still matches index.
         assert_eq!(
-            reconcile_selected_bucket(&buckets, Some(1), Some("C")),
-            (None, None)
+            reconcile_selection_state(&buckets, Some(1), Some(1), Some("C")),
+            SelectionAction::NoOp
         );
     }
 }
