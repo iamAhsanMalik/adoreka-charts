@@ -458,6 +458,7 @@ mod tests {
             y_scale: None,
             y2_scale: None,
             clip_marks: false,
+            warnings: Vec::new(),
         }
         .finalize_stats();
 
@@ -500,6 +501,7 @@ mod tests {
             y_scale: None,
             y2_scale: None,
             clip_marks: false,
+            warnings: Vec::new(),
         }
         .finalize_stats();
 

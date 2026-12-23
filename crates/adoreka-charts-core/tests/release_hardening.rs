@@ -204,3 +204,88 @@ fn serde_validates_columnar_lengths_and_round_trips_nan_stats() {
         assert_eq!(cfg, cfg_back);
     }
 }
+
+#[test]
+fn join_by_label_reports_duplicates_and_applies_policy() {
+    use adoreka_charts_core::{JoinDuplicatePolicy, SceneWarning};
+
+    let s1 = ChartSeries::new(
+        "A",
+        vec![
+            DataPoint::new("Jan", 10.0),
+            DataPoint::new("Jan", 30.0),
+            DataPoint::new("Feb", 20.0),
+        ],
+    );
+    let s2 = ChartSeries::new(
+        "B",
+        vec![DataPoint::new("Jan", 5.0), DataPoint::new("Feb", 15.0)],
+    );
+    let cases = [
+        (JoinDuplicatePolicy::Last, 30.0),
+        (JoinDuplicatePolicy::First, 10.0),
+        (JoinDuplicatePolicy::Sum, 40.0),
+        (JoinDuplicatePolicy::Mean, 20.0),
+    ];
+    for (policy, expected_jan) in cases {
+        let cfg = SceneConfig::new(ChartKind::Line)
+            .with_join_by_label(true)
+            .with_join_duplicate_policy(policy);
+        let scene = build_chart_scene(&[s1.clone(), s2.clone()], &[], &BTreeSet::new(), &cfg);
+        assert_eq!(scene.hit_buckets[0].rows[0].raw, expected_jan, "{policy:?}");
+        assert!(scene.warnings.iter().any(|w| matches!(
+            w,
+            SceneWarning::DuplicateJoinedLabel {
+                series_name,
+                label,
+                occurrences: 2,
+            } if series_name.as_ref() == "A" && label == "Jan"
+        )));
+    }
+}
+
+#[test]
+fn continuous_x_fallback_emits_scene_warning() {
+    use adoreka_charts_core::SceneWarning;
+
+    let series = vec![ChartSeries::new(
+        "rev",
+        vec![
+            DataPoint::new("2026-01-01", 10.0),
+            DataPoint::new("not-a-date", 20.0),
+            DataPoint::new("2026-01-03", 30.0),
+        ],
+    )];
+    let cfg = SceneConfig::new(ChartKind::Line).with_x_scale(XScaleKind::Time);
+    let scene = build_chart_scene(&series, &[], &BTreeSet::new(), &cfg);
+    assert!(matches!(
+        scene.x_scale,
+        Some(adoreka_charts_core::Scale::Category { .. })
+    ));
+    assert_eq!(
+        scene.warnings,
+        vec![SceneWarning::XScaleFallback {
+            requested: XScaleKind::Time,
+            failed_index: 1,
+            failed_label: "not-a-date".to_string(),
+        }]
+    );
+
+    #[cfg(feature = "candlestick")]
+    {
+        let candles = vec![
+            adoreka_charts_core::Candle::new("2026-01-01", 1.0, 2.0, 0.5, 1.5),
+            adoreka_charts_core::Candle::new("bad", 1.5, 2.5, 1.0, 2.0),
+        ];
+        let c_cfg = SceneConfig::new(ChartKind::Candlestick).with_x_scale(XScaleKind::Time);
+        let c_scene = build_chart_scene(&[], &candles, &BTreeSet::new(), &c_cfg);
+        assert_eq!(
+            c_scene.warnings,
+            vec![SceneWarning::XScaleFallback {
+                requested: XScaleKind::Time,
+                failed_index: 1,
+                failed_label: "bad".to_string(),
+            }]
+        );
+    }
+}

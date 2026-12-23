@@ -5,8 +5,9 @@
 //! - Shared Y-axis grid/tick and X-axis tick emission
 
 use super::{
-    Paint, Scale, ScaleDomain, SceneConfig, SceneOp, TextAlign, TextKind, ValueFormatter,
-    XScaleKind, format_compact_number, format_opt, format_timestamp_ms, parse_timestamp_ms,
+    Paint, Scale, ScaleDomain, SceneConfig, SceneOp, SceneWarning, TextAlign, TextKind,
+    ValueFormatter, XScaleKind, format_compact_number, format_opt, format_timestamp_ms,
+    parse_timestamp_ms,
 };
 
 /// Result of parsing and optionally sorting continuous X coordinates.
@@ -17,11 +18,14 @@ pub(crate) struct ContinuousXOrder {
     pub sorted_x: Option<Vec<f64>>,
     /// Active continuous X scale kind, or `None` when falling back to `Category`.
     pub kind: Option<XScaleKind>,
+    /// Non-fatal fallback diagnostic emitted when a coordinate/label failed to parse.
+    pub warning: Option<SceneWarning>,
 }
 
 /// Parses continuous `Linear` or `Time` X coordinates from `label_at` (or directly from a
 /// numeric slice `numeric_x` when available). Falls back cleanly to `Category` if any label
-/// fails to parse or is non-finite. Avoids sorting when already monotonically non-decreasing.
+/// fails to parse or is non-finite, returning [`SceneWarning::XScaleFallback`] so callers can
+/// inspect the failure. Avoids sorting when already monotonically non-decreasing.
 pub(crate) fn resolve_continuous_x<F, S>(
     raw_n: usize,
     requested: XScaleKind,
@@ -37,22 +41,38 @@ where
             order: None,
             sorted_x: None,
             kind: None,
+            warning: None,
         };
     }
 
     let mut pairs: Vec<(usize, f64)>;
     if let Some(xs) = numeric_x
         && xs.len() == raw_n
-        && xs.iter().all(|v| v.is_finite())
     {
-        if xs.windows(2).all(|w| w[0] <= w[1]) {
+        if xs.iter().all(|v| v.is_finite()) {
+            if xs.windows(2).all(|w| w[0] <= w[1]) {
+                return ContinuousXOrder {
+                    order: None,
+                    sorted_x: Some(xs.to_vec()),
+                    kind: Some(requested),
+                    warning: None,
+                };
+            }
+            pairs = xs.iter().copied().enumerate().collect();
+        } else {
+            let bad = xs.iter().position(|v| !v.is_finite()).unwrap_or(0);
+            let lbl = label_at(bad).as_ref().to_string();
             return ContinuousXOrder {
                 order: None,
-                sorted_x: Some(xs.to_vec()),
-                kind: Some(requested),
+                sorted_x: None,
+                kind: None,
+                warning: Some(SceneWarning::XScaleFallback {
+                    requested,
+                    failed_index: bad,
+                    failed_label: lbl,
+                }),
             };
         }
-        pairs = xs.iter().copied().enumerate().collect();
     } else {
         pairs = Vec::with_capacity(raw_n);
         for i in 0..raw_n {
@@ -72,6 +92,11 @@ where
                     order: None,
                     sorted_x: None,
                     kind: None,
+                    warning: Some(SceneWarning::XScaleFallback {
+                        requested,
+                        failed_index: i,
+                        failed_label: lbl.as_ref().to_string(),
+                    }),
                 };
             };
             pairs.push((i, v));
@@ -88,6 +113,7 @@ where
         order,
         sorted_x: Some(sorted_x),
         kind: Some(requested),
+        warning: None,
     }
 }
 

@@ -134,6 +134,7 @@ pub(crate) fn build_candlestick_scene(
     let y_domain = cfg.y_domain.sanitize();
     let x_domain = cfg.x_domain.sanitize();
     let cont_x = resolve_continuous_x(candles.len(), cfg.x_scale, None, |i| &candles[i].label);
+    let warnings = cont_x.warning.into_iter().collect();
 
     // Step 1: Apply brush/zoom slicing BEFORE OHLC aggregation so repeated zooms reveal raw detail.
     let (base_offset, brushed_len, remapped) = compute_brush_window(candles.len(), cfg.brush_range);
@@ -434,5 +435,6 @@ pub(crate) fn build_candlestick_scene(
         y_scale: Some(y_scale),
         y2_scale: None,
         clip_marks: y_domain.is_constrained() || x_domain.is_constrained(),
+        warnings,
     }
 }

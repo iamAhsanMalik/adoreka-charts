@@ -1,9 +1,28 @@
 //! Builder configuration (`SceneConfig`) passed into chart scene compilers.
 
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
+
 use crate::data::{ChartKind, CurveKind, DEFAULT_PALETTE, DownsampleMode};
 
 use super::format::{ValueFormatter, format_opt};
 use super::scale::{ReferenceBand, ReferenceLine, ScaleDomain, XScaleKind, YScaleKind};
+
+/// Resolution strategy when `join_by_label` encounters duplicate labels within the same series.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[non_exhaustive]
+pub enum JoinDuplicatePolicy {
+    /// Keep the last value encountered for a duplicate label (default).
+    #[default]
+    Last,
+    /// Keep the first value encountered for a duplicate label.
+    First,
+    /// Sum all finite values for a duplicate label (`NaN` if none are finite).
+    Sum,
+    /// Average all finite values for a duplicate label (`NaN` if none are finite).
+    Mean,
+}
 
 /// Configuration passed into chart scene builders.
 #[derive(Debug, Clone, PartialEq)]
@@ -68,6 +87,8 @@ pub struct SceneConfig {
     pub reference_bands: Vec<ReferenceBand>,
     /// When `true`, aligns multiple series by label (union of labels) instead of raw index.
     pub join_by_label: bool,
+    /// Policy for resolving duplicate labels within a single series when `join_by_label` is enabled.
+    pub join_duplicate_policy: JoinDuplicatePolicy,
 }
 
 impl Default for SceneConfig {
@@ -102,6 +123,7 @@ impl Default for SceneConfig {
             reference_lines: Vec::new(),
             reference_bands: Vec::new(),
             join_by_label: false,
+            join_duplicate_policy: JoinDuplicatePolicy::Last,
         }
     }
 }
@@ -279,6 +301,12 @@ impl SceneConfig {
     #[must_use]
     pub fn with_join_by_label(mut self, join: bool) -> Self {
         self.join_by_label = join;
+        self
+    }
+
+    #[must_use]
+    pub fn with_join_duplicate_policy(mut self, policy: JoinDuplicatePolicy) -> Self {
+        self.join_duplicate_policy = policy;
         self
     }
 
