@@ -167,7 +167,7 @@ fn draw_scene_to_canvas_el(
     fill_background: bool,
     dim_marks: bool,
     use_client_size: bool,
-    mut path_cache: Option<&mut Path2dCache>,
+    path_cache: Option<&mut Path2dCache>,
 ) {
     use adoreka_charts_core::{Paint, SceneOp, TextAlign, TextKind};
     use std::collections::HashMap;
@@ -225,10 +225,25 @@ fn draw_scene_to_canvas_el(
     let (theme, cached_paths): (
         &ResolvedTheme,
         Option<&std::collections::HashMap<usize, web_sys::Path2d>>,
-    ) = if let Some(cache) = path_cache.as_deref_mut() {
+    ) = if let Some(cache) = path_cache {
         cache.sync_for_scene(scene);
         let st = window.get_computed_style(style_el).ok().flatten();
-        if cache.theme.as_ref().is_none_or(|t| t.tick != theme_tick) {
+        let live_fg = st
+            .as_ref()
+            .and_then(|s| s.get_property_value("color").ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let live_surf = st
+            .as_ref()
+            .and_then(|s| s.get_property_value("--dx-chart-surface").ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let theme_stale = cache.theme.as_ref().is_none_or(|t| {
+            t.tick != theme_tick
+                || live_fg.as_deref().is_some_and(|fg| fg != t.fg_color)
+                || live_surf.as_deref().is_some_and(|sf| sf != t.surface_color)
+        });
+        if theme_stale {
             cache.theme = Some(ResolvedTheme::from_style(st.as_ref(), theme_tick));
         }
         computed = st;
@@ -379,7 +394,12 @@ fn draw_scene_to_canvas_el(
                     }
                     other => {
                         if let Some((col, base_a)) = resolve_canvas_paint(other, theme, st_ref) {
-                            let target_a = (base_a * *fill_opacity * op_dim).clamp(0.0, 1.0);
+                            let eff_base = if other.is_grid() && *fill_opacity < 0.999 {
+                                1.0
+                            } else {
+                                base_a
+                            };
+                            let target_a = (eff_base * *fill_opacity * op_dim).clamp(0.0, 1.0);
                             if (cur_alpha - target_a).abs() > 1e-4 {
                                 ctx.set_global_alpha(target_a);
                                 cur_alpha = target_a;

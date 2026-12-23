@@ -57,14 +57,57 @@ pub fn Canvas(
     #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
     let _theme_guard = use_hook(move || Rc::new(crate::chart::theme_bus::subscribe(theme_tick)));
     #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
+    let size_tick = use_signal(|| 0u32);
+    #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
+    let _canvas_ro_guard = use_hook(|| {
+        Rc::new(std::cell::RefCell::new(
+            None::<(
+                web_sys::ResizeObserver,
+                wasm_bindgen::closure::Closure<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>,
+            )>,
+        ))
+    });
+    #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
     {
         let cache = Rc::clone(&path_cache);
         let draw_key = Rc::clone(&last_draw);
+        let ro_holder = Rc::clone(&_canvas_ro_guard);
         let cid_eff = ctx.canvas_element_id();
         use_effect(move || {
             let tick = *theme_tick.read();
+            let _sz = *size_tick.read();
             let dim_marks = ctx.has_valid_selection();
             if ctx.active_renderer() == "canvas" {
+                if ro_holder.borrow().is_none()
+                    && let Some(win) = web_sys::window()
+                    && let Some(doc) = win.document()
+                    && let Some(el) = doc.get_element_by_id(&cid_eff)
+                {
+                    use wasm_bindgen::JsCast;
+                    let mut st_sig = size_tick;
+                    let prev_sz = std::cell::Cell::new((el.client_width(), el.client_height()));
+                    let cb = wasm_bindgen::closure::Closure::<
+                        dyn FnMut(js_sys::Array, web_sys::ResizeObserver),
+                    >::new(
+                        move |entries: js_sys::Array, _obs: web_sys::ResizeObserver| {
+                            if let Ok(first) =
+                                entries.get(0).dyn_into::<web_sys::ResizeObserverEntry>()
+                            {
+                                let r = first.content_rect();
+                                let cur = (r.width().round() as i32, r.height().round() as i32);
+                                if cur != prev_sz.get() {
+                                    prev_sz.set(cur);
+                                    let next = st_sig.peek().wrapping_add(1);
+                                    st_sig.set(next);
+                                }
+                            }
+                        },
+                    );
+                    if let Ok(obs) = web_sys::ResizeObserver::new(cb.as_ref().unchecked_ref()) {
+                        obs.observe(&el);
+                        *ro_holder.borrow_mut() = Some((obs, cb));
+                    }
+                }
                 let sc = Rc::clone(&ctx.scene.read());
                 let weak = Rc::downgrade(&sc);
                 let client_sz = crate::chart::canvas2d::canvas_client_size(&cid_eff);
@@ -88,7 +131,19 @@ pub fn Canvas(
                     *draw_key.borrow_mut() = Some((weak, dim_marks, tick, client_sz));
                 }
             } else {
+                if let Some((obs, _cb)) = ro_holder.borrow_mut().take() {
+                    obs.disconnect();
+                }
                 *draw_key.borrow_mut() = None;
+            }
+        });
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
+    {
+        let ro_drop = Rc::clone(&_canvas_ro_guard);
+        use_drop(move || {
+            if let Some((obs, _cb)) = ro_drop.borrow_mut().take() {
+                obs.disconnect();
             }
         });
     }
@@ -101,7 +156,8 @@ pub fn Canvas(
         }
         let cur_idx = (*ctx.hover_bucket.peek())
             .map(|h| h.bucket_idx)
-            .or(*ctx.selected_bucket.peek());
+            .or(*ctx.selected_bucket.peek())
+            .filter(|&i| i < buckets.len());
 
         let next_idx = match evt.key() {
             Key::Named(NamedKey::ArrowRight | NamedKey::ArrowDown) => {
@@ -140,9 +196,16 @@ pub fn Canvas(
             Key::Named(NamedKey::Escape) => {
                 let had_state = ctx.hover_bucket.peek().is_some()
                     || ctx.selected_bucket.peek().is_some()
-                    || ctx.brush_range.peek().is_some();
+                    || ctx.brush_range.peek().is_some()
+                    || brush_anchor.peek().is_some()
+                    || ctx.brush_preview.peek().is_some();
                 if had_state {
                     evt.prevent_default();
+                    brush_anchor.set(None);
+                    did_brush_drag.set(false);
+                    if ctx.brush_preview.peek().is_some() {
+                        ctx.brush_preview.set(None);
+                    }
                     ctx.set_hover(None);
                     ctx.clear_selection();
                     ctx.reset_zoom();
@@ -178,6 +241,12 @@ pub fn Canvas(
     };
 
     let on_pointer_down = move |evt: PointerEvent| {
+        if evt
+            .trigger_button()
+            .is_some_and(|b| b != dioxus::html::input_data::MouseButton::Primary)
+        {
+            return;
+        }
         let sc = Rc::clone(&ctx.scene.peek());
         let coords = evt.element_coordinates();
         let tf = ViewBoxTransform::from_rect(*surface_rect.peek(), sc.width, sc.height);
@@ -278,6 +347,7 @@ pub fn Canvas(
 
     let on_pointer_leave = move |_| {
         brush_anchor.set(None);
+        did_brush_drag.set(false);
         if ctx.brush_preview.peek().is_some() {
             ctx.brush_preview.set(None);
         }
@@ -285,6 +355,7 @@ pub fn Canvas(
             ctx.set_hover(None);
         }
     };
+    let on_pointer_cancel = on_pointer_leave;
 
     let on_double_click = move |_| {
         if *ctx.brush_enabled.peek() {
@@ -326,6 +397,8 @@ pub fn Canvas(
     });
     let cid_str = ctx.canvas_element_id();
     let table_id = ctx.a11y_table_element_id();
+    let title_id = ctx.title_element_id();
+    let labelled_by = (*ctx.has_title.read()).then_some(title_id.as_str());
     let cursor_css = if is_brushable { "crosshair" } else { "pointer" };
     let touch_css = if is_brushable {
         "touch-action:none;"
@@ -355,6 +428,7 @@ pub fn Canvas(
                     role: "group",
                     "aria-roledescription": "interactive chart",
                     "aria-label": "{resolved_label}",
+                    "aria-labelledby": labelled_by,
                     "aria-describedby": if !scene.hit_buckets.is_empty() { Some(table_id.as_str()) } else { None },
                     style: "{canvas_style}",
                     onmounted: move |evt| {
@@ -410,6 +484,7 @@ pub fn Canvas(
                     onpointermove: on_pointer_move,
                     onpointerdown: on_pointer_down,
                     onpointerup: on_pointer_up,
+                    onpointercancel: on_pointer_cancel,
                     onclick: on_click,
                     ondoubleclick: on_double_click,
                     onpointerleave: on_pointer_leave,
@@ -435,6 +510,7 @@ pub fn Canvas(
                     role: "group",
                     "aria-roledescription": "interactive chart",
                     "aria-label": "{resolved_label}",
+                    "aria-labelledby": labelled_by,
                     "aria-describedby": if !scene.hit_buckets.is_empty() { Some(table_id.as_str()) } else { None },
                     view_box: "{view_box}",
                     width: "{scene.width}",
@@ -456,6 +532,7 @@ pub fn Canvas(
                     onpointermove: on_pointer_move,
                     onpointerdown: on_pointer_down,
                     onpointerup: on_pointer_up,
+                    onpointercancel: on_pointer_cancel,
                     onclick: on_click,
                     ondoubleclick: on_double_click,
                     onpointerleave: on_pointer_leave,

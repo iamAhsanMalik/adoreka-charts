@@ -89,6 +89,9 @@ fn ensure_initialized(bus: &mut ThemeBus) {
             let filter = js_sys::Array::of3(&"data-theme".into(), &"class".into(), &"style".into());
             opts.set_attribute_filter(&filter);
             let _ = obs.observe_with_options(&root_el, &opts);
+            if let Some(body) = doc.body() {
+                let _ = obs.observe_with_options(&body, &opts);
+            }
             bus.observer = Some(obs);
             bus._mut_cb = Some(cb);
         }
