@@ -48,7 +48,7 @@ pub fn Canvas(
     let mut last_drag_px = use_signal(|| (0.0_f64, 0.0_f64));
     let mut did_drag = use_signal(|| false);
     let mut active_pin_idx = use_signal(|| None::<usize>);
-    let mut pointer_over_overlay = use_signal(|| false);
+    let mut active_overlay_key = use_signal(|| None::<String>);
     let mut svg_rect = use_signal(|| None::<(f64, f64, f64, f64)>);
     let mut mounted_svg = use_signal(|| None::<Rc<MountedData>>);
 
@@ -236,6 +236,21 @@ pub fn Canvas(
                     let mods = evt.modifiers();
                     let allow = *ctx.wheel_zoom.peek() || mods.ctrl() || mods.meta();
                     if !allow {
+                        // Refresh cached SVG rect asynchronously when page scrolls beneath cursor.
+                        let m_svg = mounted_svg;
+                        let mut rect_sig = svg_rect;
+                        spawn(async move {
+                            if let Some(data) = m_svg.peek().clone()
+                                && let Ok(rect) = data.get_client_rect().await
+                            {
+                                rect_sig.set(Some((
+                                    rect.origin.x,
+                                    rect.origin.y,
+                                    rect.size.width,
+                                    rect.size.height,
+                                )));
+                            }
+                        });
                         return;
                     }
                     evt.prevent_default();
@@ -247,6 +262,13 @@ pub fn Canvas(
                     }
                 },
                 onpointerdown: move |evt| {
+                    if evt
+                        .trigger_button()
+                        .is_some_and(|b| b != dioxus::html::input_data::MouseButton::Primary)
+                    {
+                        return;
+                    }
+                    active_overlay_key.set(None);
                     let pt = evt.client_coordinates();
                     let c = *ctx.camera.peek();
                     drag_anchor.set(Some((pt.x, pt.y, c.lon, c.lat)));
@@ -276,12 +298,24 @@ pub fn Canvas(
                     if !*ctx.show_country_on_hover.peek() {
                         return;
                     }
-                    if *pointer_over_overlay.peek() {
-                        ctx.hover_client.set(Some((pt.x, pt.y)));
-                        return;
+                    let sc = Rc::clone(&ctx.scene.peek());
+                    let ov_key_opt = active_overlay_key.peek().clone();
+                    if let Some(ov_key) = ov_key_opt {
+                        let still_exists = sc
+                            .routes
+                            .iter()
+                            .any(|r| format!("rt-{}", r.id) == ov_key)
+                            || sc
+                                .callouts
+                                .iter()
+                                .any(|c| format!("pc-{}", c.code) == ov_key);
+                        if still_exists {
+                            ctx.hover_client.set(Some((pt.x, pt.y)));
+                            return;
+                        }
+                        active_overlay_key.set(None);
                     }
                     // Delegated hit-testing replaces 531 per-country boxed closures!
-                    let sc = Rc::clone(&ctx.scene.peek());
                     let cam = *ctx.camera.peek();
                     let tf = ViewBoxTransform::from_rect(*svg_rect.peek(), sc.width, sc.height);
                     let (vx, vy) = tf.client_to_viewbox(pt.x, pt.y);
@@ -323,13 +357,17 @@ pub fn Canvas(
                 },
                 onpointerleave: move |_| {
                     drag_anchor.set(None);
-                    pointer_over_overlay.set(false);
+                    active_overlay_key.set(None);
                     ctx.is_dragging.set(false);
                     ctx.clear_hover();
                 },
                 onclick: move |evt| {
                     let client = evt.client_coordinates();
                     let coords = evt.element_coordinates();
+                    // Snapshot scene & camera synchronously BEFORE await so auto-rotate cannot
+                    // shift the unprojected country during `get_client_rect()`.
+                    let click_sc = Rc::clone(&ctx.scene.peek());
+                    let click_cam = *ctx.camera.peek();
                     async move {
                         if *did_drag.peek() {
                             did_drag.set(false);
@@ -345,8 +383,8 @@ pub fn Canvas(
                                 rect.size.height,
                             )));
                         }
-                        let sc = Rc::clone(&ctx.scene.peek());
-                        let tf = ViewBoxTransform::from_rect(*svg_rect.peek(), sc.width, sc.height);
+                        let tf =
+                            ViewBoxTransform::from_rect(*svg_rect.peek(), click_sc.width, click_sc.height);
                         let (vx, vy) = if tf.valid {
                             tf.client_to_viewbox(client.x, client.y)
                         } else {
@@ -355,20 +393,21 @@ pub fn Canvas(
                         if let Some((lon, lat)) = unproject_point(
                             vx,
                             vy,
-                            sc.projection,
-                            *ctx.camera.peek(),
-                            sc.width,
-                            sc.height,
+                            click_sc.projection,
+                            click_cam,
+                            click_sc.width,
+                            click_sc.height,
                         ) {
                             if let Some(gidx) = country_index_at_lon_lat(lon, lat)
-                                && let Some(country) = sc.countries.iter().find(|c| c.index == gidx)
+                                && let Some(country) =
+                                    click_sc.countries.iter().find(|c| c.index == gidx)
                             {
                                 let country_name = country.name;
                                 ctx.selected_country.set(Some(country_name.to_string()));
                                 if let Some(info) = ctx.country_info(country_name) {
                                     let map_evt = MapClickEvent {
-                                        lon: info.centroid_lon,
-                                        lat: info.centroid_lat,
+                                        lon,
+                                        lat,
                                         country: Some(info.clone()),
                                         nearest_country: Some((info.name.clone(), 0.0)),
                                     };
@@ -506,6 +545,8 @@ pub fn Canvas(
                         for route in scene.routes.iter() {
                             {
                                 let route_id = route.id.clone();
+                                let route_ov_enter = format!("rt-{}", route.id);
+                                let route_ov_leave = route_ov_enter.clone();
                                 let route_label = route.label.clone();
                                 let route_dist = route.distance_km;
                                 let route_summary = format!(
@@ -522,7 +563,7 @@ pub fn Canvas(
                                         key: "rt-{route.id}",
                                         "data-world-map-route": "{route.id}",
                                         onpointerenter: move |evt| {
-                                            pointer_over_overlay.set(true);
+                                            active_overlay_key.set(Some(route_ov_enter.clone()));
                                             if *ctx.show_country_on_hover.peek() {
                                                 let pt = evt.client_coordinates();
                                                 ctx.set_hovered(
@@ -537,8 +578,12 @@ pub fn Canvas(
                                             }
                                         },
                                         onpointerleave: move |_| {
-                                            pointer_over_overlay.set(false);
-                                            ctx.clear_hover();
+                                            if active_overlay_key.peek().as_deref()
+                                                == Some(route_ov_leave.as_str())
+                                            {
+                                                active_overlay_key.set(None);
+                                                ctx.clear_hover();
+                                            }
                                         },
                                         path {
                                             "data-part": "route",
@@ -582,6 +627,8 @@ pub fn Canvas(
                             let flag = iso2_to_flag(&item.code);
                             let c_name = item.name.clone();
                             let c_code = item.code.clone();
+                            let c_ov_enter = format!("pc-{}", item.code);
+                            let c_ov_leave = c_ov_enter.clone();
                             let c_metric = item.primary_metric.clone();
                             let hover_text = format!(
                                 "{flag} {} ({}) — {}",
@@ -592,7 +639,7 @@ pub fn Canvas(
                                     key: "pc-{item.code}",
                                     "data-world-map-callout": "{item.code}",
                                     onpointerenter: move |evt| {
-                                        pointer_over_overlay.set(true);
+                                        active_overlay_key.set(Some(c_ov_enter.clone()));
                                         if *ctx.show_country_on_hover.peek() {
                                             let pt = evt.client_coordinates();
                                             ctx.set_hovered(
@@ -607,8 +654,12 @@ pub fn Canvas(
                                         }
                                     },
                                     onpointerleave: move |_| {
-                                        pointer_over_overlay.set(false);
-                                        ctx.clear_hover();
+                                        if active_overlay_key.peek().as_deref()
+                                            == Some(c_ov_leave.as_str())
+                                        {
+                                            active_overlay_key.set(None);
+                                            ctx.clear_hover();
+                                        }
                                     },
                                     line {
                                         x1: "{item.px}",

@@ -251,10 +251,8 @@ impl HitBucket {
     /// Returns `None` when neither `primary_value` nor any row is finite.
     #[inline]
     pub(crate) fn summary_value(&self) -> Option<f64> {
-        if let Some(v) = self.primary_value
-            && v.is_finite()
-        {
-            return Some(v);
+        if let Some(v) = self.primary_value {
+            return v.is_finite().then_some(v);
         }
         let mut sum = 0.0_f64;
         let mut has_finite = false;

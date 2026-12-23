@@ -18,6 +18,8 @@ fn push_xml_escaped(out: &mut String, input: &str) {
             b'>' => "&gt;",
             b'"' => "&quot;",
             b'\'' => "&apos;",
+            // Strip illegal XML 1.0 C0 control characters (keep tab, LF, CR).
+            0x00..=0x08 | 0x0b | 0x0c | 0x0e..=0x1f => "",
             _ => continue,
         };
         if last < i {
@@ -32,18 +34,20 @@ fn push_xml_escaped(out: &mut String, input: &str) {
 }
 
 /// Escapes a CSV cell per RFC-4180 and neutralizes spreadsheet formula injection (OWASP)
-/// by prefixing a leading `'` on string cells beginning with `=`, `@`, `\t`, `\r`, or
-/// non-numeric `+`/`-` (including after leading whitespace). Pure finite numeric labels
+/// by prefixing a leading `'` on string cells beginning with `=`, `@`, `\t`, `\r`, `\n`, or
+/// non-finite-numeric `+`/`-` (including after leading whitespace). Pure finite numeric labels
 /// such as `"-42.5"` or `"+10"` are preserved unmodified.
 #[inline]
 fn push_csv_escaped(out: &mut String, input: &str) {
     let trimmed = input.trim_start();
     let first_raw = input.as_bytes().first().copied();
     let first_trim = trimmed.as_bytes().first().copied();
-    let needs_formula_guard = matches!(first_raw, Some(b'=' | b'@' | b'\t' | b'\r'))
+    let needs_formula_guard = matches!(first_raw, Some(b'=' | b'@' | b'\t' | b'\r' | b'\n'))
         || matches!(first_trim, Some(b'=' | b'@'))
-        || (matches!(first_raw, Some(b'+' | b'-')) && input.trim().parse::<f64>().is_err())
-        || (matches!(first_trim, Some(b'+' | b'-')) && trimmed.parse::<f64>().is_err());
+        || (matches!(first_raw, Some(b'+' | b'-'))
+            && !input.trim().parse::<f64>().ok().is_some_and(f64::is_finite))
+        || (matches!(first_trim, Some(b'+' | b'-'))
+            && !trimmed.parse::<f64>().ok().is_some_and(f64::is_finite));
 
     let needs_quote = needs_formula_guard || input.contains([',', '"', '\n', '\r']);
     if needs_quote {

@@ -23,6 +23,15 @@ pub fn Title(
 ) -> Element {
     let ctx = use_chart();
     let title_id = ctx.title_element_id();
+    let mut has_title = ctx.has_title;
+    use_effect(move || {
+        if !*has_title.peek() {
+            has_title.set(true);
+        }
+    });
+    use_drop(move || {
+        let _ = has_title.try_write().map(|mut w| *w = false);
+    });
     rsx! {
         div { "data-chart-title-wrap": "", class: "{class}",
             h3 { id: "{title_id}", "data-chart-title": "", {children} }

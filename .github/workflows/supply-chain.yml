@@ -21,6 +21,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Rust 1.96.1 (MSRV)
         uses: dtolnay/rust-toolchain@1.96.1
+        with:
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           key: msrv-1.96.1
@@ -28,6 +30,8 @@ jobs:
         run: cargo check -p adoreka-charts-core --all-features
       - name: Check adoreka-charts (MSRV 1.96.1)
         run: cargo check -p adoreka-charts --all-features
+      - name: Check adoreka-charts wasm32 (MSRV 1.96.1)
+        run: cargo check -p adoreka-charts --target wasm32-unknown-unknown --all-features
 
   cargo-deny:
     name: cargo-deny Supply Chain
@@ -40,7 +44,7 @@ jobs:
           command: check advisories licenses bans sources
 
   semver-checks:
-    name: cargo-semver-checks (adoreka-charts-core)
+    name: cargo-semver-checks (core & ui)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,10 +66,17 @@ jobs:
       - name: Install cargo-semver-checks
         if: steps.tag.outputs.baseline != ''
         uses: taiki-e/install-action@cargo-semver-checks
-      - name: Run cargo-semver-checks
+      - name: Run cargo-semver-checks (adoreka-charts-core)
         if: steps.tag.outputs.baseline != ''
         run: |
           cargo semver-checks check-release \
             --package adoreka-charts-core \
+            --all-features \
+            --baseline-rev "${{ steps.tag.outputs.baseline }}"
+      - name: Run cargo-semver-checks (adoreka-charts)
+        if: steps.tag.outputs.baseline != ''
+        run: |
+          cargo semver-checks check-release \
+            --package adoreka-charts \
             --all-features \
             --baseline-rev "${{ steps.tag.outputs.baseline }}"

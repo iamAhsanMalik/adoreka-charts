@@ -69,7 +69,7 @@ pub fn time_ticks(min_ms: f64, max_ms: f64, target_count: usize) -> Vec<f64> {
         YEAR_MS * 100.0,
     ];
     let count = target_count.max(2);
-    let ideal = (max_ms - min_ms) / count as f64;
+    let ideal = (max_ms / count as f64) - (min_ms / count as f64);
     let step = STEPS_MS
         .iter()
         .copied()
@@ -177,6 +177,7 @@ pub fn parse_timestamp_ms(label: &str) -> Option<f64> {
     } else if let Ok(num) = trimmed.parse::<f64>()
         && num.is_finite()
         && num.abs() >= 1e11
+        && num.abs() <= 8.64e15
     {
         return Some(num);
     } else {

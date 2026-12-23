@@ -3,6 +3,31 @@
 All notable changes to `dioxus-charts` (`adoreka-charts-core` + `adoreka-charts`) are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] - 2026-12-23
+
+### Fixed
+- **LTTB outage & spike fidelity (`adoreka-charts-core`):**
+  - `lttb_downsample_multi` now reserves budget for outage separators and runs true normalized LTTB on the remaining budget (instead of discarding LTTB for stride sampling), preserving both spikes/troughs and `NaN` gaps. Added a bucket-level gap fallback when outages exceed `threshold`.
+  - `lttb_by_with_gaps` now strictly caps allocated run budgets to `<= threshold`, prioritizes endpoints of the final and first runs (never truncating `n - 1` or latest live data), and emits `e - 1` when the final run has `cap == 1`.
+  - Guarded single-series `lttb_finite_run`/`lttb_downsample_by` and `nice_ticks` against `±f64::MAX` overflow and sub-femtoscale ranges.
+- **Scale, shape, bar, candlestick & polar correctness:**
+  - `Scale::Log::map(NaN)` returns `NaN` (instead of clamping to `range_start`); fixed `+Inf` and sub-`1e-9` log domains; fixed `Scale::Linear` inverted/`< 1e-12`/`±1e308` spans and relative `ticks_in_domain` epsilon.
+  - `build_y_scale` returns initial `nice_ticks` on unconstrained domains (preventing off-plot top ticks) and uses relative min spans. `HorizontalBar` Log snaps `x_scale` to `log_ticks` and applies LTTB after `brush_range`.
+  - `donut_arc_path` emits two `180°` arcs for 100% slices (visible even at `r = 24.0`) and rejects inverted radii/angles; `build_pie_donut_scene` normalizes by `max_v` (fixes `1e-12` underflow and `1e308` overflow).
+  - Dual Y-axis `NaN` Left-axis buckets no longer leak Right-axis values into `summary_value`/Peak Callout; aggregated all-`NaN` candlesticks stay `NaN` (no fake `0.0` Y-axis crush); non-finite `Bar`/`HorizontalBar` cells emit `NaN`/`"—"` instead of `0.0`; stacked Log charts compute `pos_min` from individual series; grouped `Bar` gaps scale with per-bar width.
+  - `compute_tooltip_analytics` divides `avg_all` by finite bucket count and omits fake `-100%` deltas on all-`NaN` buckets; `PolarRing` hit-testing prefers strict interior before `±4px` midpoint fallback.
+  - Neutralized `"+inf"`, `"-NaN"`, and leading `'\n'` in CSV export; stripped illegal XML 1.0 control characters in SVG export; capped `parse_timestamp_ms` numeric Unix ms to `±8.64e15`; fixed `time_ticks(-1e308, 1e308, 5)`.
+  - Fixed antimeridian wrap threshold (`scale * 180.0` Flat / `r * 1.5` Globe) and non-finite ring vertex guards in `world_map::projection`.
+- **UI state, Canvas2D, WorldMap & accessibility (`adoreka-charts`):**
+  - Fixed keyboard `ArrowLeft`/`ArrowUp` OOB panic and `Enter`/`Space` OOB selection after shrink/zoom/kind switch; cleared stale `hover_bucket`/`hover_pointer`/`brush_preview`.
+  - Added `BrushAnchorState::{Unset, PendingCapture, Captured(Option<BrushAnchor>)}` so evenly-indexed `NumericSeries` (`x == None`) clears cleanly on shrink, invalid/OOB controlled `brush_range` clears immediately, and `hidden_sig.peek()` drops before any `.set()`/`on_brush` callback.
+  - Added `resolve_brush_labels` so `ChartBrushEvent::end_label` reports the last raw candle of aggregated OHLC groups; `apply_brush_subrange`/`reset_zoom` now fire `on_select(None)`.
+  - Ignored non-primary mouse buttons in chart/map `onpointerdown`, wired `onpointercancel`, and cleared mid-drag brush state on `Escape`.
+  - Unified `chart::Tooltip` into a single `rsx!` block so `data-chart-sr-live` stays mounted across idle ↔ active transitions; added `aria-labelledby` linked to mounted `chart::Title`; added `position:relative;` on `chart::Root` `<figure>`; fixed `export_png` to target `#dx-chart-fig-{sid}`; fixed Radar/RadialBar `Paint::Grid` SVG/Canvas2D opacity parity.
+  - Added per-`<canvas>` `ResizeObserver` for non-responsive Canvas2D redraws, observed `document.body()` in `ThemeBus`, and validated `Path2dCache.theme` against live computed `color`/`--dx-chart-surface`.
+  - Fixed `world_map::Root` `RafGuard` auto-rotate deadlock on click/fast drag; replaced `pointer_over_overlay` bool with active overlay key; filtered `CountryCard` ocean fallback to `country.is_none()`; snapshotted `scene`/`camera` before `onclick async` await and preserved clicked `(lon, lat)`; refreshed `svg_rect` on passive scroll.
+- **CI & supply chain:** Extended `cargo-semver-checks` to both `adoreka-charts-core` and `adoreka-charts`, added `wasm32` Clippy + MSRV `1.96.1` + missing feature-matrix checks, tightened `deny.toml` (`wildcards`/`unknown-registry`/`unknown-git` = `"deny"`), and kept `v0.1.0` immutable.
+
 ## [0.1.0] - 2026-12-23
 
 ### Added

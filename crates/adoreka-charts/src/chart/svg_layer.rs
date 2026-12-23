@@ -70,17 +70,21 @@ pub(crate) fn SvgSceneLayer(scene: Rc<SceneIr>, sid: String, has_selection: bool
                             stroke_dasharray: if *dashed { Some("3 3") } else { None },
                         }
                     },
-                    SceneOp::Path { d, fill, fill_opacity, stroke, stroke_width } => rsx! {
-                        path {
-                            key: "p-{idx}",
-                            "data-part": "mark",
-                            clip_path: if scene.clip_marks { Some(clip_url.as_str()) } else { None },
-                            opacity: "{mark_opacity}",
-                            d: "{d}",
-                            fill: "{scoped_paint(fill, &sid)}",
-                            fill_opacity: "{fill_opacity}",
-                            stroke: "{scoped_paint(stroke, &sid)}",
-                            stroke_width: "{stroke_width}",
+                    SceneOp::Path { d, fill, fill_opacity, stroke, stroke_width } => {
+                        let is_grid_path = fill.is_grid() || (matches!(fill, Paint::None) && stroke.is_grid());
+                        rsx! {
+                            path {
+                                key: "p-{idx}",
+                                "data-part": if is_grid_path { "grid" } else { "mark" },
+                                clip_path: if scene.clip_marks && !is_grid_path { Some(clip_url.as_str()) } else { None },
+                                opacity: if is_grid_path { "1" } else { mark_opacity },
+                                d: "{d}",
+                                fill: "{scoped_paint(fill, &sid)}",
+                                fill_opacity: "{fill_opacity}",
+                                stroke: "{scoped_paint(stroke, &sid)}",
+                                stroke_opacity: "{stroke.stroke_opacity()}",
+                                stroke_width: "{stroke_width}",
+                            }
                         }
                     },
                     SceneOp::Circle { cx, cy, r, fill, fill_opacity, stroke, stroke_width } => rsx! {

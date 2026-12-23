@@ -16,10 +16,14 @@ use super::context::{
 };
 
 #[cfg(target_arch = "wasm32")]
+type RafCallbackSlot =
+    Rc<std::cell::RefCell<Option<wasm_bindgen::closure::Closure<dyn FnMut(f64)>>>>;
+
+#[cfg(target_arch = "wasm32")]
 struct RafGuard {
     active: std::rc::Rc<std::cell::Cell<bool>>,
     raf_id: std::rc::Rc<std::cell::Cell<Option<i32>>>,
-    _cb: std::rc::Rc<std::cell::RefCell<Option<wasm_bindgen::closure::Closure<dyn FnMut(f64)>>>>,
+    _cb: RafCallbackSlot,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -141,16 +145,15 @@ pub fn Root(
                 *raf_eff.borrow_mut() = None;
                 return;
             }
-            if raf_eff.borrow().is_some() {
+            if raf_eff.borrow().as_ref().is_some_and(|g| g.active.get()) {
                 return;
             }
+            *raf_eff.borrow_mut() = None;
 
             use wasm_bindgen::JsCast;
             let running = Rc::new(std::cell::Cell::new(true));
             let raf_id = Rc::new(std::cell::Cell::new(None::<i32>));
-            let cb_slot: Rc<
-                std::cell::RefCell<Option<wasm_bindgen::closure::Closure<dyn FnMut(f64)>>>,
-            > = Rc::new(std::cell::RefCell::new(None));
+            let cb_slot: RafCallbackSlot = Rc::new(std::cell::RefCell::new(None));
             let last_ts = std::cell::Cell::new(0.0_f64);
 
             let running_cb = Rc::clone(&running);

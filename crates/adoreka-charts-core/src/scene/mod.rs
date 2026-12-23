@@ -33,7 +33,7 @@ use std::sync::Arc;
 pub use analytics::{
     compute_peak_callout, compute_tooltip_analytics, hit_test_scene, hit_test_scene_index,
 };
-pub use anchor::{BrushAnchor, capture_brush_anchor, resolve_brush_anchor};
+pub use anchor::{BrushAnchor, capture_brush_anchor, resolve_brush_anchor, resolve_brush_labels};
 pub use config::{JoinDuplicatePolicy, SceneConfig};
 pub use export::{to_csv_string, to_svg_string, to_svg_string_with_prefix};
 #[cfg(any(feature = "cartesian", feature = "polar", feature = "candlestick"))]
@@ -270,11 +270,7 @@ pub fn build_chart_scene_data(
     {
         let is_cartesian_x = !matches!(
             cfg.kind,
-            ChartKind::Pie
-                | ChartKind::Donut
-                | ChartKind::HorizontalBar
-                | ChartKind::Radar
-                | ChartKind::RadialBar
+            ChartKind::Pie | ChartKind::Donut | ChartKind::Radar | ChartKind::RadialBar
         );
         let lttb_cap = if !is_cartesian_x && cfg.downsample_mode == DownsampleMode::Lttb {
             Some(cfg.max_points.unwrap_or_else(|| {

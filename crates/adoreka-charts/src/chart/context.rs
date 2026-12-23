@@ -7,13 +7,24 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use adoreka_charts_core::{
-    BrushAnchor, CategoricalSeries, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE,
-    NumericSeries, RendererMode, SceneIr, SceneWarning, TooltipAnalytics, TooltipIndicator,
-    TooltipMode, compute_tooltip_analytics,
+    BrushAnchor, Candle, CategoricalSeries, ChartData, ChartKind, ChartSeries, CurveKind,
+    DEFAULT_PALETTE, JoinDuplicatePolicy, NumericSeries, RendererMode, SceneConfig, SceneIr,
+    SceneWarning, TooltipAnalytics, TooltipIndicator, TooltipMode, XScaleKind,
+    compute_tooltip_analytics, resolve_brush_labels,
 };
 use dioxus::prelude::*;
 
 use crate::chart::canvas2d::export_scene_rc_to_png_data_url;
+
+/// Explicit state machine for live brush/zoom anchor tracking so evenly-indexed
+/// `NumericSeries` (`x == None`, where anchor is `None`) still clears cleanly on shrink
+/// and invalid/OOB controlled ranges are rejected immediately.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum BrushAnchorState {
+    Unset,
+    PendingCapture,
+    Captured(Option<BrushAnchor>),
+}
 
 /// Zero-clone active bucket identity without high-frequency pointer coordinates (`Copy`).
 /// Splitting bucket identity from pointer coordinates prevents 1px mousemove inside the same
@@ -108,6 +119,16 @@ pub struct ChartContext {
     pub numeric_series: ReadSignal<Vec<NumericSeries>>,
     /// Reactive columnar categorical series input signal.
     pub categorical_series: ReadSignal<Vec<CategoricalSeries>>,
+    /// Reactive candlestick input signal.
+    pub(crate) candles: ReadSignal<Vec<Candle>>,
+    /// Active X-scale kind used for anchor resolution.
+    pub(crate) x_scale: ReadSignal<XScaleKind>,
+    /// Whether `join_by_label` is active.
+    pub(crate) join_by_label: ReadSignal<bool>,
+    /// Duplicate-label join policy.
+    pub(crate) join_duplicate_policy: ReadSignal<JoinDuplicatePolicy>,
+    /// Whether a `chart::Title` is currently mounted (guards `aria-labelledby` against dangling IDs).
+    pub(crate) has_title: Signal<bool>,
     /// Set of series names currently toggled off via `chart::Legend`.
     pub hidden_series: Signal<BTreeSet<String>>,
     /// Bucket-only hover state (updates only when crossing bucket boundaries).
@@ -128,8 +149,8 @@ pub struct ChartContext {
     pub brush_enabled: ReadSignal<bool>,
     /// Active inclusive bucket zoom window `(start_idx, end_idx)` in the full dataset.
     pub brush_range: Signal<Option<(usize, usize)>>,
-    /// Persistent sorted/joined-space anchor for the active brush window.
-    pub(crate) brush_anchor: Signal<Option<BrushAnchor>>,
+    /// Persistent sorted/joined-space anchor state for the active brush window.
+    pub(crate) brush_anchor: Signal<BrushAnchorState>,
     /// Last brush range applied internally so external writes to `brush_range` take precedence.
     pub(crate) last_applied_brush: Signal<Option<(usize, usize)>>,
     /// Transient drag preview `(start_vx, cur_vx)` in viewBox pixels while brushing.
@@ -252,22 +273,23 @@ impl ChartContext {
 
     /// Programmatically selects or clears a highlighted bucket and notifies `on_select`.
     pub fn select_bucket(&mut self, next: Option<usize>) {
-        if *self.selected_bucket.peek() == next {
+        let clamped = next.filter(|&i| i < self.scene.peek().hit_buckets.len());
+        if *self.selected_bucket.peek() == clamped {
             return;
         }
-        let label = next.and_then(|i| {
+        let label = clamped.and_then(|i| {
             self.scene
                 .peek()
                 .hit_buckets
                 .get(i)
                 .map(|b| b.label.clone())
         });
-        self.last_applied_selected.set(next);
-        self.selected_bucket.set(next);
+        self.last_applied_selected.set(clamped);
+        self.selected_bucket.set(clamped);
         self.selected_label.set(label.clone());
         if let Some(cb) = self.on_select {
             cb.call(ChartSelectEvent {
-                bucket_idx: next,
+                bucket_idx: clamped,
                 label,
             });
         }
@@ -291,20 +313,52 @@ impl ChartContext {
             return;
         }
         let sc = Rc::clone(&self.scene.peek());
-        let start_label = sc.hit_buckets.get(lo).map(|b| b.label.clone());
-        let end_label = sc.hit_buckets.get(hi).map(|b| b.label.clone());
         let (raw_lo, raw_hi) = sc.source_range_for(lo, hi);
         if raw_hi <= raw_lo {
             return;
         }
         let next = Some((raw_lo, raw_hi));
-        self.selected_bucket.set(None);
-        self.last_applied_selected.set(None);
-        self.selected_label.set(None);
+
+        // Resolve exact inclusive raw start/end labels so aggregated candlesticks report the
+        // last candle of the ending group (not the first).
+        let exact_labels = {
+            let cur_kind = *self.kind.peek();
+            let cfg = SceneConfig::new(cur_kind)
+                .with_x_scale(*self.x_scale.peek())
+                .with_join_by_label(*self.join_by_label.peek())
+                .with_join_duplicate_policy(*self.join_duplicate_policy.peek())
+                .with_brush_range(next);
+            let hidden = self.hidden_series.peek();
+            if cur_kind == ChartKind::Candlestick {
+                let c = self.candles.peek();
+                resolve_brush_labels(ChartData::Candles(&c), &hidden, &cfg)
+            } else {
+                let num = self.numeric_series.peek();
+                if !num.is_empty() {
+                    resolve_brush_labels(ChartData::NumericOwned(&num), &hidden, &cfg)
+                } else {
+                    let cat = self.categorical_series.peek();
+                    if !cat.is_empty() {
+                        resolve_brush_labels(ChartData::CategoricalOwned(&cat), &hidden, &cfg)
+                    } else {
+                        let s = self.series.peek();
+                        resolve_brush_labels(ChartData::Series(&s), &hidden, &cfg)
+                    }
+                }
+            }
+        };
+        let (start_label, end_label) = match exact_labels {
+            Some((s, e)) => (Some(s), Some(e)),
+            None => (
+                sc.hit_buckets.get(lo).map(|b| b.label.clone()),
+                sc.hit_buckets.get(hi).map(|b| b.label.clone()),
+            ),
+        };
+
+        self.clear_selection();
         self.set_hover(None);
-        // Clear anchor so Root captures the exact sorted/joined raw endpoint anchor (never a
-        // truncated grouped candlestick label).
-        self.brush_anchor.set(None);
+        // Mark PendingCapture so Root captures the exact sorted/joined raw endpoint anchor.
+        self.brush_anchor.set(BrushAnchorState::PendingCapture);
         self.last_applied_brush.set(next);
         self.brush_range.set(next);
         if let Some(cb) = self.on_brush {
@@ -323,11 +377,9 @@ impl ChartContext {
         }
         self.brush_range.set(None);
         self.last_applied_brush.set(None);
-        self.brush_anchor.set(None);
+        self.brush_anchor.set(BrushAnchorState::Unset);
         self.brush_preview.set(None);
-        self.selected_bucket.set(None);
-        self.last_applied_selected.set(None);
-        self.selected_label.set(None);
+        self.clear_selection();
         if let Some(cb) = self.on_brush {
             cb.call(ChartBrushEvent {
                 range: None,
@@ -352,11 +404,11 @@ impl ChartContext {
     }
 
     /// Renders the current compiled chart scene to an offscreen HiDPI HTML5 Canvas2D on `wasm32`
-    /// styled from this chart's own DOM element without cloning `SceneIr` (returns `None` on
-    /// non-wasm targets).
+    /// styled from this chart's own `<figure>` element without cloning `SceneIr` (returns `None`
+    /// on non-wasm targets).
     pub fn export_png(&self, scale: f64) -> Option<String> {
         let sc = Rc::clone(&self.scene.read());
-        let id = self.canvas_element_id();
+        let id = format!("dx-chart-fig-{}", self.surface_id.read());
         export_scene_rc_to_png_data_url(&sc, scale, Some(&id))
     }
 

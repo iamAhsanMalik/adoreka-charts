@@ -326,8 +326,19 @@ impl Scale {
                 range_start,
                 range_end,
             } => {
-                let d_span = (domain_max - domain_min).max(1e-12);
-                let t = (value - domain_min) / d_span;
+                let d_span = domain_max - domain_min;
+                if d_span == 0.0 {
+                    return range_start;
+                }
+                let t = if d_span.is_finite() {
+                    (value - domain_min) / d_span
+                } else {
+                    let hd = domain_max * 0.5 - domain_min * 0.5;
+                    if hd == 0.0 || !hd.is_finite() {
+                        return range_start;
+                    }
+                    (value * 0.5 - domain_min * 0.5) / hd
+                };
                 range_start + t * (range_end - range_start)
             }
             Self::Log {
@@ -337,12 +348,19 @@ impl Scale {
                 range_start,
                 range_end,
             } => {
+                if value.is_nan() {
+                    return f64::NAN;
+                }
                 let b = if base.is_finite() && base > 1.0 {
                     base
                 } else {
                     10.0
                 };
-                let lo = domain_min.max(1e-9);
+                let lo = if domain_min.is_finite() && domain_min > 0.0 {
+                    domain_min
+                } else {
+                    1e-9
+                };
                 let hi = if domain_max.is_finite() && domain_max > lo {
                     domain_max
                 } else {
@@ -418,7 +436,11 @@ impl Scale {
                 } else {
                     10.0
                 };
-                let lo = domain_min.max(1e-9);
+                let lo = if domain_min.is_finite() && domain_min > 0.0 {
+                    domain_min
+                } else {
+                    1e-9
+                };
                 let hi = if domain_max.is_finite() && domain_max > lo {
                     domain_max
                 } else {
@@ -493,7 +515,7 @@ impl Scale {
                 domain_max,
                 ..
             } => {
-                let eps = (domain_max - domain_min).abs() * 1e-6 + 1e-9;
+                let eps = (domain_max - domain_min).abs() * 1e-6;
                 let mut filtered: Vec<f64> = raw
                     .into_iter()
                     .filter(|&v| v >= domain_min - eps && v <= domain_max + eps)

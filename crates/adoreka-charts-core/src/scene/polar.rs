@@ -45,15 +45,25 @@ pub(crate) fn build_pie_donut_scene(
         0.0
     };
 
-    let total: f64 = (0..n)
+    let max_v = (0..n)
         .map(|i| sanitize_non_neg(s.source.value_at(i)))
-        .sum::<f64>()
-        .max(1e-9);
+        .fold(0.0_f64, f64::max);
+    let norm_total = if max_v > 0.0 {
+        (0..n)
+            .map(|i| sanitize_non_neg(s.source.value_at(i)) / max_v)
+            .sum::<f64>()
+    } else {
+        0.0
+    };
     let mut angle = -90.0_f64;
 
     for i in 0..n {
         let v = sanitize_non_neg(s.source.value_at(i));
-        let sweep = (v / total) * 360.0;
+        let sweep = if norm_total > 0.0 {
+            ((v / max_v) / norm_total) * 360.0
+        } else {
+            0.0
+        };
         let color = s
             .source
             .point_color(i)
@@ -91,7 +101,11 @@ pub(crate) fn build_pie_donut_scene(
                 value: Some(format!(
                     "{} ({:.1}%)",
                     format_opt(cfg.y_formatter.as_ref(), v),
-                    (v / total) * 100.0
+                    if norm_total > 0.0 {
+                        ((v / max_v) / norm_total) * 100.0
+                    } else {
+                        0.0
+                    }
                 )),
                 px: None,
                 py: None,

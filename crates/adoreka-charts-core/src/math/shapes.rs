@@ -107,11 +107,55 @@ pub fn donut_arc_path(
         || !outer_r.is_finite()
         || !start_deg.is_finite()
         || !end_deg.is_finite()
+        || end_deg <= start_deg
         || outer_r <= 0.0
+        || inner_r >= outer_r
     {
         return String::new();
     }
-    let sweep = (end_deg - start_deg).clamp(0.01, 359.99);
+    let sweep = (end_deg - start_deg).clamp(0.01, 360.0);
+    let mut d = String::with_capacity(128);
+    if sweep >= 359.9 {
+        // Two 180° semicircular arcs prevent SVG F.6.2 omission when endpoints round equal
+        // at small radii (e.g. r <= 28.6).
+        let (s_sin, s_cos) = (start_deg - 90.0).to_radians().sin_cos();
+        let x1 = cx + outer_r * s_cos;
+        let y1 = cy + outer_r * s_sin;
+        let xm = cx - outer_r * s_cos;
+        let ym = cy - outer_r * s_sin;
+        push_xy_2(&mut d, "M", x1, y1);
+        push_xy_2(&mut d, " A", outer_r, outer_r);
+        d.push_str(" 0 1 1 ");
+        push_f64_2(&mut d, xm);
+        d.push(' ');
+        push_f64_2(&mut d, ym);
+        push_xy_2(&mut d, " A", outer_r, outer_r);
+        d.push_str(" 0 1 1 ");
+        push_f64_2(&mut d, x1);
+        d.push(' ');
+        push_f64_2(&mut d, y1);
+        d.push_str(" Z");
+        if inner_r > 0.5 {
+            let ix1 = cx + inner_r * s_cos;
+            let iy1 = cy + inner_r * s_sin;
+            let ixm = cx - inner_r * s_cos;
+            let iym = cy - inner_r * s_sin;
+            push_xy_2(&mut d, " M", ix1, iy1);
+            push_xy_2(&mut d, " A", inner_r, inner_r);
+            d.push_str(" 0 1 0 ");
+            push_f64_2(&mut d, ixm);
+            d.push(' ');
+            push_f64_2(&mut d, iym);
+            push_xy_2(&mut d, " A", inner_r, inner_r);
+            d.push_str(" 0 1 0 ");
+            push_f64_2(&mut d, ix1);
+            d.push(' ');
+            push_f64_2(&mut d, iy1);
+            d.push_str(" Z");
+        }
+        return d;
+    }
+
     let (s_sin, s_cos) = (start_deg - 90.0).to_radians().sin_cos();
     let (e_sin, e_cos) = (start_deg + sweep - 90.0).to_radians().sin_cos();
     let large = if sweep > 180.0 { 1 } else { 0 };
@@ -121,7 +165,6 @@ pub fn donut_arc_path(
     let x2 = cx + outer_r * e_cos;
     let y2 = cy + outer_r * e_sin;
 
-    let mut d = String::with_capacity(112);
     if inner_r <= 0.5 {
         push_xy_2(&mut d, "M", cx, cy);
         push_xy_2(&mut d, " L", x1, y1);

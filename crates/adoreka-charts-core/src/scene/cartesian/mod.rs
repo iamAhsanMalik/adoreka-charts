@@ -117,7 +117,11 @@ pub(crate) fn build_cartesian_scene<'a>(
                     }
                 }
             }
-            has_finite.then_some(sum)
+            if has_finite {
+                Some(sum)
+            } else {
+                Some(f64::NAN)
+            }
         } else {
             None
         };

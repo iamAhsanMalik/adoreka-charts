@@ -424,7 +424,11 @@ pub(super) fn prepare_cartesian<'a>(
         return None;
     }
 
-    let first_src = visible.first().map(|s| &s.source);
+    let first_src = visible
+        .iter()
+        .find(|s| s.source.len() == raw_n)
+        .or_else(|| visible.first())
+        .map(|s| &s.source);
     let raw_value_at = |si: usize, i: usize| -> f64 {
         if joined_stride > 0 {
             joined_matrix[si * joined_stride + i]
@@ -550,11 +554,15 @@ pub(super) fn prepare_cartesian<'a>(
             let mx = pos_totals.iter().copied().fold(0.0_f64, f64::max);
             let mn_neg = neg_totals.iter().copied().fold(0.0_f64, f64::min);
             if is_log_y {
-                let pos_min = pos_totals
-                    .iter()
-                    .copied()
-                    .filter(|&v| v.is_finite() && v > 0.0)
-                    .fold(f64::INFINITY, f64::min);
+                let mut pos_min = f64::INFINITY;
+                for si in 0..visible.len() {
+                    for pos in 0..n {
+                        let v = value_at(si, pos);
+                        if v.is_finite() && v > 0.0 && v < pos_min {
+                            pos_min = v;
+                        }
+                    }
+                }
                 let lo = if pos_min.is_finite() { pos_min } else { 1.0 };
                 (lo, mx.max(lo * 10.0))
             } else {

@@ -8,7 +8,7 @@ publish = false
 [dependencies]
 dioxus = { workspace = true, default-features = true, features = ["web"] }
 adoreka-charts = { workspace = true, features = ["full"] }
-dx-docs-kit = { git = "https://github.com/iamAhsanMalik/docs-kit", rev = "fcb9e4d6ed1643fd40ae3e472d0e26f78650f118" }
+dx-docs-kit = { version = "0.1.0", git = "https://github.com/iamAhsanMalik/docs-kit", rev = "fcb9e4d6ed1643fd40ae3e472d0e26f78650f118" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gloo-timers = { version = "0.4", features = ["futures"] }

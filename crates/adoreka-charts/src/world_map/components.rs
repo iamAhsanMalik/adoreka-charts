@@ -27,9 +27,13 @@ pub fn CountryCard(
 ) -> Element {
     let mut ctx = use_world_map();
     let selected = ctx.selected_info();
-    let last_click = ctx.last_map_click.read().clone();
+    let ocean_click = ctx
+        .last_map_click
+        .read()
+        .clone()
+        .filter(|c| c.country.is_none());
 
-    if selected.is_none() && last_click.is_none() {
+    if selected.is_none() && ocean_click.is_none() {
         return rsx! {};
     }
 
@@ -138,7 +142,7 @@ pub fn CountryCard(
                         }
                     }
                 }
-            } else if let Some(click) = last_click {
+            } else if let Some(click) = ocean_click {
                 div { "data-card-header": "",
                     strong { "data-card-name": "", "🌊 Open Water" }
                     button {

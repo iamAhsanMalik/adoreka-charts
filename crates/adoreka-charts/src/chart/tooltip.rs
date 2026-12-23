@@ -83,64 +83,48 @@ pub fn Tooltip(
         _ => None,
     };
 
-    let Some((h, bucket, meta)) = active_pair else {
-        return rsx! {
-            div {
-                role: "status",
-                "aria-live": "polite",
-                "aria-atomic": "true",
-                "data-chart-sr-live": "",
-                style: "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;",
-            }
-            div {
-                "aria-hidden": "true",
-                "data-chart-tooltip": "",
-                "data-mode": mode.as_str(),
-                "data-active": "false",
-                style: "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;",
-            }
-        };
-    };
-
-    // Only update the pre-mounted live region on keyboard navigation or pinned selection so
-    // mousemove never floods screen readers and NVDA/VoiceOver reliably announce changes.
-    let announce_live = h.is_keyboard || h.is_selected;
-    let sr_announcement = if announce_live {
-        let mut s = bucket.label.clone();
-        if !bucket.rows.is_empty() {
-            s.push_str(": ");
-            for (i, r) in bucket.rows.iter().enumerate() {
-                if i > 0 {
-                    s.push_str(", ");
+    let sr_announcement = active_pair
+        .as_ref()
+        .filter(|(h, _, _)| h.is_keyboard || h.is_selected)
+        .map(|(_, bucket, _)| {
+            let mut s = bucket.label.clone();
+            if !bucket.rows.is_empty() {
+                s.push_str(": ");
+                for (i, r) in bucket.rows.iter().enumerate() {
+                    if i > 0 {
+                        s.push_str(", ");
+                    }
+                    s.push_str(&r.name);
+                    s.push(' ');
+                    s.push_str(&scene.format_row_value(r));
                 }
-                s.push_str(&r.name);
-                s.push(' ');
-                s.push_str(&scene.format_row_value(r));
             }
-        }
-        s
-    } else {
-        String::new()
-    };
+            s
+        })
+        .unwrap_or_default();
 
-    let style_pos = if mode == TooltipMode::Cursor && !h.is_selected && !h.is_keyboard {
-        let (cx, cy) = (*ctx.hover_pointer.read()).unwrap_or_else(|| {
-            (
-                bucket.x.unwrap_or(scene.width * 0.5),
-                bucket.y.unwrap_or(28.0),
+    let is_active = active_pair.is_some();
+    let style_pos = match &active_pair {
+        Some((h, bucket, _)) if mode == TooltipMode::Cursor && !h.is_selected && !h.is_keyboard => {
+            let (cx, cy) = (*ctx.hover_pointer.read()).unwrap_or_else(|| {
+                (
+                    bucket.x.unwrap_or(scene.width * 0.5),
+                    bucket.y.unwrap_or(28.0),
+                )
+            });
+            format!(
+                "position:fixed;left:clamp(10px, {:.0}px, calc(100vw - 240px));top:clamp(12px, {:.0}px, calc(100vh - 160px));pointer-events:none;",
+                cx + 14.0,
+                cy - 36.0
             )
-        });
-        format!(
-            "position:fixed;left:clamp(10px, {:.0}px, calc(100vw - 240px));top:clamp(12px, {:.0}px, calc(100vh - 160px));pointer-events:none;",
-            cx + 14.0,
-            cy - 36.0
-        )
-    } else {
-        "position:absolute;right:12px;top:48px;pointer-events:none;".to_string()
+        }
+        Some(_) => "position:absolute;right:12px;top:48px;pointer-events:none;".to_string(),
+        None => "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;".to_string(),
     };
+    let is_selected = active_pair.as_ref().is_some_and(|(h, _, _)| h.is_selected);
 
-    let total_formatted = scene.format_value(meta.cur_total);
-
+    // Single `rsx!` block keeps `data-chart-sr-live` mounted continuously across idle <-> active
+    // transitions so NVDA/VoiceOver reliably announce the very first keyboard/selection event.
     rsx! {
         div {
             role: "status",
@@ -151,61 +135,68 @@ pub fn Tooltip(
             "{sr_announcement}"
         }
         div {
-            role: "tooltip",
+            role: if is_active { Some("tooltip") } else { None },
+            "aria-hidden": if !is_active { Some("true") } else { None },
             class: "{class}",
             style: "{style_pos}",
             "data-chart-tooltip": "",
             "data-mode": mode.as_str(),
-            "data-indicator": indicator.as_str(),
-            "data-selected": if h.is_selected { "true" } else { "false" },
-            "data-active": "true",
+            "data-indicator": if is_active { Some(indicator.as_str()) } else { None },
+            "data-selected": if is_active {
+                Some(if is_selected { "true" } else { "false" })
+            } else {
+                None
+            },
+            "data-active": if is_active { "true" } else { "false" },
 
-            if !hide_label {
-                div { "data-tooltip-header": "",
-                    span { "data-tooltip-label": "", "{bucket.label}" }
-                    if meta.count > 2 {
-                        span {
-                            "data-tooltip-rank": if meta.rank == 1 { "peak" } else { "normal" },
-                            if meta.rank == 1 { "Peak #1" } else { "#{meta.rank}/{meta.count}" }
-                        }
-                    }
-                    if is_sequential {
-                        if let Some(pct) = meta.prev_pct {
+            if let Some((_, bucket, meta)) = active_pair {
+                if !hide_label {
+                    div { "data-tooltip-header": "",
+                        span { "data-tooltip-label": "", "{bucket.label}" }
+                        if meta.count > 2 {
                             span {
-                                "data-tooltip-delta": if pct >= 0.0 { "up" } else { "down" },
-                                if pct >= 0.0 { "↑{pct:.1}%" } else { "↓{pct.abs():.1}%" }
+                                "data-tooltip-rank": if meta.rank == 1 { "peak" } else { "normal" },
+                                if meta.rank == 1 { "Peak #1" } else { "#{meta.rank}/{meta.count}" }
                             }
                         }
-                    } else if let Some(share) = meta.share_of_all {
-                        if share > 0.0 && share < 99.9 {
-                            span { "data-tooltip-share": "", "{share:.1}%" }
+                        if is_sequential {
+                            if let Some(pct) = meta.prev_pct {
+                                span {
+                                    "data-tooltip-delta": if pct >= 0.0 { "up" } else { "down" },
+                                    if pct >= 0.0 { "↑{pct:.1}%" } else { "↓{pct.abs():.1}%" }
+                                }
+                            }
+                        } else if let Some(share) = meta.share_of_all {
+                            if share > 0.0 && share < 99.9 {
+                                span { "data-tooltip-share": "", "{share:.1}%" }
+                            }
                         }
                     }
                 }
-            }
 
-            div { "data-tooltip-rows": "",
-                for (i, r) in bucket.rows.iter().enumerate() {
-                    div { key: "tr-{i}", "data-tooltip-row": "",
-                        span { "data-tooltip-name": "",
-                            span { "data-tooltip-swatch": "", "aria-hidden": "true", style: "background:{r.color}" }
-                            "{r.name}"
+                div { "data-tooltip-rows": "",
+                    for (i, r) in bucket.rows.iter().enumerate() {
+                        div { key: "tr-{i}", "data-tooltip-row": "",
+                            span { "data-tooltip-name": "",
+                                span { "data-tooltip-swatch": "", "aria-hidden": "true", style: "background:{r.color}" }
+                                "{r.name}"
+                            }
+                            span { "data-tooltip-value": "", "{scene.format_row_value(r)}" }
                         }
-                        span { "data-tooltip-value": "", "{scene.format_row_value(r)}" }
                     }
                 }
-            }
 
-            if show_total && bucket.rows.len() > 1 {
-                div { "data-tooltip-footer": "",
-                    span { "{total_label}" }
-                    strong { "{total_formatted}" }
-                }
-            } else if let Some(vs_avg) = meta.vs_avg_pct {
-                div { "data-tooltip-footer": "",
-                    span { "{vs_avg_label}" }
-                    strong {
-                        if vs_avg >= 0.0 { "+{vs_avg:.1}%" } else { "{vs_avg:.1}%" }
+                if show_total && bucket.rows.len() > 1 {
+                    div { "data-tooltip-footer": "",
+                        span { "{total_label}" }
+                        strong { "{scene.format_value(meta.cur_total)}" }
+                    }
+                } else if let Some(vs_avg) = meta.vs_avg_pct {
+                    div { "data-tooltip-footer": "",
+                        span { "{vs_avg_label}" }
+                        strong {
+                            if vs_avg >= 0.0 { "+{vs_avg:.1}%" } else { "{vs_avg:.1}%" }
+                        }
                     }
                 }
             }

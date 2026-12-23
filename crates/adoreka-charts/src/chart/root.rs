@@ -7,17 +7,17 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use adoreka_charts_core::{
-    BrushAnchor, Candle, CategoricalSeries, ChartData, ChartKind, ChartSeries, CurveKind,
-    DEFAULT_PALETTE, DownsampleMode, HitBucket, JoinDuplicatePolicy, NumericSeries, ReferenceBand,
-    ReferenceLine, RendererMode, ScaleDomain, SceneConfig, SceneWarning, TooltipIndicator,
-    TooltipMode, ValueFormatter, XScaleKind, YScaleKind, build_chart_scene, build_chart_scene_data,
+    Candle, CategoricalSeries, ChartData, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE,
+    DownsampleMode, HitBucket, JoinDuplicatePolicy, NumericSeries, ReferenceBand, ReferenceLine,
+    RendererMode, ScaleDomain, SceneConfig, SceneWarning, TooltipIndicator, TooltipMode,
+    ValueFormatter, XScaleKind, YScaleKind, build_chart_scene, build_chart_scene_data,
     capture_brush_anchor, resolve_brush_anchor,
 };
 use dioxus::prelude::*;
 
 use crate::chart::context::{
-    ChartBrushEvent, ChartContext, ChartHoverEvent, ChartSelectEvent, ChartSyncContext,
-    HoverBucketState,
+    BrushAnchorState, ChartBrushEvent, ChartContext, ChartHoverEvent, ChartSelectEvent,
+    ChartSyncContext, HoverBucketState,
 };
 
 /// Synchronizes hover highlights across multiple sibling `chart::Root` instances.
@@ -155,7 +155,7 @@ enum BrushAction {
 fn decide_brush_action(
     cur_brush: Option<(usize, usize)>,
     last_applied: Option<(usize, usize)>,
-    has_anchor: bool,
+    anchor_state: &BrushAnchorState,
 ) -> BrushAction {
     if cur_brush != last_applied {
         return if cur_brush.is_some() {
@@ -164,7 +164,7 @@ fn decide_brush_action(
             BrushAction::ClearAnchor
         };
     }
-    if cur_brush.is_some() && !has_anchor {
+    if cur_brush.is_some() && !matches!(anchor_state, BrushAnchorState::Captured(_)) {
         BrushAction::Capture
     } else {
         BrushAction::NoOp
@@ -254,18 +254,19 @@ pub fn Root(
     let surface_id = use_signal(|| resolved_id.clone());
     let local_hidden = use_signal(BTreeSet::<String>::new);
     let hidden_sig = hidden_series.unwrap_or(local_hidden);
-    let hover_bucket = use_signal(|| None::<HoverBucketState>);
-    let hover_pointer = use_signal(|| None::<(f64, f64)>);
+    let mut hover_bucket = use_signal(|| None::<HoverBucketState>);
+    let mut hover_pointer = use_signal(|| None::<(f64, f64)>);
     let local_selected = use_signal(|| None::<usize>);
     let mut selected_sig = selected_bucket.unwrap_or(local_selected);
     let mut selected_label = use_signal(|| None::<String>);
     let mut last_applied_selected = use_signal(|| *selected_sig.peek());
     let local_brush = use_signal(|| None::<(usize, usize)>);
     let mut brush_sig = brush_range.unwrap_or(local_brush);
-    let mut brush_anchor = use_signal(|| None::<BrushAnchor>);
+    let mut brush_anchor = use_signal(|| BrushAnchorState::Unset);
     let mut last_applied_brush = use_signal(|| *brush_sig.peek());
     let mut prev_warnings = use_signal(Vec::<SceneWarning>::new);
-    let brush_preview = use_signal(|| None::<(f64, f64)>);
+    let mut brush_preview = use_signal(|| None::<(f64, f64)>);
+    let has_title = use_signal(|| false);
     let measured_width = use_signal(|| None::<f64>);
     let mut prev_kind = use_signal(|| *kind.peek());
     let sync = try_use_context::<ChartSyncContext>();
@@ -302,11 +303,7 @@ pub fn Root(
                 dyn FnMut(js_sys::Array, web_sys::ResizeObserver),
             >::new(
                 move |entries: js_sys::Array, _obs: web_sys::ResizeObserver| {
-                    if let Some(first) = entries
-                        .get(0)
-                        .dyn_into::<web_sys::ResizeObserverEntry>()
-                        .ok()
-                    {
+                    if let Ok(first) = entries.get(0).dyn_into::<web_sys::ResizeObserverEntry>() {
                         let w = first.content_rect().width();
                         if w.is_finite() && w > 60.0 {
                             let changed = mw.peek().is_none_or(|prev| (prev - w).abs() > 1.0);
@@ -414,9 +411,12 @@ pub fn Root(
 
         if *prev_kind.peek() != cur_kind {
             prev_kind.set(cur_kind);
+            hover_bucket.set(None);
+            hover_pointer.set(None);
+            brush_preview.set(None);
             if cur_brush.is_some() {
                 last_applied_brush.set(None);
-                brush_anchor.set(None);
+                brush_anchor.set(BrushAnchorState::Unset);
                 brush_sig.set(None);
                 if let Some(cb) = on_brush {
                     cb.call(ChartBrushEvent {
@@ -438,6 +438,15 @@ pub fn Root(
                 }
             }
             return;
+        }
+
+        // Clear OOB hover state after shrink/zoom so keyboard navigation never panics.
+        let cur_hb = *hover_bucket.peek();
+        if let Some(hb) = cur_hb
+            && hb.bucket_idx >= sc.hit_buckets.len()
+        {
+            hover_bucket.set(None);
+            hover_pointer.set(None);
         }
 
         let build_anchor_cfg = |range: Option<(usize, usize)>| {
@@ -468,35 +477,62 @@ pub fn Root(
         };
 
         let last_brush = *last_applied_brush.peek();
-        let has_anchor = brush_anchor.peek().is_some();
-        match decide_brush_action(cur_brush, last_brush, has_anchor) {
+        let anchor_state = brush_anchor.peek().clone();
+        match decide_brush_action(cur_brush, last_brush, &anchor_state) {
             BrushAction::ClearAnchor => {
                 last_applied_brush.set(None);
-                brush_anchor.set(None);
+                brush_anchor.set(BrushAnchorState::Unset);
             }
             BrushAction::Capture => {
                 let cfg = build_anchor_cfg(cur_brush);
-                let hidden = hidden_sig.peek();
-                let mut captured = None;
-                with_chart_data(&mut |data| {
-                    captured = capture_brush_anchor(data, &hidden, &cfg);
-                });
-                last_applied_brush.set(cur_brush);
-                brush_anchor.set(captured);
+                let (valid_range, captured) = {
+                    let hidden = hidden_sig.peek();
+                    let mut valid = None;
+                    let mut cap = None;
+                    with_chart_data(&mut |data| {
+                        valid = resolve_brush_anchor(data, &hidden, &cfg, None);
+                        if valid.is_some() {
+                            cap = capture_brush_anchor(data, &hidden, &cfg);
+                        }
+                    });
+                    (valid, cap)
+                };
+                if valid_range.is_none() {
+                    // Reject invalid/OOB/degenerate controlled brush_range immediately.
+                    last_applied_brush.set(None);
+                    brush_anchor.set(BrushAnchorState::Unset);
+                    brush_sig.set(None);
+                    if let Some(cb) = on_brush {
+                        cb.call(ChartBrushEvent {
+                            range: None,
+                            start_label: None,
+                            end_label: None,
+                        });
+                    }
+                } else {
+                    last_applied_brush.set(cur_brush);
+                    brush_anchor.set(BrushAnchorState::Captured(captured));
+                }
             }
             BrushAction::NoOp if cur_brush.is_some() => {
                 let cfg = build_anchor_cfg(cur_brush);
-                let hidden = hidden_sig.peek();
-                let anchor_snap = brush_anchor.peek().clone();
-                let mut resolved = None;
-                with_chart_data(&mut |data| {
-                    resolved = resolve_brush_anchor(data, &hidden, &cfg, anchor_snap.as_ref());
-                });
+                let anchor_opt = match &anchor_state {
+                    BrushAnchorState::Captured(a) => a.as_ref(),
+                    _ => None,
+                };
+                let resolved = {
+                    let hidden = hidden_sig.peek();
+                    let mut r = None;
+                    with_chart_data(&mut |data| {
+                        r = resolve_brush_anchor(data, &hidden, &cfg, anchor_opt);
+                    });
+                    r
+                };
                 if resolved != cur_brush {
                     last_applied_brush.set(resolved);
                     brush_sig.set(resolved);
                     if resolved.is_none() {
-                        brush_anchor.set(None);
+                        brush_anchor.set(BrushAnchorState::Unset);
                         if let Some(cb) = on_brush {
                             cb.call(ChartBrushEvent {
                                 range: None,
@@ -544,6 +580,11 @@ pub fn Root(
         series,
         numeric_series,
         categorical_series,
+        candles,
+        x_scale,
+        join_by_label,
+        join_duplicate_policy,
+        has_title,
         hidden_series: hidden_sig,
         hover_bucket,
         hover_pointer,
@@ -575,6 +616,7 @@ pub fn Root(
         figure {
             id: "{fig_id}",
             class: "{class}",
+            style: "position:relative;",
             "data-chart": "",
             "data-kind": kind.read().as_str(),
             "data-renderer": renderer_label,
@@ -614,24 +656,37 @@ mod tests {
 
     #[test]
     fn external_brush_and_selection_writes_override_old_anchors() {
+        use crate::chart::context::BrushAnchorState;
         // User previously brushed (1, 3), then caller sets brush_range = Some((4, 8)).
         assert_eq!(
-            decide_brush_action(Some((4, 8)), Some((1, 3)), true),
+            decide_brush_action(
+                Some((4, 8)),
+                Some((1, 3)),
+                &BrushAnchorState::Captured(None)
+            ),
             BrushAction::Capture
         );
         // Caller clears brush_range -> clears anchor.
         assert_eq!(
-            decide_brush_action(None, Some((1, 3)), true),
+            decide_brush_action(None, Some((1, 3)), &BrushAnchorState::Captured(None)),
             BrushAction::ClearAnchor
         );
-        // Fresh internal drag cleared anchor -> captures from sorted/joined space.
+        // Fresh internal drag set PendingCapture -> captures from sorted/joined space.
         assert_eq!(
-            decide_brush_action(Some((2, 5)), Some((2, 5)), false),
+            decide_brush_action(
+                Some((2, 5)),
+                Some((2, 5)),
+                &BrushAnchorState::PendingCapture
+            ),
             BrushAction::Capture
         );
-        // Live data tick with unchanged range & anchor -> re-resolve.
+        // Evenly-indexed NumericSeries has Captured(None): subsequent ticks MUST resolve (NoOp)!
         assert_eq!(
-            decide_brush_action(Some((2, 5)), Some((2, 5)), true),
+            decide_brush_action(
+                Some((2, 5)),
+                Some((2, 5)),
+                &BrushAnchorState::Captured(None)
+            ),
             BrushAction::NoOp
         );
 
