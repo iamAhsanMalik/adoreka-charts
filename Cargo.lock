@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "adoreka-charts"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "adoreka-charts-core",
  "dioxus",
@@ -16,7 +16,7 @@ dependencies = [
 
 [[package]]
 name = "adoreka-charts-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "criterion",
  "proptest",
@@ -2292,7 +2292,7 @@ dependencies = [
 
 [[package]]
 name = "preview"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "adoreka-charts",
  "dioxus",
