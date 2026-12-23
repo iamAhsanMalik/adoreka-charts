@@ -31,10 +31,26 @@ fn push_xml_escaped(out: &mut String, input: &str) {
     }
 }
 
+/// Escapes a CSV cell per RFC-4180 and neutralizes spreadsheet formula injection (OWASP)
+/// by prefixing a leading `'` on string cells beginning with `=`, `@`, `\t`, `\r`, or
+/// non-numeric `+`/`-` (including after leading whitespace). Pure finite numeric labels
+/// such as `"-42.5"` or `"+10"` are preserved unmodified.
 #[inline]
 fn push_csv_escaped(out: &mut String, input: &str) {
-    if input.contains([',', '"', '\n', '\r']) {
+    let trimmed = input.trim_start();
+    let first_raw = input.as_bytes().first().copied();
+    let first_trim = trimmed.as_bytes().first().copied();
+    let needs_formula_guard = matches!(first_raw, Some(b'=' | b'@' | b'\t' | b'\r'))
+        || matches!(first_trim, Some(b'=' | b'@'))
+        || (matches!(first_raw, Some(b'+' | b'-')) && input.trim().parse::<f64>().is_err())
+        || (matches!(first_trim, Some(b'+' | b'-')) && trimmed.parse::<f64>().is_err());
+
+    let needs_quote = needs_formula_guard || input.contains([',', '"', '\n', '\r']);
+    if needs_quote {
         out.push('"');
+        if needs_formula_guard {
+            out.push('\'');
+        }
         let mut last = 0;
         for (i, b) in input.bytes().enumerate() {
             if b == b'"' {
@@ -309,6 +325,10 @@ pub fn to_svg_string_with_prefix(scene: &SceneIr, id_prefix: &str) -> String {
 }
 
 /// Exports the compiled [`SceneIr`]'s data buckets into an RFC-4180 CSV string.
+///
+/// String headers and category labels are guarded against spreadsheet formula injection
+/// (OWASP CWE-1236) by prefixing `'` before leading `=`, `@`, `\t`, `\r`, or non-numeric
+/// `+`/`-` (including after leading whitespace). Numeric value cells are emitted unquoted.
 pub fn to_csv_string(scene: &SceneIr) -> String {
     let Some(first) = scene.hit_buckets.first() else {
         return String::new();
@@ -483,6 +503,7 @@ mod tests {
             y_scale: None,
             y2_scale: None,
             clip_marks: true,
+            warnings: Vec::new(),
         }
         .finalize_stats()
     }
@@ -520,5 +541,56 @@ mod tests {
             csv,
             "Category,\"Revenue, USD\",Costs\nQ1,120,80\nQ2 & Q3,240,\n"
         );
+    }
+
+    #[test]
+    fn csv_export_neutralizes_formula_injection_while_keeping_negative_numbers() {
+        let mut scene = fixture_scene();
+        scene.hit_buckets[0].rows[0].name = Arc::from("=HYPERLINK(\"http://x\")");
+        scene.hit_buckets.push(HitBucket {
+            index: 2,
+            label: "=SUM(A1:A2)".to_string(),
+            x: None,
+            y: None,
+            in_r: None,
+            out_r: None,
+            start_deg: None,
+            end_deg: None,
+            primary_value: None,
+            rows: scene.hit_buckets[0].rows.clone(),
+        });
+        for lbl in [
+            "+cmd|'/C calc'!A0",
+            "-2+3",
+            "@SUM(1)",
+            "\t=1",
+            " =2",
+            "-42.5",
+            "+10",
+        ] {
+            let idx = scene.hit_buckets.len();
+            scene.hit_buckets.push(HitBucket {
+                index: idx,
+                label: lbl.to_string(),
+                x: None,
+                y: None,
+                in_r: None,
+                out_r: None,
+                start_deg: None,
+                end_deg: None,
+                primary_value: None,
+                rows: vec![],
+            });
+        }
+        let csv = to_csv_string(&scene);
+        assert!(csv.contains("\"'=HYPERLINK(\"\"http://x\"\")\""));
+        assert!(csv.contains("\"'=SUM(A1:A2)\""));
+        assert!(csv.contains("\"'+cmd|'/C calc'!A0\""));
+        assert!(csv.contains("\"'-2+3\""));
+        assert!(csv.contains("\"'@SUM(1)\""));
+        assert!(csv.contains("\"'\t=1\""));
+        assert!(csv.contains("\"' =2\""));
+        assert!(csv.contains("\n-42.5\n"));
+        assert!(csv.contains("\n+10\n"));
     }
 }

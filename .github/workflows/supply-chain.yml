@@ -38,3 +38,34 @@ jobs:
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check advisories licenses bans sources
+
+  semver-checks:
+    name: cargo-semver-checks (adoreka-charts-core)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check for baseline release tag
+        id: tag
+        run: |
+          TAG=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+          echo "baseline=$TAG" >> "$GITHUB_OUTPUT"
+          if [ -z "$TAG" ]; then
+            echo "No v* release tag found yet — skipping baseline SemVer comparison."
+          else
+            echo "Checking SemVer compatibility against $TAG"
+          fi
+      - name: Install Rust toolchain
+        if: steps.tag.outputs.baseline != ''
+        uses: dtolnay/rust-toolchain@1.98.1
+      - name: Install cargo-semver-checks
+        if: steps.tag.outputs.baseline != ''
+        uses: taiki-e/install-action@cargo-semver-checks
+      - name: Run cargo-semver-checks
+        if: steps.tag.outputs.baseline != ''
+        run: |
+          cargo semver-checks check-release \
+            --package adoreka-charts-core \
+            --all-features \
+            --baseline-rev "${{ steps.tag.outputs.baseline }}"

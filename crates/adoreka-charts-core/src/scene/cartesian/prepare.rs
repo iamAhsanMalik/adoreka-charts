@@ -10,7 +10,8 @@ use crate::math::{lttb_downsample_by, lttb_downsample_multi};
 use super::super::layout::{build_x_scale_and_slot, compute_brush_window, resolve_continuous_x};
 use super::super::overlays::{build_y_scale, estimate_axis_pad};
 use super::super::{
-    Scale, SceneConfig, SeriesSource, VisibleSeries, YScaleKind, format_opt, resolve_downsample_cap,
+    JoinDuplicatePolicy, Scale, SceneConfig, SceneWarning, SeriesSource, VisibleSeries, YScaleKind,
+    format_opt, resolve_downsample_cap,
 };
 
 /// Shared computed geometry and scales passed into `bars::render_bars` and
@@ -119,10 +120,16 @@ pub(super) struct PreparedCartesian<'a> {
     pub ticks: Vec<f64>,
     pub y2_pair: Option<(Scale, Vec<f64>)>,
     pub source_spans: Vec<(usize, usize)>,
+    pub warnings: Vec<SceneWarning>,
 }
 
-/// Aligns multiple series by label into a dense row-major `Vec<f64>` matrix (`NaN` for missing).
-fn build_label_join(visible: &[VisibleSeries<'_>]) -> (Vec<String>, Vec<f64>, usize) {
+/// Aligns multiple series by label into a dense row-major `Vec<f64>` matrix (`NaN` for missing),
+/// resolving duplicate labels per series according to `policy` and emitting
+/// [`SceneWarning::DuplicateJoinedLabel`] diagnostics when collisions occur.
+fn build_label_join(
+    visible: &[VisibleSeries<'_>],
+    policy: JoinDuplicatePolicy,
+) -> (Vec<String>, Vec<f64>, usize, Vec<SceneWarning>) {
     let mut labels = Vec::new();
     let mut index_by_label = HashMap::<String, usize>::new();
     // Pass 1: discover unique union of labels in insertion order.
@@ -139,19 +146,69 @@ fn build_label_join(visible: &[VisibleSeries<'_>]) -> (Vec<String>, Vec<f64>, us
         }
     }
     let stride = labels.len();
-    let mut matrix = vec![f64::NAN; visible.len() * stride];
-    // Pass 2: populate flat dense matrix with zero per-lookup String cloning.
+    let total_cells = visible.len() * stride;
+    let mut matrix = vec![f64::NAN; total_cells];
+    let mut seen_counts = vec![0u32; total_cells];
+    let mut finite_counts = if matches!(policy, JoinDuplicatePolicy::Mean) {
+        vec![0u32; total_cells]
+    } else {
+        Vec::new()
+    };
+    let mut warnings = Vec::new();
+
+    // Pass 2: populate flat dense matrix with explicit duplicate-collision handling.
     for (si, s) in visible.iter().enumerate() {
         let row_offset = si * stride;
         let len = s.source.len();
         for i in 0..len {
             let lbl = s.source.label_str(i);
             if let Some(&col) = index_by_label.get(lbl.as_ref()) {
-                matrix[row_offset + col] = s.source.value_at(i);
+                let cell = row_offset + col;
+                let v = s.source.value_at(i);
+                let count = seen_counts[cell] + 1;
+                seen_counts[cell] = count;
+                if count == 1 {
+                    matrix[cell] = v;
+                    if !finite_counts.is_empty() && v.is_finite() {
+                        finite_counts[cell] = 1;
+                    }
+                } else {
+                    match policy {
+                        JoinDuplicatePolicy::Last => {
+                            matrix[cell] = v;
+                        }
+                        JoinDuplicatePolicy::First => {}
+                        JoinDuplicatePolicy::Sum | JoinDuplicatePolicy::Mean => {
+                            if v.is_finite() {
+                                if matrix[cell].is_finite() {
+                                    matrix[cell] += v;
+                                } else {
+                                    matrix[cell] = v;
+                                }
+                                if !finite_counts.is_empty() {
+                                    finite_counts[cell] += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (col, label) in labels.iter().enumerate() {
+            let cell = row_offset + col;
+            if !finite_counts.is_empty() && finite_counts[cell] > 1 {
+                matrix[cell] /= f64::from(finite_counts[cell]);
+            }
+            if seen_counts[cell] > 1 {
+                warnings.push(SceneWarning::DuplicateJoinedLabel {
+                    series_name: std::sync::Arc::clone(&s.name),
+                    label: label.clone(),
+                    occurrences: seen_counts[cell] as usize,
+                });
             }
         }
     }
-    (labels, matrix, stride)
+    (labels, matrix, stride, warnings)
 }
 
 fn compute_side_minmax(
@@ -352,11 +409,12 @@ pub(super) fn prepare_cartesian<'a>(
     let y_domain = cfg.y_domain.sanitize();
     let y2_domain = cfg.y2_domain.sanitize();
 
-    let (joined_labels, joined_matrix, joined_stride) = if cfg.join_by_label && visible.len() > 1 {
-        build_label_join(visible)
-    } else {
-        (Vec::new(), Vec::new(), 0)
-    };
+    let (joined_labels, joined_matrix, joined_stride, mut warnings) =
+        if cfg.join_by_label && visible.len() > 1 {
+            build_label_join(visible, cfg.join_duplicate_policy)
+        } else {
+            (Vec::new(), Vec::new(), 0, Vec::new())
+        };
     let raw_n = if joined_stride > 0 {
         joined_stride
     } else {
@@ -393,6 +451,9 @@ pub(super) fn prepare_cartesian<'a>(
         }
     });
     let continuous_x_kind = cont_x.kind;
+    if let Some(w_x) = cont_x.warning {
+        warnings.push(w_x);
+    }
 
     let BrushedOrder {
         order,
@@ -641,5 +702,6 @@ pub(super) fn prepare_cartesian<'a>(
         ticks,
         y2_pair,
         source_spans,
+        warnings,
     })
 }

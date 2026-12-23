@@ -401,5 +401,6 @@ pub(crate) fn build_horizontal_bar_scene(
         y_scale: None,
         y2_scale: None,
         clip_marks: y_domain.is_constrained(),
+        warnings: Vec::new(),
     }
 }

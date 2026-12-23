@@ -130,7 +130,7 @@ pub fn Legend(
                         };
                         let col = ctx.palette_color(idx);
                         let fv = scene.format_value(val);
-                        let fmt = if kind == ChartKind::RadialBar {
+                        let fmt = if kind == ChartKind::RadialBar && !fv.ends_with('%') {
                             format!("{fv}%")
                         } else {
                             fv
@@ -147,7 +147,7 @@ pub fn Legend(
                     .map(|(idx, (lbl, val))| {
                         let col = ctx.palette_color(idx);
                         let fv = scene.format_value(val);
-                        let fmt = if kind == ChartKind::RadialBar {
+                        let fmt = if kind == ChartKind::RadialBar && !fv.ends_with('%') {
                             format!("{fv}%")
                         } else {
                             fv
@@ -164,7 +164,7 @@ pub fn Legend(
                     .map(|(idx, pt)| {
                         let col = pt.color.clone().unwrap_or_else(|| ctx.palette_color(idx));
                         let fv = scene.format_value(pt.value);
-                        let fmt = if kind == ChartKind::RadialBar {
+                        let fmt = if kind == ChartKind::RadialBar && !fv.ends_with('%') {
                             format!("{fv}%")
                         } else {
                             fv

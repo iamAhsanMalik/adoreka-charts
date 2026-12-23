@@ -32,7 +32,7 @@ use std::sync::Arc;
 pub use analytics::{
     compute_peak_callout, compute_tooltip_analytics, hit_test_scene, hit_test_scene_index,
 };
-pub use config::SceneConfig;
+pub use config::{JoinDuplicatePolicy, SceneConfig};
 pub use export::{to_csv_string, to_svg_string, to_svg_string_with_prefix};
 #[cfg(any(feature = "cartesian", feature = "polar", feature = "candlestick"))]
 pub(crate) use format::format_opt;
@@ -40,7 +40,7 @@ pub use format::{ValueFormatter, format_compact_number};
 pub(crate) use ir::empty_scene;
 pub use ir::{
     ADAPTIVE_AUTO_THRESHOLD, HitBucket, HitMode, LinearGradientDef, Paint, PeakCallout, PlotBox,
-    SceneIr, SceneOp, SceneStats, TextAlign, TextKind, TooltipAnalytics, TooltipRow,
+    SceneIr, SceneOp, SceneStats, SceneWarning, TextAlign, TextKind, TooltipAnalytics, TooltipRow,
     should_use_canvas,
 };
 pub use scale::{

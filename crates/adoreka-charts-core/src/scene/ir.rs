@@ -317,6 +317,28 @@ pub enum HitMode {
     PolarRadar,
 }
 
+/// Non-fatal diagnostic emitted during scene compilation so silent fallbacks and duplicate
+/// label collisions are visible to callers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[non_exhaustive]
+pub enum SceneWarning {
+    /// Requested continuous [`crate::scene::XScaleKind`] (`Linear` or `Time`) fell back to
+    /// `Category` because at least one coordinate or label could not be parsed or was non-finite.
+    XScaleFallback {
+        requested: crate::scene::XScaleKind,
+        failed_index: usize,
+        failed_label: String,
+    },
+    /// `join_by_label` encountered duplicate labels within a single series and resolved them
+    /// according to [`crate::scene::JoinDuplicatePolicy`].
+    DuplicateJoinedLabel {
+        series_name: Arc<str>,
+        label: String,
+        occurrences: usize,
+    },
+}
+
 /// Complete compiled chart scene — computed once inside `use_memo`, queried in `O(log N)` on hover.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneIr {
@@ -340,6 +362,8 @@ pub struct SceneIr {
     pub y2_scale: Option<Scale>,
     /// When `true`, data marks are clipped to `plot_box` (enabled automatically for fixed domains).
     pub clip_marks: bool,
+    /// Non-fatal diagnostics (e.g., continuous X-scale fallback or duplicate joined labels).
+    pub warnings: Vec<SceneWarning>,
 }
 
 impl SceneIr {
@@ -497,5 +521,6 @@ pub(crate) fn empty_scene(w: f64, h: f64, hit_mode: HitMode) -> SceneIr {
         y_scale: None,
         y2_scale: None,
         clip_marks: false,
+        warnings: Vec::new(),
     }
 }

@@ -183,5 +183,6 @@ pub(crate) fn build_cartesian_scene<'a>(
         clip_marks: cfg.y_domain.sanitize().is_constrained()
             || cfg.y2_domain.sanitize().is_constrained()
             || cfg.x_domain.sanitize().is_constrained(),
+        warnings: prepared.warnings,
     }
 }

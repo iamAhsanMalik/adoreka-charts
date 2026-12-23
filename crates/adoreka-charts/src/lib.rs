@@ -60,11 +60,11 @@ pub mod prelude {
         format_number,
     };
     pub use adoreka_charts_core::scene::{
-        ADAPTIVE_AUTO_THRESHOLD, HitBucket, HitMode, LinearGradientDef, Paint, PeakCallout,
-        PlotBox, ReferenceBand, ReferenceLine, Scale, ScaleDomain, SceneConfig, SceneIr, SceneOp,
-        SceneStats, TextAlign, TextKind, TooltipAnalytics, TooltipRow, ValueFormatter, XScaleKind,
-        YScaleKind, format_compact_number, format_timestamp_ms, parse_timestamp_ms,
-        should_use_canvas, to_svg_string_with_prefix,
+        ADAPTIVE_AUTO_THRESHOLD, HitBucket, HitMode, JoinDuplicatePolicy, LinearGradientDef, Paint,
+        PeakCallout, PlotBox, ReferenceBand, ReferenceLine, Scale, ScaleDomain, SceneConfig,
+        SceneIr, SceneOp, SceneStats, SceneWarning, TextAlign, TextKind, TooltipAnalytics,
+        TooltipRow, ValueFormatter, XScaleKind, YScaleKind, format_compact_number,
+        format_timestamp_ms, parse_timestamp_ms, should_use_canvas, to_svg_string_with_prefix,
     };
     #[cfg(feature = "world-map")]
     pub use adoreka_charts_core::world_map::{

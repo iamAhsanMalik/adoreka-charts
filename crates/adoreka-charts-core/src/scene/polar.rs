@@ -140,6 +140,7 @@ pub(crate) fn build_pie_donut_scene(
         y_scale: None,
         y2_scale: None,
         clip_marks: false,
+        warnings: Vec::new(),
     }
 }
 
@@ -290,6 +291,7 @@ pub(crate) fn build_radar_scene(
         y_scale: None,
         y2_scale: None,
         clip_marks: false,
+        warnings: Vec::new(),
     }
 }
 
@@ -430,5 +432,6 @@ pub(crate) fn build_radial_bar_scene(
         y_scale: None,
         y2_scale: None,
         clip_marks: false,
+        warnings: Vec::new(),
     }
 }

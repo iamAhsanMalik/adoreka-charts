@@ -9,8 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{ChartSeries, DataPoint, YAxisSide};
 
-/// Validation error returned by columnar series constructors, mutators, and deserialization
-/// when column lengths do not match.
+/// Validation error returned by columnar series constructors, mutators, and deserialization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[non_exhaustive]
@@ -21,6 +20,11 @@ pub enum ColumnarError {
         expected: usize,
         /// Actual number of elements provided.
         found: usize,
+    },
+    /// A streaming push method did not match whether the series stores explicit `x` coordinates.
+    ModeMismatch {
+        /// `true` when the series requires `push_xy`; `false` when it requires `push_y`.
+        expected_explicit_x: bool,
     },
 }
 
@@ -33,6 +37,18 @@ impl fmt::Display for ColumnarError {
                     "column length mismatch: expected {expected}, found {found}"
                 )
             }
+            Self::ModeMismatch {
+                expected_explicit_x: true,
+            } => write!(
+                f,
+                "cannot push_y onto a series with explicit x coordinates; use push_xy"
+            ),
+            Self::ModeMismatch {
+                expected_explicit_x: false,
+            } => write!(
+                f,
+                "cannot push_xy onto an evenly indexed series without x coordinates; use push_y"
+            ),
         }
     }
 }
@@ -156,12 +172,11 @@ impl NumericSeries {
     }
 
     /// Appends a single `y` sample to an evenly indexed series.
-    /// Returns [`ColumnarError::LengthMismatch`] if this series tracks explicit `x` coordinates.
+    /// Returns [`ColumnarError::ModeMismatch`] if this series tracks explicit `x` coordinates.
     pub fn push_y(&mut self, y: f64) -> Result<(), ColumnarError> {
-        if let Some(ref xs) = self.x {
-            return Err(ColumnarError::LengthMismatch {
-                expected: self.y.len() + 1,
-                found: xs.len(),
+        if self.x.is_some() {
+            return Err(ColumnarError::ModeMismatch {
+                expected_explicit_x: true,
             });
         }
         self.y.push(y);
@@ -169,7 +184,7 @@ impl NumericSeries {
     }
 
     /// Appends a single `(x, y)` sample to a series with explicit `x` coordinates.
-    /// Returns [`ColumnarError::LengthMismatch`] if this series is evenly indexed (`x` is `None`).
+    /// Returns [`ColumnarError::ModeMismatch`] if this series is evenly indexed (`x` is `None`).
     pub fn push_xy(&mut self, x: f64, y: f64) -> Result<(), ColumnarError> {
         match &mut self.x {
             Some(xs) => {
@@ -177,9 +192,8 @@ impl NumericSeries {
                 self.y.push(y);
                 Ok(())
             }
-            None => Err(ColumnarError::LengthMismatch {
-                expected: 0,
-                found: 1,
+            None => Err(ColumnarError::ModeMismatch {
+                expected_explicit_x: false,
             }),
         }
     }
@@ -813,7 +827,19 @@ mod tests {
     #[test]
     fn streaming_rolling_window_preserves_invariants() {
         let mut s = NumericSeries::with_xy_capacity("live", 8);
-        assert!(s.push_y(1.0).is_err());
+        assert_eq!(
+            s.push_y(1.0),
+            Err(ColumnarError::ModeMismatch {
+                expected_explicit_x: true
+            })
+        );
+        let mut even = NumericSeries::with_capacity("even", 4);
+        assert_eq!(
+            even.push_xy(0.0, 1.0),
+            Err(ColumnarError::ModeMismatch {
+                expected_explicit_x: false
+            })
+        );
         s.push_xy(0.0, 10.0).unwrap();
         s.push_xy(1.0, 20.0).unwrap();
         s.push_xy(2.0, 30.0).unwrap();
