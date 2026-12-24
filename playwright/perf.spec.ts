@@ -14,6 +14,7 @@ test.describe("Browser Performance & Interaction Stress", () => {
 
     const navStart = Date.now();
     await page.goto("/");
+    await page.getByRole("button", { name: /Explore All 15 Charts/i }).click();
     await expect(page.locator("[data-chart]").first()).toBeVisible();
     const firstChartMs = Date.now() - navStart;
 
@@ -130,6 +131,7 @@ test.describe("Browser Performance & Interaction Stress", () => {
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
     await page.goto("/");
+    await page.getByRole("button", { name: /Explore All 15 Charts/i }).click();
     await expect(page.getByTestId("open-perf-lab")).toBeVisible();
     await page.getByTestId("open-perf-lab").click();
     await expect(page.getByTestId("perf-run")).toBeVisible();
@@ -236,6 +238,7 @@ test.describe("Browser Performance & Interaction Stress", () => {
 
     const start = Date.now();
     await page.goto("/");
+    await page.getByRole("button", { name: /Explore All 15 Charts/i }).click();
     await expect(page.locator("[data-chart]").first()).toBeVisible();
     const mobileRenderMs = Date.now() - start;
 

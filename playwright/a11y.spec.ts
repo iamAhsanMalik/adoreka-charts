@@ -6,6 +6,8 @@ test.describe("WCAG 2.1 AA Accessibility (Axe-core)", () => {
     page,
   }) => {
     await page.goto("/");
+    await expect(page.locator(".kit-landing-hero")).toBeVisible();
+    await page.getByRole("button", { name: /Explore All 15 Charts/i }).click();
     await expect(page.locator("[data-chart]").first()).toBeVisible();
     await expect(page.locator("[data-world-map]")).toBeVisible();
 
@@ -51,7 +53,12 @@ test.describe("WCAG 2.1 AA Accessibility (Axe-core)", () => {
 
     // Also audit Light theme contrast and interactive semantics
     await page.getByTestId("toggle-theme").click();
-    await page.waitForTimeout(100);
+    await expect(page.locator(".dx-app-shell")).toHaveAttribute("data-theme", "light");
+    // Wait for 140ms dx-docs-kit theme color transitions to settle before Axe samples contrast
+    await page.evaluate(() =>
+      Promise.all(document.getAnimations().map((anim) => anim.finished.catch(() => {})))
+    );
+    await page.waitForTimeout(200);
     const lightResults = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
       .analyze();

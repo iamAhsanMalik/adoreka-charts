@@ -5,6 +5,7 @@ test.describe("Click-to-Highlight, WorldMap Callouts & Scales/Export Lab", () =>
     page,
   }) => {
     await page.goto("/");
+    await page.getByRole("button", { name: /Explore All 15 Charts/i }).click();
     const chart = page.locator('[data-chart][data-kind="stacked-area"]').first();
     const canvas = chart.locator("[data-chart-canvas]");
     await canvas.scrollIntoViewIfNeeded();
@@ -44,6 +45,7 @@ test.describe("Click-to-Highlight, WorldMap Callouts & Scales/Export Lab", () =>
     page,
   }) => {
     await page.goto("/");
+    await page.getByRole("button", { name: /Explore All 15 Charts/i }).click();
     const map = page.locator("[data-world-map]").first();
     const brazil = map.locator('path[data-country="Brazil"]').first();
     await expect(brazil).toBeVisible();
@@ -66,6 +68,7 @@ test.describe("Click-to-Highlight, WorldMap Callouts & Scales/Export Lab", () =>
     });
 
     await page.goto("/");
+    await page.getByRole("button", { name: /Explore All 15 Charts/i }).click();
     await page.getByTestId("open-enterprise-lab").click();
 
     await expect(page.getByTestId("enterprise-toggle-log")).toBeVisible();
