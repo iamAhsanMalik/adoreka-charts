@@ -140,7 +140,7 @@ jobs:
         if: steps.playwright-cache.outputs.cache-hit == 'true'
         working-directory: ./playwright
         run: npx playwright install-deps
-      - name: Run Playwright E2E + Axe A11y + Perf Tests
+      - name: Run Playwright E2E + Axe A11y + Smoke Guardrails
         env:
           PLAYWRIGHT_STATIC_DIR: ${{ github.workspace }}/dist-preview
         run: cd ./playwright && npx playwright test --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }}

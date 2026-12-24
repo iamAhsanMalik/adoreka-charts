@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test.describe("Browser Performance & Interaction Stress", () => {
+test.describe("Browser Smoke & Regression Guardrails", () => {
   test("verifies hover overlay isolation, rAF frame times, and DOM complexity on desktop", async ({
     page,
     browserName,

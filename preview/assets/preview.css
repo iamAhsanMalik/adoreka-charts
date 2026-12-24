@@ -161,6 +161,18 @@ html[data-theme="light"] .dx-app-shell {
   outline-offset: -2px;
 }
 
+[data-chart-canvas]:focus:not(:focus-visible),
+[data-world-map-canvas]:focus:not(:focus-visible) {
+  outline: none;
+}
+
+[data-chart-tooltip],
+[data-world-map-tooltip],
+[data-world-map-callout],
+[data-chart-canvas] text {
+  letter-spacing: normal;
+}
+
 .btn[aria-pressed="true"],
 .btn[aria-selected="true"],
 .btn--primary {

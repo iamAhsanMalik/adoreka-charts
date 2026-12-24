@@ -619,8 +619,12 @@
   cursor: pointer;
 }
 
-.wm-context-menu button[role="menuitem"]:hover,
+.wm-context-menu button[role="menuitem"]:hover {
+  background: rgba(99, 102, 241, 0.22);
+}
+
 .wm-context-menu button[role="menuitem"]:focus-visible {
   background: rgba(99, 102, 241, 0.22);
-  outline: none;
+  outline: 2px solid var(--dx-accent-text, #818cf8);
+  outline-offset: -2px;
 }
