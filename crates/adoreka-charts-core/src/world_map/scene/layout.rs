@@ -18,7 +18,8 @@ pub fn layout_callouts(
     if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
         return Vec::new();
     }
-    let box_w = (w * 0.16).clamp(112.0, 148.0).min((w - 16.0).max(40.0));
+    let base_box_w = (w * 0.16).clamp(112.0, 148.0).min((w - 16.0).max(40.0));
+    let max_box_w = (w * 0.28).max(base_box_w).min((w - 16.0).max(40.0));
     let mut left_side = Vec::new();
     let mut right_side = Vec::new();
 
@@ -27,6 +28,16 @@ pub fn layout_callouts(
         if !p.visible {
             continue;
         }
+        let title_chars = item.name.chars().count() + item.code.chars().count() + 3;
+        let primary_chars = item.primary_metric.chars().count();
+        let secondary_chars = item
+            .secondary_metric
+            .as_ref()
+            .map_or(0, |s| s.chars().count());
+        let needed_w = (title_chars as f64 * 6.4 + 26.0)
+            .max(primary_chars as f64 * 6.2 + 20.0)
+            .max(secondary_chars as f64 * 5.8 + 20.0);
+        let box_w = needed_w.clamp(base_box_w, max_box_w);
         let box_h = if item.secondary_metric.is_some() {
             42.0
         } else {
@@ -72,7 +83,7 @@ pub fn layout_callouts(
 
     let relax = |side: &mut Vec<PlacedCallout>| {
         side.sort_by(|a, b| a.by.total_cmp(&b.by));
-        let gap = 6.0;
+        let gap = 10.0;
         for i in 1..side.len() {
             let min_by = side[i - 1].by + (side[i - 1].box_h + side[i].box_h) * 0.5 + gap;
             if side[i].by < min_by {

@@ -37,7 +37,10 @@ fn parse_ascii_digits(bytes: &[u8]) -> Option<u32> {
 /// Computes clean UTC timestamp ticks in milliseconds covering `[min_ms, max_ms]`.
 /// Supports sub-second spans down to `1 ms` and multi-decade/century spans up to `100 years`.
 pub fn time_ticks(min_ms: f64, max_ms: f64, target_count: usize) -> Vec<f64> {
-    if !min_ms.is_finite() || !max_ms.is_finite() || max_ms <= min_ms {
+    if !min_ms.is_finite() || !max_ms.is_finite() {
+        return Vec::new();
+    }
+    if max_ms <= min_ms {
         return vec![min_ms];
     }
     const YEAR_MS: f64 = 31_536_000_000.0;
@@ -291,9 +294,15 @@ pub fn parse_timestamp_ms(label: &str) -> Option<f64> {
 /// Formats a UTC Unix timestamp in milliseconds concisely based on the visible time span.
 /// Pure-Rust civil calendar conversion (zero external dependencies).
 pub fn format_timestamp_ms(ms: f64, span_ms: f64) -> String {
-    if !ms.is_finite() {
+    // Guard non-finite timestamps and extreme finite magnitudes outside proleptic calendar bounds.
+    if !ms.is_finite() || ms.abs() > 8.64e15 {
         return "—".to_string();
     }
+    let span_ms = if span_ms.is_finite() {
+        span_ms.max(0.0)
+    } else {
+        86_400_000.0 * 365.0
+    };
     let mut total_secs = (ms / 1000.0).floor() as i64;
     let mut ms_part = ms.rem_euclid(1000.0).floor() as i64;
     if ms_part >= 1000 {

@@ -353,36 +353,5 @@ pub fn project_polyline_path(
     width: f64,
     height: f64,
 ) -> String {
-    if pts.len() < 2 || !camera_valid(cam, width, height) {
-        return String::new();
-    }
-    let zoom = if cam.zoom.is_finite() {
-        cam.zoom.clamp(0.5, 12.0)
-    } else {
-        1.0
-    };
-    let jump_limit = match projection {
-        MapProjection::Flat => (width / 360.0).min(height / 180.0) * zoom * 180.0,
-        MapProjection::Globe => width.min(height) * 0.44 * zoom * 1.5,
-    };
-    let mut d = String::with_capacity(pts.len() * 14);
-    let mut started = false;
-    let mut prev: Option<ProjectedPoint> = None;
-    for &(lon, lat) in pts {
-        let p = project_point(lon, lat, projection, cam, width, height);
-        if !p.visible {
-            started = false;
-            prev = None;
-            continue;
-        }
-        let jump = prev.is_some_and(|pr| (p.x - pr.x).abs() > jump_limit);
-        if !started || jump {
-            push_cmd_1(&mut d, b'M', p.x, p.y);
-            started = true;
-        } else {
-            push_cmd_1(&mut d, b'L', p.x, p.y);
-        }
-        prev = Some(p);
-    }
-    d
+    ProjectionFrame::new(projection, cam, width, height).project_polyline(pts)
 }

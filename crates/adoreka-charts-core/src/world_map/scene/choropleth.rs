@@ -22,16 +22,18 @@ pub(super) fn compute_choropleth_scale(
     let min_pos = pos_vals[0];
     let max_pos = pos_vals[pos_vals.len() - 1];
 
+    let uniform = (max_pos - min_pos).abs() <= f64::EPSILON * max_pos * 16.0;
+
     match scale {
         ChoroplethScale::Linear => {
-            if max_pos > 1e-9 {
+            if max_pos > 0.0 {
                 for (slot, val_opt) in intensities.iter_mut().zip(country_val_by_idx.iter()) {
                     if let Some(v) = val_opt.filter(|v| v.is_finite() && *v > 0.0) {
                         *slot = (v / max_pos).clamp(0.12, 1.0);
                     }
                 }
             }
-            let breaks = if (max_pos - min_pos).abs() <= 1e-9 {
+            let breaks = if uniform {
                 vec![max_pos]
             } else {
                 (0..5)
@@ -41,7 +43,6 @@ pub(super) fn compute_choropleth_scale(
             (intensities, breaks)
         }
         ChoroplethScale::Log => {
-            let uniform = (max_pos - min_pos).abs() <= 1e-12;
             let lo = min_pos.ln();
             let hi = max_pos.ln();
             let span = hi - lo;
@@ -67,7 +68,6 @@ pub(super) fn compute_choropleth_scale(
         }
         ChoroplethScale::Quantile => {
             let n = pos_vals.len();
-            let uniform = (max_pos - min_pos).abs() <= 1e-12;
             for (slot, val_opt) in intensities.iter_mut().zip(country_val_by_idx.iter()) {
                 if let Some(v) = val_opt.filter(|v| v.is_finite() && *v > 0.0) {
                     if uniform || n <= 1 {
