@@ -35,10 +35,18 @@
 }
 
 [data-theme="light"],
-.dx-app-shell[data-theme="light"] {
+.dx-app-shell[data-theme="light"],
+html[data-theme="light"] .dx-app-shell {
+  --dx-bg: #f8fafc;
+  --dx-surface: #ffffff;
+  --dx-surface-2: #f1f5f9;
+  --dx-border: #cbd5e1;
+  --dx-border-subtle: #e2e8f0;
+  --dx-fg: #0f172a;
+  --dx-muted: #475569;
   --dx-delta-up: #15803d;
   --dx-delta-down: #b91c1c;
-  --dx-chart-surface: var(--kit-surface-1, #ffffff);
+  --dx-chart-surface: #ffffff;
   --dx-chart-grid: #0f172a;
   --dx-chart-grid-strong: #0f172a;
   --dx-chart-candle-up: #16a34a;
@@ -47,7 +55,7 @@
   --dx-map-land: #cbd5e1;
   --dx-map-land-stroke: #64748b;
   --dx-map-border: #94a3b8;
-  --dx-tooltip-bg: var(--kit-bg, #ffffff);
+  --dx-tooltip-bg: #ffffff;
   --dx-tooltip-name: #334155;
   --dx-rank-bg: #e2e8f0;
   --dx-rank-fg: #1e293b;
