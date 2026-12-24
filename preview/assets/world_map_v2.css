@@ -195,3 +195,117 @@
   border-radius: 3px;
   border: 1px solid rgba(148, 163, 184, 0.35);
 }
+
+/* WorldMap v4 demo toolbars, choropleth scale band, status chips & consumer context menu */
+.wm-demo-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wm-demo-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.wm-demo-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wm-demo-hint {
+  font-size: 0.74rem;
+  color: var(--dx-muted, #a1a1aa);
+}
+
+.wm-demo-readout {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--dx-fg, #fafafa);
+  background: var(--dx-surface-2, #18181b);
+  border: 1px solid var(--dx-border, #3f3f46);
+  border-radius: 6px;
+  padding: 3px 8px;
+}
+
+.wm-status-chip {
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--dx-border, #3f3f46);
+}
+.wm-status-healthy { color: #22c55e; }
+.wm-status-degraded { color: #f59e0b; }
+.wm-status-outage { color: #ef4444; }
+
+.wm-linked-chart {
+  margin-top: 4px;
+  padding: 12px;
+  border: 1px solid var(--dx-border, #27272a);
+  border-radius: 10px;
+  background: var(--dx-surface, #101013);
+}
+
+[data-map-legend-scale-label] {
+  font-weight: 600;
+  color: var(--dx-fg, #fafafa);
+}
+
+.wm-context-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 59;
+  background: transparent;
+}
+
+.wm-context-menu {
+  width: 204px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.96);
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(10px);
+}
+
+[data-theme="light"] .wm-context-menu {
+  background: rgba(255, 255, 255, 0.97);
+  color: #0f172a;
+  border-color: rgba(15, 23, 42, 0.16);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
+}
+
+.wm-context-header {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 4px 8px 6px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+  margin-bottom: 4px;
+  opacity: 0.85;
+}
+
+.wm-context-menu button[role="menuitem"] {
+  appearance: none;
+  text-align: left;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 0.76rem;
+  cursor: pointer;
+}
+
+.wm-context-menu button[role="menuitem"]:hover,
+.wm-context-menu button[role="menuitem"]:focus-visible {
+  background: rgba(99, 102, 241, 0.22);
+  outline: none;
+}

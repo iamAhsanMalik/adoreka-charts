@@ -7,6 +7,7 @@ mod enterprise_lab;
 mod landing;
 mod perf_lab;
 mod showcase;
+mod world_map_demos;
 
 use dioxus::prelude::*;
 use dx_docs_kit::prelude::{
