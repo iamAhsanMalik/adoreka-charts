@@ -305,142 +305,166 @@ pub fn PerfLabView() -> Element {
 
             section { id: "perf-controls", class: "dx-doc-section",
                 h2 { class: "dx-h2", "Heavy Stress Test Controls" }
-                div { class: "toolbar",
-                    span { class: "doc-pill", "Dataset:" }
-                    for &n in &[1_000usize, 10_000, 100_000, 1_000_000, 2_000_000, 5_000_000] {
-                        button {
-                            key: "pts-{n}",
-                            r#type: "button",
-                            class: "btn",
-                            "data-testid": "perf-size-{n}",
-                            "aria-pressed": if pts_val == n { "true" } else { "false" },
-                            onclick: move |_| point_count.set(n),
-                            if n >= 1_000_000 { "{n / 1_000_000}M" } else { "{n / 1_000}K" }
+                div { class: "perf-controls-panel",
+                    div { class: "perf-controls-grid",
+                        div { class: "perf-control-group",
+                            span { class: "perf-control-label", "Dataset" }
+                            div { class: "perf-control-options",
+                                for &n in &[1_000usize, 10_000, 100_000, 1_000_000, 2_000_000, 5_000_000] {
+                                    button {
+                                        key: "pts-{n}",
+                                        r#type: "button",
+                                        class: "btn",
+                                        "data-testid": "perf-size-{n}",
+                                        "aria-pressed": if pts_val == n { "true" } else { "false" },
+                                        onclick: move |_| point_count.set(n),
+                                        if n >= 1_000_000 { "{n / 1_000_000}M" } else { "{n / 1_000}K" }
+                                    }
+                                }
+                            }
+                        }
+
+                        div { class: "perf-control-group",
+                            span { class: "perf-control-label", "Renderer" }
+                            div { class: "perf-control-options",
+                                for &(label, test_id, mode) in &[
+                                    ("Auto (≥1.5K)", "perf-renderer-auto", RendererMode::Auto),
+                                    ("SVG", "perf-renderer-svg", RendererMode::Svg),
+                                    ("Canvas2D", "perf-renderer-canvas", RendererMode::Canvas),
+                                ] {
+                                    button {
+                                        key: "rnd-{test_id}",
+                                        r#type: "button",
+                                        class: "btn",
+                                        "data-testid": "{test_id}",
+                                        "aria-pressed": if rmode_val == mode { "true" } else { "false" },
+                                        onclick: move |_| renderer_mode.set(mode),
+                                        "{label}"
+                                    }
+                                }
+                            }
+                        }
+
+                        div { class: "perf-control-group",
+                            span { class: "perf-control-label", "LTTB Cap" }
+                            div { class: "perf-control-options",
+                                for &(label, cap) in &[("200", Some(200usize)), ("500", Some(500)), ("1K", Some(1_000)), ("Off", None)] {
+                                    button {
+                                        key: "cap-{label}",
+                                        r#type: "button",
+                                        class: "btn",
+                                        "aria-pressed": if cap_val == cap { "true" } else { "false" },
+                                        onclick: move |_| lttb_cap.set(cap),
+                                        "{label}"
+                                    }
+                                }
+                            }
+                        }
+
+                        div { class: "perf-control-group",
+                            span { class: "perf-control-label", "Chart" }
+                            div { class: "perf-control-options",
+                                for &(label, k) in &[
+                                    ("Area", ChartKind::Area),
+                                    ("Line", ChartKind::Line),
+                                    ("StackedArea", ChartKind::StackedArea),
+                                    ("Bar", ChartKind::Bar),
+                                    ("Scatter", ChartKind::Scatter),
+                                    ("Sparkline", ChartKind::Sparkline),
+                                ] {
+                                    button {
+                                        key: "kind-{label}",
+                                        r#type: "button",
+                                        class: "btn",
+                                        "aria-pressed": if kind_val == k { "true" } else { "false" },
+                                        onclick: move |_| chart_kind.set(k),
+                                        "{label}"
+                                    }
+                                }
+                            }
+                        }
+
+                        div { class: "perf-control-group",
+                            span { class: "perf-control-label", "Series" }
+                            div { class: "perf-control-options",
+                                for &sc in &[1usize, 2, 4] {
+                                    button {
+                                        key: "sc-{sc}",
+                                        r#type: "button",
+                                        class: "btn",
+                                        "aria-pressed": if sc_val == sc { "true" } else { "false" },
+                                        onclick: move |_| series_count.set(sc),
+                                        "{sc}"
+                                    }
+                                }
+                            }
+                        }
+
+                        div { class: "perf-control-group",
+                            span { class: "perf-control-label", "Charts" }
+                            div { class: "perf-control-options",
+                                for &cc in &[1usize, 4, 10] {
+                                    button {
+                                        key: "cc-{cc}",
+                                        r#type: "button",
+                                        class: "btn",
+                                        "data-testid": "perf-charts-{cc}",
+                                        "aria-pressed": if cc_val == cc { "true" } else { "false" },
+                                        onclick: move |_| chart_count.set(cc),
+                                        "{cc}"
+                                    }
+                                }
+                            }
                         }
                     }
 
-                    span { class: "doc-pill", "Renderer:" }
-                    for &(label, test_id, mode) in &[
-                        ("Auto (≥1.5K)", "perf-renderer-auto", RendererMode::Auto),
-                        ("SVG", "perf-renderer-svg", RendererMode::Svg),
-                        ("Canvas2D", "perf-renderer-canvas", RendererMode::Canvas),
-                    ] {
+                    div { class: "perf-actions-bar",
                         button {
-                            key: "rnd-{test_id}",
+                            r#type: "button",
+                            class: "btn btn--primary",
+                            "data-testid": "perf-run",
+                            onclick: move |_| run_benchmark(),
+                            "Run Benchmark"
+                        }
+                        button {
                             r#type: "button",
                             class: "btn",
-                            "data-testid": "{test_id}",
-                            "aria-pressed": if rmode_val == mode { "true" } else { "false" },
-                            onclick: move |_| renderer_mode.set(mode),
-                            "{label}"
+                            "data-testid": "perf-stream",
+                            "aria-pressed": if is_streaming { "true" } else { "false" },
+                            onclick: move |_| {
+                                let next = !*streaming.read();
+                                streaming.set(next);
+                            },
+                            if is_streaming { "Stop Live Stream ({ticks})" } else { "Start Live Stream" }
                         }
-                    }
-
-                    span { class: "doc-pill", "LTTB Cap:" }
-                    for &(label, cap) in &[("200", Some(200usize)), ("500", Some(500)), ("1K", Some(1_000)), ("Off", None)] {
                         button {
-                            key: "cap-{label}",
                             r#type: "button",
                             class: "btn",
-                            "aria-pressed": if cap_val == cap { "true" } else { "false" },
-                            onclick: move |_| lttb_cap.set(cap),
-                            "{label}"
+                            "data-testid": "perf-remount",
+                            onclick: move |_| {
+                                let next = *remount_tick.read() + 1;
+                                remount_tick.set(next);
+                            },
+                            "Remount Charts ({tick_key})"
                         }
-                    }
-                }
-
-                div { class: "toolbar",
-                    span { class: "doc-pill", "Chart:" }
-                    for &(label, k) in &[
-                        ("Area", ChartKind::Area),
-                        ("Line", ChartKind::Line),
-                        ("StackedArea", ChartKind::StackedArea),
-                        ("Bar", ChartKind::Bar),
-                        ("Scatter", ChartKind::Scatter),
-                        ("Sparkline", ChartKind::Sparkline),
-                    ] {
                         button {
-                            key: "kind-{label}",
                             r#type: "button",
                             class: "btn",
-                            "aria-pressed": if kind_val == k { "true" } else { "false" },
-                            onclick: move |_| chart_kind.set(k),
-                            "{label}"
+                            "data-testid": "perf-reset",
+                            onclick: move |_| {
+                                streaming.set(false);
+                                stream_ticks.set(0);
+                                runs.write().clear();
+                                point_count.set(1_000);
+                                lttb_cap.set(Some(200));
+                                chart_kind.set(ChartKind::Area);
+                                renderer_mode.set(RendererMode::Auto);
+                                series_count.set(2);
+                                chart_count.set(1);
+                                active_series.set(generate_numeric_series(1_000, 2, 0.0));
+                            },
+                            "Reset"
                         }
-                    }
-
-                    span { class: "doc-pill", "Series:" }
-                    for &sc in &[1usize, 2, 4] {
-                        button {
-                            key: "sc-{sc}",
-                            r#type: "button",
-                            class: "btn",
-                            "aria-pressed": if sc_val == sc { "true" } else { "false" },
-                            onclick: move |_| series_count.set(sc),
-                            "{sc}"
-                        }
-                    }
-
-                    span { class: "doc-pill", "Charts:" }
-                    for &cc in &[1usize, 4, 10] {
-                        button {
-                            key: "cc-{cc}",
-                            r#type: "button",
-                            class: "btn",
-                            "data-testid": "perf-charts-{cc}",
-                            "aria-pressed": if cc_val == cc { "true" } else { "false" },
-                            onclick: move |_| chart_count.set(cc),
-                            "{cc}"
-                        }
-                    }
-                }
-
-                div { class: "toolbar",
-                    button {
-                        r#type: "button",
-                        class: "btn btn--primary",
-                        "data-testid": "perf-run",
-                        onclick: move |_| run_benchmark(),
-                        "Run Benchmark"
-                    }
-                    button {
-                        r#type: "button",
-                        class: "btn",
-                        "data-testid": "perf-stream",
-                        "aria-pressed": if is_streaming { "true" } else { "false" },
-                        onclick: move |_| {
-                            let next = !*streaming.read();
-                            streaming.set(next);
-                        },
-                        if is_streaming { "Stop Live Stream ({ticks})" } else { "Start Live Stream" }
-                    }
-                    button {
-                        r#type: "button",
-                        class: "btn",
-                        "data-testid": "perf-remount",
-                        onclick: move |_| {
-                            let next = *remount_tick.read() + 1;
-                            remount_tick.set(next);
-                        },
-                        "Remount Charts ({tick_key})"
-                    }
-                    button {
-                        r#type: "button",
-                        class: "btn",
-                        "data-testid": "perf-reset",
-                        onclick: move |_| {
-                            streaming.set(false);
-                            stream_ticks.set(0);
-                            runs.write().clear();
-                            point_count.set(1_000);
-                            lttb_cap.set(Some(200));
-                            chart_kind.set(ChartKind::Area);
-                            renderer_mode.set(RendererMode::Auto);
-                            series_count.set(2);
-                            chart_count.set(1);
-                            active_series.set(generate_numeric_series(1_000, 2, 0.0));
-                        },
-                        "Reset"
                     }
                 }
 

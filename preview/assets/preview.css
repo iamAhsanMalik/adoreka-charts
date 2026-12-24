@@ -70,10 +70,68 @@ html[data-theme="light"] .dx-app-shell {
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+  margin-bottom: 12px;
+}
+
+.toolbar:last-child {
+  margin-bottom: 0;
+}
+
+.perf-controls-panel {
+  background: var(--dx-surface);
+  border: 1px solid var(--dx-border-subtle);
+  border-radius: 12px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.perf-controls-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 22px;
+  align-items: flex-start;
+}
+
+.perf-control-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.perf-control-label {
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--dx-muted);
+  line-height: 1.2;
+}
+
+.perf-control-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.perf-actions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding-top: 12px;
+  border-top: 1px solid var(--dx-border-subtle);
 }
 
 .btn {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   border: 1px solid var(--dx-border);
   background: var(--dx-surface-2);
   color: var(--dx-fg);
@@ -81,7 +139,10 @@ html[data-theme="light"] .dx-app-shell {
   padding: 6px 12px;
   font-size: 0.8125rem;
   font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
   cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
 }
 
 .btn:hover {
