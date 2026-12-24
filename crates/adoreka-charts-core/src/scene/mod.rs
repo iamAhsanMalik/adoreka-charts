@@ -249,7 +249,8 @@ pub fn build_chart_scene_data(
         }
         #[cfg(feature = "candlestick")]
         {
-            return candlestick::build_candlestick_scene(candles, w, h, cfg).finalize_stats();
+            return candlestick::build_candlestick_scene(candles, &[], hidden_series, w, h, cfg)
+                .finalize_stats();
         }
         #[cfg(not(feature = "candlestick"))]
         {
@@ -478,7 +479,26 @@ pub fn build_chart_scene(
     cfg: &SceneConfig,
 ) -> SceneIr {
     if cfg.kind == ChartKind::Candlestick {
-        build_chart_scene_data(ChartData::Candles(candles), hidden_series, cfg)
+        let w = if cfg.width.is_finite() {
+            cfg.width.max(120.0)
+        } else {
+            560.0
+        };
+        let h = if cfg.height.is_finite() {
+            cfg.height.max(60.0)
+        } else {
+            240.0
+        };
+        #[cfg(feature = "candlestick")]
+        {
+            candlestick::build_candlestick_scene(candles, series, hidden_series, w, h, cfg)
+                .finalize_stats()
+        }
+        #[cfg(not(feature = "candlestick"))]
+        {
+            let _ = (candles, series, hidden_series);
+            empty_scene(w, h, HitMode::CartesianX).finalize_stats()
+        }
     } else {
         build_chart_scene_data(ChartData::Series(series), hidden_series, cfg)
     }
