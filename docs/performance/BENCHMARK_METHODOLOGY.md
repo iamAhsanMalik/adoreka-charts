@@ -1,8 +1,8 @@
-# Dioxus Charts — Benchmark Methodology
+# Adoreka Charts — Benchmark Methodology
 
 ## 1. Rust Core Benchmarks (Criterion)
 
-Location: `crates/adoreka-charts/benches/chart_benchmarks.rs`
+Location: `crates/adoreka-charts-core/benches/chart_benchmarks.rs`
 
 ### Execution Command
 ```bash

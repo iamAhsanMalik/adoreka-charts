@@ -1,3 +1,11 @@
+/* Cross-platform color country flags on Windows/Linux/macOS (zero crate/WASM bloat) */
+@font-face {
+  font-family: "Twemoji Country Flags";
+  unicode-range: U+1F1E6-1F1FF, U+1F3F4, U+E0062-E007F;
+  src: url("https://cdn.jsdelivr.net/npm/country-flag-emoji-polyfill@0.1/dist/TwemojiCountryFlags.woff2") format("woff2");
+  font-display: swap;
+}
+
 /* Fix cramped API reference table columns across dx-docs-kit without causing mobile overflow */
 .kit-table-scroll {
   width: 100%;
@@ -78,9 +86,25 @@
 }
 
 [data-card-flag] {
-  font-size: 1.35rem;
+  font-family: "Twemoji Country Flags", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+  font-size: 1.25rem;
   line-height: 1;
+  min-width: 34px;
+  height: 28px;
+  padding: 0 5px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, currentColor 8%, transparent);
   flex-shrink: 0;
+}
+
+[data-world-map-tooltip],
+[data-world-map-callout],
+.wm-search-flag,
+.wm-compare-chip {
+  font-family: "Twemoji Country Flags", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", var(--kit-font-sans, system-ui, sans-serif);
 }
 
 [data-card-name] {

@@ -88,10 +88,10 @@ const QUICKSTART_TABS: &[CodeTab] = &[
         label: "Cargo.toml",
         code: r#"[dependencies]
 dioxus = { version = "=0.8.0-alpha.4", features = ["web"] }
-adoreka-charts = { version = "0.1.1", features = ["full"] }
+adoreka-charts = { version = "0.1.0", features = ["full"] }
 
 # Or use the zero-UI pure-Rust charting engine directly:
-# adoreka-charts-core = { version = "0.1.1", features = ["full"] }"#,
+# adoreka-charts-core = { version = "0.1.0", features = ["full"] }"#,
     },
     CodeTab {
         label: "chart.rs",

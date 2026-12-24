@@ -596,3 +596,8 @@ html[data-theme="light"] .dx-app-shell {
     box-shadow: none;
   }
 }
+
+/* Hide duplicate top horizontal ON THIS PAGE bar (right rail + mobile TOC already cover it) */
+.kit-topic-bar {
+  display: none !important;
+}

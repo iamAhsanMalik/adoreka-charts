@@ -55,12 +55,16 @@ Add `adoreka-charts` (or the pure-Rust `adoreka-charts-core` engine) to your `Ca
 ```toml
 [dependencies]
 dioxus = { version = "=0.8.0-alpha.4", features = ["web"] }
-adoreka-charts = { version = "0.1.1", features = ["full"] }
+adoreka-charts = { version = "0.1.0", features = ["full"] }
 # Or use the zero-UI pure-Rust engine directly:
-# adoreka-charts-core = { version = "0.1.1", features = ["full"] }
+# adoreka-charts-core = { version = "0.1.0", features = ["full"] }
 ```
 
 If you are developing against an unreleased Dioxus 0.8 git revision, see the `[patch.crates-io]` block in this repository's root [`Cargo.toml`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/Cargo.toml).
+
+> **Dioxus 0.8 Pre-Release Notice:** `adoreka-charts` currently targets `dioxus = "=0.8.0-alpha.4"` (prerelease) and will track Dioxus `0.8` stable as soon as it ships.
+>
+> **Relationship to `dioxus-ui`:** `dioxus-ui` provides general-purpose UI primitives, while `adoreka-charts` (`adoreka-charts-core` + `adoreka-charts`) is a dedicated, framework-independent visualization engine for large datasets, advanced scales, SVG/PNG/CSV export, and 177-country geospatial `WorldMap` dashboards.
 
 ## Quick Start
 

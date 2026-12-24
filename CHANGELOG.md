@@ -1,9 +1,9 @@
 # Changelog
 
-All notable changes to `dioxus-charts` (`adoreka-charts-core` + `adoreka-charts`) are documented here.
+All notable changes to `adoreka-charts` (`adoreka-charts-core` + `adoreka-charts`) are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.1.0] - 2026-12-25
 
 ### Added
 - **Real-world `world_map::*` dashboard capabilities (`adoreka-charts-core` + `adoreka-charts`):**
@@ -17,7 +17,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
   - Added 4 interactive `WorldMap` dashboard demos (SaaS ARR Choropleth + linked Bar chart, Global Edge Status markers, Weighted/Animated Supply Chain routes, and Regional Focus + progressive labels + consumer context menu) in both `OverviewShowcase` (via Playwright-safe scenario tabs) and `WorldMapDocView`.
   - Surfaced previously under-demonstrated chart capabilities: multi-series grouped `Bar`, `CurveKind::Step` / `f64::NAN` gap splitting / empty-data resilience, `TooltipIndicator` cycling, `Candlestick` with `brush_enabled: true`, full/semi `RadialBar` toggle, and interactive variant switching across all 15 `ChartKind`s on category doc pages.
 
-## [0.1.1] - 2026-12-23
 
 ### Fixed
 - **LTTB outage & spike fidelity (`adoreka-charts-core`):**
@@ -42,9 +41,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
   - Fixed `world_map::Root` `RafGuard` auto-rotate deadlock on click/fast drag; replaced `pointer_over_overlay` bool with active overlay key; filtered `CountryCard` ocean fallback to `country.is_none()`; snapshotted `scene`/`camera` before `onclick async` await and preserved clicked `(lon, lat)`; refreshed `svg_rect` on passive scroll.
 - **CI & supply chain:** Extended `cargo-semver-checks` to both `adoreka-charts-core` and `adoreka-charts`, added `wasm32` Clippy + MSRV `1.96.1` + missing feature-matrix checks, tightened `deny.toml` (`wildcards`/`unknown-registry`/`unknown-git` = `"deny"`), and kept `v0.1.0` immutable.
 
-## [0.1.0] - 2026-12-23
-
-### Added
 - **0.1.0 Quality Lock — Diagnostics, Security, Live State & SemVer Gate:**
   - **Sorted/joined-space `BrushAnchor` & external controlled-state precedence:** Replaced raw input-order `brush_labels` with `capture_brush_anchor` / `resolve_brush_anchor` (`BrushAnchor::{ContinuousX, Labels}`) evaluated in the exact sorted/joined space of `SceneIr` (fixing unsorted newest-first `Time` zoom resets, `join_by_label` mismatches, truncated aggregated candlestick end labels, and full raw label cloning on every live update). Tracked `last_applied_brush` / `last_applied_selected` so external controlled writes override saved anchors instead of snapping back. Added `ChartContext::warnings()` and `chart::Root::on_warnings`.
   - **Time parsing & LTTB outage fidelity:** `parse_timestamp_ms` now parses `"YYYY"`, `"YYYY-MM"`, and compact `"YYYYMMDD"` before numeric Unix ms (restricted to `|ms| >= 1e11`), stopping years/compact dates from collapsing to 1970. `lttb_downsample_by` and `lttb_downsample_multi` now preserve short `NaN` outages so monitoring lines visibly break instead of connecting straight across gaps.
