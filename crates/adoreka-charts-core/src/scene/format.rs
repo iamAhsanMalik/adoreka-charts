@@ -3,8 +3,9 @@
 use std::fmt;
 use std::sync::Arc;
 
-/// Compact human-readable number formatter with `k`, `M`, `B`, `T` suffixes, rounding-boundary
-/// promotion (`999_999 -> "1.0M"`), `-0.0` normalization, small-decimal precision
+/// Compact human-readable number formatter with `k` (starting at `|v| >= 10,000` so 4-digit years
+/// and counts remain exact), `M`, `B`, `T` suffixes, rounding-boundary promotion
+/// (`999_999 -> "1.0M"`), `-0.0` normalization, small-decimal precision
 /// (`0.001 -> "0.001"`, `0.0001 -> "0.0001"`), and scientific notation below `1e-4`.
 pub fn format_compact_number(val: f64) -> String {
     if !val.is_finite() {

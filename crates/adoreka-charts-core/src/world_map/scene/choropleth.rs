@@ -4,6 +4,7 @@ use super::ChoroplethScale;
 
 /// Computes normalized choropleth intensities in `[0.0, 1.0]` and up to 5 representative legend
 /// break values for [`ChoroplethScale::Linear`], [`ChoroplethScale::Log`], or [`ChoroplethScale::Quantile`].
+/// Non-positive (`<= 0.0`) and non-finite inputs map to intensity `0.0` (absent).
 pub(super) fn compute_choropleth_scale(
     country_val_by_idx: &[Option<f64>],
     scale: ChoroplethScale,
@@ -59,9 +60,12 @@ pub(super) fn compute_choropleth_scale(
             let breaks = if uniform {
                 vec![max_pos]
             } else {
-                let ratio = max_pos / min_pos;
                 (0..5)
-                    .map(|i| min_pos * ratio.powf(i as f64 / 4.0))
+                    .map(|i| match i {
+                        0 => min_pos,
+                        4 => max_pos,
+                        _ => (lo + span * (i as f64 / 4.0)).exp(),
+                    })
                     .collect()
             };
             (intensities, breaks)

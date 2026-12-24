@@ -1,7 +1,7 @@
 //! Pure-Rust geometry, SVG Scene IR, LTTB downsampling, curve synthesis with NaN gap
 //! splitting, O(log N) binary-search hit-testing, and 3D geospatial math for `adoreka-charts`.
 //!
-//! Zero Dioxus / DOM dependencies — runs identically on Native, WASM, SSR, and Blitz.
+//! Zero Dioxus / DOM dependencies — pure-Rust core tested on Native, WASM, and SSR.
 //!
 //! # Invalid-input contract
 //!

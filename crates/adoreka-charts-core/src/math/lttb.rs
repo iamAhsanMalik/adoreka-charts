@@ -1,4 +1,4 @@
-//! Zero-clone single- and multi-series Largest-Triangle-Three-Buckets (LTTB) downsampling
+//! Index-only single- and multi-series Largest-Triangle-Three-Buckets (LTTB) downsampling
 //! and Heckbert nice-tick calculation.
 
 use crate::data::DataPoint;
@@ -82,7 +82,45 @@ pub fn nice_ticks(min: f64, max: f64, target_count: usize) -> Vec<f64> {
     out
 }
 
+/// Computes overflow-safe `(lo, inv_span, scale)` normalization factors for one series.
+/// Maps finite values into `[0.0, 1.0]` using a `0.5` pre-scale whenever `hi - lo` overflows.
+fn compute_series_norm(n: usize, y_at: &dyn Fn(usize) -> f64) -> (f64, f64, f64) {
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    for i in 0..n {
+        let v = y_at(i);
+        if v.is_finite() {
+            if v < lo {
+                lo = v;
+            }
+            if v > hi {
+                hi = v;
+            }
+        }
+    }
+    if !lo.is_finite() || !hi.is_finite() || hi <= lo {
+        return (0.0, 0.0, 1.0);
+    }
+    let span = hi - lo;
+    if span.is_finite() && (1.0 / span).is_finite() {
+        (lo, 1.0 / span, 1.0)
+    } else {
+        let half_span = hi * 0.5 - lo * 0.5;
+        if half_span.is_finite() && half_span > 0.0 && (1.0 / half_span).is_finite() {
+            (lo * 0.5, 1.0 / half_span, 0.5)
+        } else {
+            (0.0, 0.0, 1.0)
+        }
+    }
+}
+
+#[inline]
+fn normalize_sample(v: f64, lo: f64, inv: f64, k: f64) -> f64 {
+    if inv == 0.0 { 0.0 } else { (v * k - lo) * inv }
+}
+
 /// Single-series LTTB inner loop on an all-finite slice (no gap recursion).
+/// Normalizes `y` into `[0.0, 1.0]` so bucket means and triangle areas never overflow on `±1e308`.
 fn lttb_finite_run(n: usize, y_at: &dyn Fn(usize) -> f64, threshold: usize) -> Vec<usize> {
     if threshold == 0 || n == 0 {
         return Vec::new();
@@ -96,6 +134,7 @@ fn lttb_finite_run(n: usize, y_at: &dyn Fn(usize) -> f64, threshold: usize) -> V
     if threshold == 2 {
         return vec![0, n - 1];
     }
+    let (lo, inv, k) = compute_series_norm(n, y_at);
     let mut out = Vec::with_capacity(threshold);
     out.push(0);
     let bucket_size = (n - 2) as f64 / (threshold - 2) as f64;
@@ -110,14 +149,14 @@ fn lttb_finite_run(n: usize, y_at: &dyn Fn(usize) -> f64, threshold: usize) -> V
             let v = y_at(idx);
             if v.is_finite() {
                 avg_x += idx as f64;
-                avg_y += v;
+                avg_y += normalize_sample(v, lo, inv, k);
                 finite_cnt += 1;
             }
         }
         if finite_cnt > 0 {
-            let inv = 1.0 / (finite_cnt as f64);
-            avg_x *= inv;
-            avg_y *= inv;
+            let inv_cnt = 1.0 / (finite_cnt as f64);
+            avg_x *= inv_cnt;
+            avg_y *= inv_cnt;
         } else {
             avg_x = avg_start as f64;
             avg_y = 0.0;
@@ -125,38 +164,26 @@ fn lttb_finite_run(n: usize, y_at: &dyn Fn(usize) -> f64, threshold: usize) -> V
         let range_start = ((i as f64) * bucket_size).floor() as usize + 1;
         let range_end = ((((i + 1) as f64) * bucket_size).floor() as usize + 1).min(n - 1);
         let ax = a as f64;
-        let ay = y_at(a);
+        let a_raw = y_at(a);
+        let ay = if a_raw.is_finite() {
+            normalize_sample(a_raw, lo, inv, k)
+        } else {
+            0.0
+        };
         let dx_a_avg = ax - avg_x;
         let dy_avg_a = avg_y - ay;
         let mut max_area = -1.0_f64;
         let mut best_idx = range_start;
-        if avg_y.is_finite() && dy_avg_a.is_finite() {
-            for idx in range_start..range_end {
-                let v = y_at(idx);
-                let area = (dx_a_avg * (v - ay) - (ax - idx as f64) * dy_avg_a).abs();
-                if area.is_finite() && area > max_area {
-                    max_area = area;
-                    best_idx = idx;
-                }
+        for idx in range_start..range_end {
+            let v = y_at(idx);
+            if !v.is_finite() {
+                continue;
             }
-        }
-        if max_area < 0.0 {
-            // Overflow guard near ±f64::MAX: use half-scaled differences so troughs stay visible.
-            let h_ay = ay * 0.5;
-            let mut h_sum = 0.0;
-            let mut h_cnt = 0usize;
-            for idx in avg_start..avg_end {
-                h_sum += y_at(idx) * 0.5;
-                h_cnt += 1;
-            }
-            let h_avg_y = if h_cnt > 0 { h_sum / h_cnt as f64 } else { 0.0 };
-            let h_dy = h_avg_y - h_ay;
-            for idx in range_start..range_end {
-                let area = (dx_a_avg * (y_at(idx) * 0.5 - h_ay) - (ax - idx as f64) * h_dy).abs();
-                if area.is_finite() && area > max_area {
-                    max_area = area;
-                    best_idx = idx;
-                }
+            let nv = normalize_sample(v, lo, inv, k);
+            let area = (dx_a_avg * (nv - ay) - (ax - idx as f64) * dy_avg_a).abs();
+            if area.is_finite() && area > max_area {
+                max_area = area;
+                best_idx = idx;
             }
         }
         out.push(best_idx);
@@ -335,7 +362,7 @@ fn lttb_downsample_by_uniform(n: usize, threshold: usize) -> Vec<usize> {
     out
 }
 
-/// Zero-clone single-series LTTB downsampling over any indexed Y accessor.
+/// Index-only single-series LTTB downsampling over any indexed Y accessor.
 /// Non-finite values are preserved at outage boundaries so short `NaN` gaps are never hidden.
 pub fn lttb_downsample_by(n: usize, y_at: impl Fn(usize) -> f64, threshold: usize) -> Vec<usize> {
     if threshold == 0 || n == 0 {
@@ -350,6 +377,7 @@ pub fn lttb_downsample_by(n: usize, y_at: impl Fn(usize) -> f64, threshold: usiz
     if threshold == 2 {
         return vec![0, n - 1];
     }
+    let (lo, inv, k) = compute_series_norm(n, &y_at);
     let mut out = Vec::with_capacity(threshold);
     out.push(0);
 
@@ -368,14 +396,14 @@ pub fn lttb_downsample_by(n: usize, y_at: impl Fn(usize) -> f64, threshold: usiz
             let v = y_at(idx);
             if v.is_finite() {
                 avg_x += idx as f64;
-                avg_y += v;
+                avg_y += normalize_sample(v, lo, inv, k);
                 finite_cnt += 1;
             }
         }
         if finite_cnt > 0 {
-            let inv = 1.0 / (finite_cnt as f64);
-            avg_x *= inv;
-            avg_y *= inv;
+            let inv_cnt = 1.0 / (finite_cnt as f64);
+            avg_x *= inv_cnt;
+            avg_y *= inv_cnt;
         } else {
             avg_x = avg_start as f64;
             avg_y = 0.0;
@@ -386,50 +414,28 @@ pub fn lttb_downsample_by(n: usize, y_at: impl Fn(usize) -> f64, threshold: usiz
 
         let ax = a as f64;
         let a_raw = y_at(a);
-        let ay = if a_raw.is_finite() { a_raw } else { 0.0 };
+        let ay = if a_raw.is_finite() {
+            normalize_sample(a_raw, lo, inv, k)
+        } else {
+            0.0
+        };
         let dx_a_avg = ax - avg_x;
         let dy_avg_a = avg_y - ay;
         let mut max_area = -1.0_f64;
         let mut best_idx = range_start;
         let mut bucket_has_nan = false;
 
-        if avg_y.is_finite() && dy_avg_a.is_finite() {
-            for idx in range_start..range_end {
-                let v = y_at(idx);
-                if !v.is_finite() {
-                    bucket_has_nan = true;
-                    continue;
-                }
-                let area = (dx_a_avg * (v - ay) - (ax - idx as f64) * dy_avg_a).abs();
-                if area.is_finite() && area > max_area {
-                    max_area = area;
-                    best_idx = idx;
-                }
+        for idx in range_start..range_end {
+            let v = y_at(idx);
+            if !v.is_finite() {
+                bucket_has_nan = true;
+                continue;
             }
-        } else {
-            let mut h_sum = 0.0_f64;
-            let mut h_cnt = 0usize;
-            for idx in avg_start..avg_end {
-                let v = y_at(idx);
-                if v.is_finite() {
-                    h_sum += v * 0.5;
-                    h_cnt += 1;
-                }
-            }
-            let h_ay = ay * 0.5;
-            let h_avg_y = if h_cnt > 0 { h_sum / h_cnt as f64 } else { 0.0 };
-            let h_dy = h_avg_y - h_ay;
-            for idx in range_start..range_end {
-                let v = y_at(idx);
-                if !v.is_finite() {
-                    bucket_has_nan = true;
-                    continue;
-                }
-                let area = (dx_a_avg * (v * 0.5 - h_ay) - (ax - idx as f64) * h_dy).abs();
-                if area.is_finite() && area > max_area {
-                    max_area = area;
-                    best_idx = idx;
-                }
+            let nv = normalize_sample(v, lo, inv, k);
+            let area = (dx_a_avg * (nv - ay) - (ax - idx as f64) * dy_avg_a).abs();
+            if area.is_finite() && area > max_area {
+                max_area = area;
+                best_idx = idx;
             }
         }
         if bucket_has_nan && max_area >= 0.0 {
@@ -598,38 +604,9 @@ pub fn lttb_downsample_multi(
         return vec![0, n - 1];
     }
 
-    // Compute per-series finite (lo, inv_span, scale_half) normalization factors.
-    // When `hi - lo` overflows to `inf` (e.g. `lo = -1e308, hi = 1e308`), scale by `0.5` first.
     let mut norms = Vec::with_capacity(series_count);
     for s in 0..series_count {
-        let mut lo = f64::INFINITY;
-        let mut hi = f64::NEG_INFINITY;
-        for i in 0..n {
-            let v = y_at(s, i);
-            if v.is_finite() {
-                if v < lo {
-                    lo = v;
-                }
-                if v > hi {
-                    hi = v;
-                }
-            }
-        }
-        if !lo.is_finite() || !hi.is_finite() || hi <= lo {
-            norms.push((0.0, 0.0, 1.0));
-        } else {
-            let span = hi - lo;
-            if span.is_finite() && (1.0 / span).is_finite() {
-                norms.push((lo, 1.0 / span, 1.0));
-            } else {
-                let half_span = hi * 0.5 - lo * 0.5;
-                if half_span.is_finite() && half_span > 0.0 && (1.0 / half_span).is_finite() {
-                    norms.push((lo * 0.5, 1.0 / half_span, 0.5));
-                } else {
-                    norms.push((0.0, 0.0, 1.0));
-                }
-            }
-        }
+        norms.push(compute_series_norm(n, &|i| y_at(s, i)));
     }
 
     let (out, had_mixed_gap) = lttb_multi_core(n, series_count, &y_at, &norms, threshold);
@@ -722,7 +699,7 @@ pub fn lttb_downsample_multi(
     dense
 }
 
-/// Zero-clone Largest-Triangle-Three-Buckets (LTTB) downsampling returning kept point indices.
+/// Index-only Largest-Triangle-Three-Buckets (LTTB) downsampling returning kept point indices.
 /// Non-finite values are safely ignored in area averages so they never poison buckets.
 pub fn lttb_downsample_indices(points: &[DataPoint], threshold: usize) -> Vec<usize> {
     lttb_downsample_by(points.len(), |i| points[i].value, threshold)

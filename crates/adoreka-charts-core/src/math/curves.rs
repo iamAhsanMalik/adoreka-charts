@@ -1,4 +1,4 @@
-//! Zero-allocation Fritsch–Butland monotone cubic Hermite spline and area-band path builders.
+//! Single-buffer Fritsch–Butland monotone cubic Hermite spline and area-band path builders.
 
 use crate::data::CurveKind;
 
