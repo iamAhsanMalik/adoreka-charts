@@ -3,6 +3,20 @@
 All notable changes to `dioxus-charts` (`adoreka-charts-core` + `adoreka-charts`) are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **Real-world `world_map::*` dashboard capabilities (`adoreka-charts-core` + `adoreka-charts`):**
+  - **Proportional markers / bubble layer (`MapMarker`, `MarkerStatus`, `ProjectedMarker`, `MarkerClickEvent`):** Arbitrary `(lon, lat)` bubbles with proportional radius scaling, optional semantic status (`Normal`, `Healthy`, `Degraded`, `Outage`) and reduced-motion-safe pulse rings, Flat + Globe projection with back-hemisphere culling, delegated `<svg>` hit-testing (zero per-marker closures), hover tooltips, `on_marker_click`, and capped summary rows in `WorldMapA11yTable`.
+  - **Zoom-aware progressive country labels (`show_country_labels`, `CountryLabelConfig`, `PlacedCountryLabel`):** Progressive zoom-tier reveal (major → medium → small countries) with collision avoidance (avoiding overlaps with sibling labels and pinned callouts) and Globe limb/hemisphere culling.
+  - **Region presets, `fit_bounds`, & smooth camera fly-to (`MapRegion`, `fit_bounds`, `interpolate_camera`, `WorldMapContext::fly_to` / `fly_to_region` / `fit_bounds`):** 10 built-in region presets, antimeridian-safe bounding-box camera framing, and `requestAnimationFrame` cubic ease-out fly-to transitions that respect `prefers-reduced-motion` and cancel cleanly on drag or wheel zoom.
+  - **Choropleth scale modes (`ChoroplethScale::{Linear, Log, Quantile}`):** Skewed-distribution-friendly `Log` (guarded against `<= 0.0`, `NaN`, `inf`) and `Quantile` (tie-safe percentile bands) modes alongside default `Linear`, plus automatic scale-band rendering in `world_map::Legend`.
+  - **Weighted & animated great-circle route arcs (`MapRoute::with_weight`, `MapRoute::with_animated`):** Clamped weight-to-stroke-width mapping (`[1.2, 5.0]`) and reduced-motion-safe CSS dash-flow animation preserving antimeridian wrapping.
+  - **Headless right-click context menu hook (`on_context_menu`, `MapContextMenuEvent`, `MapContextTarget`):** Delegated hit-testing + `unproject_point` resolving `Country`, `Marker`, `Route`, or `Ocean` targets; calls `prevent_default()` strictly when `on_context_menu` is `Some`.
+- **Preview & documentation demo coverage (`preview/`):**
+  - Added 4 interactive `WorldMap` dashboard demos (SaaS ARR Choropleth + linked Bar chart, Global Edge Status markers, Weighted/Animated Supply Chain routes, and Regional Focus + progressive labels + consumer context menu) in both `OverviewShowcase` (via Playwright-safe scenario tabs) and `WorldMapDocView`.
+  - Surfaced previously under-demonstrated chart capabilities: multi-series grouped `Bar`, `CurveKind::Step` / `f64::NAN` gap splitting / empty-data resilience, `TooltipIndicator` cycling, `Candlestick` with `brush_enabled: true`, full/semi `RadialBar` toggle, and interactive variant switching across all 15 `ChartKind`s on category doc pages.
+
 ## [0.1.1] - 2026-12-23
 
 ### Fixed
