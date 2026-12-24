@@ -1,22 +1,82 @@
 //! `world_map::Canvas` rendering the 177-country Natural Earth globe/flat map with scoped
-//! `<defs>` gradient IDs, delegated `<svg>` hit-testing (zero per-country boxed closures!),
-//! Ctrl/Cmd-gated wheel zoom, keyboard navigation (+/-/Enter/Space/Escape), optional SVG
-//! annotation `children`, isolated `WorldMapSelectionOverlay`, and `WorldMapA11yTable`.
+//! `<defs>` gradient IDs, delegated `<svg>` hit-testing (zero per-country or per-marker boxed
+//! closures!), proportional markers with pulse rings, progressive zoom-aware country labels,
+//! weighted & animated great-circle routes, headless `on_context_menu` hook, Ctrl/Cmd-gated
+//! wheel zoom, keyboard navigation (+/-/Enter/Space/Escape), optional SVG annotation `children`,
+//! isolated `WorldMapSelectionOverlay`, and `WorldMapA11yTable`.
 
 use std::rc::Rc;
 
 use adoreka_charts_core::format_number;
 use adoreka_charts_core::world_map::{
-    MapProjection, RouteMode, country_index_at_lon_lat, iso2_to_flag, nearest_country,
-    unproject_point,
+    MapProjection, MarkerStatus, ProjectedMarker, ProjectedRoute, RouteMode,
+    country_index_at_lon_lat, iso2_to_flag, nearest_country, unproject_point,
 };
 use dioxus::prelude::*;
 
 use crate::viewbox::ViewBoxTransform;
 
 use super::a11y::WorldMapA11yTable;
-use super::context::{CountryClickEvent, HoveredMapTarget, MapClickEvent, use_world_map};
+use super::context::{
+    CountryClickEvent, HoveredMapTarget, MapClickEvent, MapContextMenuEvent, MapContextTarget,
+    MarkerClickEvent, use_world_map,
+};
 use super::overlay::WorldMapSelectionOverlay;
+
+/// Delegated hit-test for proportional markers in SVG viewBox coordinates.
+/// Returns the closest visible marker within `radius + 4px` (preferring topmost on ties).
+fn hit_test_marker(vx: f64, vy: f64, markers: &[ProjectedMarker]) -> Option<&ProjectedMarker> {
+    if !vx.is_finite() || !vy.is_finite() {
+        return None;
+    }
+    let mut best: Option<(&ProjectedMarker, f64)> = None;
+    for m in markers.iter() {
+        let hit_r = m.radius + 4.0;
+        let dx = vx - m.x;
+        let dy = vy - m.y;
+        let dist_sq = dx * dx + dy * dy;
+        if dist_sq <= hit_r * hit_r && best.is_none_or(|(_, b_sq)| dist_sq <= b_sq) {
+            best = Some((m, dist_sq));
+        }
+    }
+    best.map(|(m, _)| m)
+}
+
+/// Checks if a point in SVG viewBox coordinates is near a visible route endpoint.
+fn hit_test_route_endpoint(vx: f64, vy: f64, routes: &[ProjectedRoute]) -> Option<&ProjectedRoute> {
+    if !vx.is_finite() || !vy.is_finite() {
+        return None;
+    }
+    const HIT_R_SQ: f64 = 64.0; // 8px radius
+    for r in routes {
+        if r.start.visible {
+            let dx = vx - r.start.x;
+            let dy = vy - r.start.y;
+            if dx * dx + dy * dy <= HIT_R_SQ {
+                return Some(r);
+            }
+        }
+        if r.end.visible {
+            let dx = vx - r.end.x;
+            let dy = vy - r.end.y;
+            if dx * dx + dy * dy <= HIT_R_SQ {
+                return Some(r);
+            }
+        }
+    }
+    None
+}
+
+fn format_marker_hover_label(m: &ProjectedMarker) -> String {
+    let base = match m.value {
+        Some(v) => format!("{} — {}", m.label, format_number(v)),
+        None => m.label.clone(),
+    };
+    match m.status {
+        Some(s) if s != MarkerStatus::Normal => format!("{base} ({})", s.as_str()),
+        _ => base,
+    }
+}
 
 /// Renders the memoized 177-country Natural Earth globe/flat map surface.
 #[component]
@@ -41,8 +101,21 @@ pub fn Canvas(
     let a11y_table_id = format!("dx-map-{sid}-a11y");
     let has_a11y_table = !scene.callouts.is_empty()
         || !scene.routes.is_empty()
+        || !scene.markers.is_empty()
         || scene.countries.iter().any(|c| c.value.is_some());
     let described_by = has_a11y_table.then(|| a11y_table_id.clone());
+
+    let needs_anim_css =
+        scene.routes.iter().any(|r| r.animated) || scene.markers.iter().any(|m| m.pulse);
+    let anim_css = if needs_anim_css {
+        format!(
+            "@keyframes dx-map-dash-{sid}{{from{{stroke-dashoffset:26;}}to{{stroke-dashoffset:0;}}}}\
+             @keyframes dx-map-pulse-{sid}{{0%{{opacity:0.75;transform:scale(1);}}100%{{opacity:0;transform:scale(2.35);}}}}\
+             @media (prefers-reduced-motion:reduce){{[data-world-map-canvas] [data-animated=\"true\"],[data-world-map-canvas] [data-part=\"marker-pulse\"]{{animation:none!important;}}}}",
+        )
+    } else {
+        String::new()
+    };
 
     let mut drag_anchor = use_signal(|| None::<(f64, f64, f64, f64)>);
     let mut last_drag_px = use_signal(|| (0.0_f64, 0.0_f64));
@@ -116,7 +189,8 @@ pub fn Canvas(
                 }
                 Key::Named(NamedKey::Escape) => {
                     let has_state = ctx.hovered_region.peek().is_some()
-                        || ctx.selected_country.peek().is_some();
+                        || ctx.selected_country.peek().is_some()
+                        || ctx.selected_marker.peek().is_some();
                     if has_state {
                         evt.prevent_default();
                         active_pin_idx.set(None);
@@ -156,21 +230,25 @@ pub fn Canvas(
         match evt.key() {
             Key::Named(NamedKey::ArrowLeft) => {
                 evt.prevent_default();
+                ctx.cancel_fly_to();
                 cam.lon = (cam.lon - 12.0 + 180.0).rem_euclid(360.0) - 180.0;
                 ctx.set_camera(cam);
             }
             Key::Named(NamedKey::ArrowRight) => {
                 evt.prevent_default();
+                ctx.cancel_fly_to();
                 cam.lon = (cam.lon + 12.0 + 180.0).rem_euclid(360.0) - 180.0;
                 ctx.set_camera(cam);
             }
             Key::Named(NamedKey::ArrowUp) => {
                 evt.prevent_default();
+                ctx.cancel_fly_to();
                 cam.lat = (cam.lat + 8.0).clamp(-75.0, 75.0);
                 ctx.set_camera(cam);
             }
             Key::Named(NamedKey::ArrowDown) => {
                 evt.prevent_default();
+                ctx.cancel_fly_to();
                 cam.lat = (cam.lat - 8.0).clamp(-75.0, 75.0);
                 ctx.set_camera(cam);
             }
@@ -179,8 +257,9 @@ pub fn Canvas(
                 ctx.reset_view();
             }
             Key::Named(NamedKey::Escape) => {
-                let has_state =
-                    ctx.hovered_region.peek().is_some() || ctx.selected_country.peek().is_some();
+                let has_state = ctx.hovered_region.peek().is_some()
+                    || ctx.selected_country.peek().is_some()
+                    || ctx.selected_marker.peek().is_some();
                 if has_state {
                     evt.prevent_default();
                     ctx.clear_hover();
@@ -201,7 +280,7 @@ pub fn Canvas(
                 tabindex: "0",
                 role: "group",
                 "aria-roledescription": "interactive world map",
-                "aria-label": "Interactive 177-country geospatial world map. Drag to rotate, use + and - keys (or Ctrl+scroll) to zoom, click any country or ocean point to inspect, or use arrow keys.",
+                "aria-label": "Interactive 177-country geospatial world map. Drag to rotate, use + and - keys (or Ctrl+scroll) to zoom, click any country, marker, or ocean point to inspect, or use arrow keys.",
                 "aria-describedby": described_by,
                 view_box: "{view_box}",
                 width: "{w}",
@@ -254,12 +333,71 @@ pub fn Canvas(
                         return;
                     }
                     evt.prevent_default();
+                    ctx.cancel_fly_to();
                     let delta = evt.delta().strip_units().y;
                     if delta < 0.0 {
                         ctx.zoom_by(1.12);
                     } else if delta > 0.0 {
                         ctx.zoom_by(0.89);
                     }
+                },
+                oncontextmenu: move |evt| {
+                    // Only suppress browser context menu when consumer attached `on_context_menu`.
+                    let Some(cb) = ctx.on_context_menu else {
+                        return;
+                    };
+                    evt.prevent_default();
+                    let client = evt.client_coordinates();
+                    let coords = evt.element_coordinates();
+                    let sc = Rc::clone(&ctx.scene.peek());
+                    let cam = *ctx.camera.peek();
+                    let tf = ViewBoxTransform::from_rect(*svg_rect.peek(), sc.width, sc.height);
+                    let (vx, vy) = if tf.valid {
+                        tf.client_to_viewbox(client.x, client.y)
+                    } else {
+                        (coords.x, coords.y)
+                    };
+                    let Some((lon, lat)) =
+                        unproject_point(vx, vy, sc.projection, cam, sc.width, sc.height)
+                    else {
+                        return;
+                    };
+                    let active_ov = active_overlay_key.peek().clone();
+                    let target = if let Some(m) = hit_test_marker(vx, vy, &sc.markers) {
+                        MapContextTarget::Marker {
+                            id: m.id.clone(),
+                            label: m.label.clone(),
+                        }
+                    } else if let Some(route_id) =
+                        active_ov.as_deref().and_then(|k| k.strip_prefix("rt-"))
+                        && let Some(r) = sc.routes.iter().find(|r| r.id == route_id)
+                    {
+                        MapContextTarget::Route {
+                            id: r.id.clone(),
+                            label: r.label.clone(),
+                        }
+                    } else if let Some(r) = hit_test_route_endpoint(vx, vy, &sc.routes) {
+                        MapContextTarget::Route {
+                            id: r.id.clone(),
+                            label: r.label.clone(),
+                        }
+                    } else if let Some(gidx) = country_index_at_lon_lat(lon, lat)
+                        && let Some(country) = sc.countries.iter().find(|c| c.index == gidx)
+                    {
+                        MapContextTarget::Country {
+                            name: country.name.to_string(),
+                            value: country.value,
+                        }
+                    } else {
+                        MapContextTarget::Ocean
+                    };
+                    cb.call(MapContextMenuEvent {
+                        client_x: client.x,
+                        client_y: client.y,
+                        lon,
+                        lat,
+                        target,
+                    });
                 },
                 onpointerdown: move |evt| {
                     if evt
@@ -268,6 +406,7 @@ pub fn Canvas(
                     {
                         return;
                     }
+                    ctx.cancel_fly_to();
                     active_overlay_key.set(None);
                     let pt = evt.client_coordinates();
                     let c = *ctx.camera.peek();
@@ -315,10 +454,24 @@ pub fn Canvas(
                         }
                         active_overlay_key.set(None);
                     }
-                    // Delegated hit-testing replaces 531 per-country boxed closures!
+                    // Delegated hit-testing replaces per-country & per-marker boxed closures!
                     let cam = *ctx.camera.peek();
                     let tf = ViewBoxTransform::from_rect(*svg_rect.peek(), sc.width, sc.height);
                     let (vx, vy) = tf.client_to_viewbox(pt.x, pt.y);
+                    if let Some(m) = hit_test_marker(vx, vy, &sc.markers) {
+                        let lbl = format_marker_hover_label(m);
+                        ctx.set_hovered(
+                            Some(HoveredMapTarget::Marker {
+                                id: m.id.clone(),
+                                label: m.label.clone(),
+                                value: m.value,
+                                status: m.status,
+                            }),
+                            Some(lbl),
+                            Some((pt.x, pt.y)),
+                        );
+                        return;
+                    }
                     if let Some((lon, lat)) = unproject_point(
                         vx,
                         vy,
@@ -390,6 +543,22 @@ pub fn Canvas(
                         } else {
                             (coords.x, coords.y)
                         };
+                        if let Some(m) = hit_test_marker(vx, vy, &click_sc.markers) {
+                            ctx.selected_marker.set(Some(m.id.clone()));
+                            if let Some(cb) = ctx.on_marker_click {
+                                cb.call(MarkerClickEvent {
+                                    id: m.id.clone(),
+                                    label: m.label.clone(),
+                                    lon: m.lon,
+                                    lat: m.lat,
+                                    value: m.value,
+                                    status: m.status,
+                                    client_x: client.x,
+                                    client_y: client.y,
+                                });
+                            }
+                            return;
+                        }
                         if let Some((lon, lat)) = unproject_point(
                             vx,
                             vy,
@@ -403,6 +572,7 @@ pub fn Canvas(
                                     click_sc.countries.iter().find(|c| c.index == gidx)
                             {
                                 let country_name = country.name;
+                                ctx.selected_marker.set(None);
                                 ctx.selected_country.set(Some(country_name.to_string()));
                                 if let Some(info) = ctx.country_info(country_name) {
                                     let map_evt = MapClickEvent {
@@ -433,6 +603,7 @@ pub fn Canvas(
                                 nearest_country: nearest,
                             };
                             ctx.selected_country.set(None);
+                            ctx.selected_marker.set(None);
                             ctx.last_map_click.set(Some(map_evt.clone()));
                             if let Some(cb) = ctx.on_map_click {
                                 cb.call(map_evt);
@@ -457,6 +628,9 @@ pub fn Canvas(
                         r: "50%",
                         stop { offset: "86%", stop_color: "#38bdf8", stop_opacity: "0" }
                         stop { offset: "100%", stop_color: "#60a5fa", stop_opacity: "0.26" }
+                    }
+                    if needs_anim_css {
+                        style { "{anim_css}" }
                     }
                 }
 
@@ -558,6 +732,19 @@ pub fn Canvas(
                                     route.transit_hours,
                                     route.mode.as_str()
                                 );
+                                let dash = if route.animated {
+                                    Some(if route.mode == RouteMode::Sea { "5 4" } else { "8 5" })
+                                } else if route.mode == RouteMode::Sea {
+                                    Some("4 3")
+                                } else {
+                                    None
+                                };
+                                let anim_style = if route.animated {
+                                    Some(format!("animation:dx-map-dash-{sid} 2.4s linear infinite;"))
+                                } else {
+                                    None
+                                };
+                                let stroke_w = format!("{:.2}", route.stroke_width);
                                 rsx! {
                                     g {
                                         key: "rt-{route.id}",
@@ -587,12 +774,14 @@ pub fn Canvas(
                                         },
                                         path {
                                             "data-part": "route",
+                                            "data-animated": if route.animated { "true" } else { "false" },
                                             d: "{route.d}",
                                             fill: "none",
                                             stroke: "{route.color}",
-                                            stroke_width: "1.8",
-                                            stroke_dasharray: if route.mode == RouteMode::Sea { Some("4 3") } else { None },
+                                            stroke_width: "{stroke_w}",
+                                            stroke_dasharray: dash,
                                             stroke_linecap: "round",
+                                            style: anim_style,
                                         }
                                         if route.start.visible {
                                             circle {
@@ -614,6 +803,92 @@ pub fn Canvas(
                                                 stroke_width: "1.2",
                                             }
                                         }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Proportional markers / bubbles — ZERO per-marker closures (delegated hit-testing)
+                if !scene.markers.is_empty() {
+                    g { "data-world-map-markers": "",
+                        for marker in scene.markers.iter() {
+                            {
+                                let status_str = marker
+                                    .status
+                                    .unwrap_or(MarkerStatus::Normal)
+                                    .as_str();
+                                let pulse_style = format!(
+                                    "animation:dx-map-pulse-{sid} 2.2s ease-out infinite;transform-box:fill-box;transform-origin:center;pointer-events:none;"
+                                );
+                                rsx! {
+                                    g {
+                                        key: "mk-{marker.id}",
+                                        "data-world-map-marker": "{marker.id}",
+                                        "data-status": "{status_str}",
+                                        if marker.pulse {
+                                            circle {
+                                                "data-part": "marker-pulse",
+                                                cx: "{marker.x:.2}",
+                                                cy: "{marker.y:.2}",
+                                                r: "{marker.radius:.2}",
+                                                fill: "none",
+                                                stroke: "{marker.color}",
+                                                stroke_width: "1.8",
+                                                style: "{pulse_style}",
+                                            }
+                                        }
+                                        circle {
+                                            "data-part": "marker",
+                                            "data-marker-id": "{marker.id}",
+                                            "data-status": "{status_str}",
+                                            cx: "{marker.x:.2}",
+                                            cy: "{marker.y:.2}",
+                                            r: "{marker.radius:.2}",
+                                            fill: "{marker.color}",
+                                            fill_opacity: "0.86",
+                                            stroke: "var(--dx-chart-surface, #111114)",
+                                            stroke_width: "1.35",
+                                            style: "cursor:pointer;",
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Zoom-aware progressive country labels with collision avoidance
+                if !scene.country_labels.is_empty() {
+                    g {
+                        "data-world-map-labels": "",
+                        "aria-hidden": "true",
+                        style: "pointer-events:none;user-select:none;",
+                        for lbl in scene.country_labels.iter() {
+                            {
+                                let font_size = match lbl.tier {
+                                    0 => "10.0",
+                                    1 => "9.0",
+                                    _ => "8.2",
+                                };
+                                rsx! {
+                                    text {
+                                        key: "clbl-{lbl.iso2}-{lbl.name}",
+                                        "data-part": "country-label",
+                                        "data-country": "{lbl.name}",
+                                        "data-iso2": "{lbl.iso2}",
+                                        "data-tier": "{lbl.tier}",
+                                        x: "{lbl.x:.1}",
+                                        y: "{lbl.y:.1}",
+                                        text_anchor: "middle",
+                                        dominant_baseline: "central",
+                                        font_size: "{font_size}",
+                                        font_weight: "600",
+                                        fill: "var(--dx-map-label-fg, currentColor)",
+                                        fill_opacity: "0.88",
+                                        style: "paint-order:stroke;stroke:var(--dx-map-label-halo, var(--dx-chart-surface, #111114));stroke-width:2.6px;stroke-linejoin:round;",
+                                        "{lbl.display_name}"
                                     }
                                 }
                             }
