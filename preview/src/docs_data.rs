@@ -533,7 +533,37 @@ pub const CHART_ROOT_PROPS: &[PropRow] = &[
         name: "renderer / canvas_threshold",
         ty: "RendererMode / usize",
         default: "Auto / 1500",
-        desc: "Forward-compatibility props reserved for a future Canvas2D backend (currently SVG only).",
+        desc: "Switches between crisp SVG and HiDPI HTML5 Canvas2D (Auto switches to Canvas2D above canvas_threshold, supporting 5M+ points with live dark/light theme redraw).",
+    },
+    PropRow {
+        name: "numeric_series",
+        ty: "ReadSignal<Vec<NumericSeries>>",
+        default: "vec![]",
+        desc: "Zero-allocation typed numeric series input for high-throughput 100K–5M point LTTB downsampling and live streaming.",
+    },
+    PropRow {
+        name: "secondary_series",
+        ty: "ReadSignal<Vec<ChartSeries>>",
+        default: "vec![]",
+        desc: "Optional right-hand Dual Y-Axis series scaled independently from primary series.",
+    },
+    PropRow {
+        name: "y_axis_scale / x_axis_scale",
+        ty: "AxisScale",
+        default: "AxisScale::Linear",
+        desc: "Supports Linear, Logarithmic (base-10), and Time/Calendar axis scales with automatic tick formatting.",
+    },
+    PropRow {
+        name: "brush_enabled / on_brush_change",
+        ty: "bool / Option<EventHandler<ChartBrushEvent>>",
+        default: "false / None",
+        desc: "Enables touch-safe horizontal drag-to-zoom subrange selection with double-click or chart.reset_zoom() reset.",
+    },
+    PropRow {
+        name: "on_hover / on_select",
+        ty: "Option<EventHandler<...>>",
+        default: "None",
+        desc: "Fires structured ChartHoverEvent and click-to-highlight sticky ChartSelectEvent payloads (cleared via Escape or outside click).",
     },
 ];
 
@@ -580,32 +610,66 @@ pub const WORLD_MAP_PARTS: &[PartRow] = &[
     PartRow {
         name: "world_map::Root",
         role: "<div data-world-map>",
-        desc: "Owns projection, camera (lon/lat/zoom), drag state, opt-in auto-rotate loop, and pinned callouts.",
+        desc: "Owns projection, camera (lon/lat/zoom), MapTheme (with automatic AppleDark/AppleLight site-theme sync), selection, drag state, auto-rotate rAF loop, routes, choropleth values, and pinned callouts.",
+    },
+    PartRow {
+        name: "world_map::Controls",
+        role: "<div data-world-map-controls>",
+        desc: "Drop-in headless toolbar for Flat/Globe toggle, MapTheme cycling, Auto-rotate toggle, +/- zoom, and Reset view.",
     },
     PartRow {
         name: "world_map::Canvas",
         role: "<svg role=\"img\" tabindex=\"0\">",
-        desc: "Renders Equirectangular Flat or Orthographic 3D Globe continent landmasses and pinned country callouts.",
+        desc: "Renders 177 Natural Earth countries in Equirectangular Flat or 3D Orthographic Globe with hemisphere culling, choropleth shading, great-circle geodesic routes, and pinned callouts.",
+    },
+    PartRow {
+        name: "world_map::CountryCard",
+        role: "<aside data-world-map-card>",
+        desc: "Floating country inspector card (configurable via InspectorPlacement) showing clicked country metadata, choropleth metric, and custom key-value rows.",
     },
     PartRow {
         name: "world_map::Tooltip",
         role: "status / aria-live=polite",
-        desc: "Displays hovered continent or keyboard-focused pinned country metrics; clears cleanly on ocean leave.",
+        desc: "Displays hovered country or keyboard-focused pinned callout metrics; clears cleanly on ocean leave.",
     },
 ];
 
 pub const WORLD_MAP_ROOT_PROPS: &[PropRow] = &[
     PropRow {
-        name: "initial_projection",
-        ty: "MapProjection",
+        name: "initial_projection / projection",
+        ty: "MapProjection / Option<Signal<MapProjection>>",
         default: "MapProjection::Flat",
-        desc: "Starting projection: MapProjection::Flat (Equirectangular) or MapProjection::Globe (3D Orthographic).",
+        desc: "Uncontrolled or controlled projection: MapProjection::Flat (Equirectangular) or MapProjection::Globe (3D Orthographic).",
     },
     PropRow {
-        name: "initial_camera",
-        ty: "MapCamera",
+        name: "initial_theme / theme",
+        ty: "MapTheme / Option<Signal<MapTheme>>",
+        default: "MapTheme::AppleDark",
+        desc: "Built-in themes: AppleDark, AppleLight, Political, Atlas, and Monochrome. Uncontrolled AppleDark/AppleLight auto-syncs with <html data-theme>.",
+    },
+    PropRow {
+        name: "initial_camera / camera",
+        ty: "MapCamera / Option<Signal<MapCamera>>",
         default: "Auto",
-        desc: "Optional starting { lon, lat, zoom } camera coordinates.",
+        desc: "Optional starting or controlled { lon, lat, zoom } camera coordinates.",
+    },
+    PropRow {
+        name: "country_values",
+        ty: "ReadSignal<HashMap<String, f64>>",
+        default: "HashMap::new()",
+        desc: "Choropleth data map keyed by ISO-A2/A3 country code for quantitative heatmap shading.",
+    },
+    PropRow {
+        name: "custom_metadata",
+        ty: "ReadSignal<HashMap<String, Vec<(String, String)>>>",
+        default: "HashMap::new()",
+        desc: "Per-country custom key-value rows rendered inside world_map::CountryCard when a country is clicked.",
+    },
+    PropRow {
+        name: "routes",
+        ty: "ReadSignal<Vec<MapRoute>>",
+        default: "vec![]",
+        desc: "Great-circle geodesic arcs (from_lon/lat -> to_lon/lat) rendered with spherical interpolation on both Flat and 3D Globe.",
     },
     PropRow {
         name: "pinned_callouts",
@@ -614,16 +678,22 @@ pub const WORLD_MAP_ROOT_PROPS: &[PropRow] = &[
         desc: "Callout cards with collision-avoiding leader arrows pinned to country lon/lat.",
     },
     PropRow {
-        name: "show_country_on_hover",
-        ty: "bool",
-        default: "true",
-        desc: "Enables pointer hover and keyboard tooltip inspection.",
+        name: "show_country_on_hover / wheel_zoom",
+        ty: "bool / bool",
+        default: "true / false",
+        desc: "Controls hover tooltip inspection and whether plain scroll wheel zooms (default requires Ctrl/Cmd + wheel so page scroll isn't hijacked).",
     },
     PropRow {
         name: "auto_rotate",
         ty: "bool",
         default: "false",
-        desc: "Opt-in 3D Globe rotation (+0.45 deg / 50ms on wasm32 when enabled & not dragging; off by default per WCAG 2.2.2).",
+        desc: "Opt-in 3D Globe rAF rotation (pauses on drag, hidden tabs, and prefers-reduced-motion: reduce; off by default per WCAG 2.2.2).",
+    },
+    PropRow {
+        name: "on_country_click / on_map_click / on_hover",
+        ty: "Option<EventHandler<...>>",
+        default: "None",
+        desc: "Interactive event callbacks delivering clicked country ISO metadata, lon/lat coordinates, and hover targets.",
     },
     PropRow {
         name: "width / height",
@@ -691,7 +761,12 @@ pub const HOOKS_ROWS: &[PartRow] = &[
     PartRow {
         name: "use_chart() -> ChartContext",
         role: "Inside chart::Root",
-        desc: "Accesses Memo<Rc<SceneIr>>, hover_state, hidden_series, toggle_series(), set_hover(), and tooltip_analytics().",
+        desc: "Accesses Memo<Rc<SceneIr>>, hover_state, selected_bucket, brush_range, hidden_series, toggle_series(), reset_zoom(), and tooltip_analytics().",
+    },
+    PartRow {
+        name: "export_scene_to_png_data_url / export_scene_to_csv",
+        role: "adoreka_charts::chart / core",
+        desc: "Pure-Rust offscreen HiDPI PNG export (with live theme surface/text resolution) and RFC 4180 CSV data export.",
     },
     PartRow {
         name: "use_world_map() -> WorldMapContext",
