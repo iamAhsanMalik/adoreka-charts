@@ -663,7 +663,7 @@ pub fn OverviewShowcase(
         div { class: "dx-doc-article",
             div {
                 DocsHero {
-                    subtitle: "adoreka-charts · v0.1.1 · Dioxus 0.8",
+                    subtitle: "adoreka-charts · v0.1.0 · Dioxus 0.8",
                     title: "Headless Charting & 3D WorldMap Primitives",
                     summary: "Pure-Rust SVG Scene IR core (adoreka-charts-core) paired with strictly headless compound Dioxus 0.8 primitives — zero document::eval, all 15 ChartKinds, SyncGroup, WCAG 2.1 AA keyboard navigation, and Flat / 3D Globe WorldMap.",
                     command: "cargo add adoreka-charts --features full",

@@ -41,6 +41,7 @@ struct PerfRunRecord {
     max_points: Option<usize>,
     gen_ms: f64,
     compile_ms: f64,
+    paint_ms: Option<f64>,
     rendered_buckets: usize,
     scene_ops: usize,
     svg_dom_nodes: Option<u32>,
@@ -78,6 +79,31 @@ fn query_stage_node_count() -> Option<u32> {
         None
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+fn schedule_post_paint(mut runs: Signal<Vec<PerfRunRecord>>, run_id: usize, start_ms: f64) {
+    use web_sys::wasm_bindgen::{JsCast, closure::Closure};
+
+    let Some(win) = web_sys::window() else {
+        return;
+    };
+    let win_inner = win.clone();
+    let cb1 = Closure::once_into_js(move || {
+        let cb2 = Closure::once_into_js(move || {
+            let paint_ms = (now_ms() - start_ms).max(0.0);
+            let dom_nodes = query_stage_node_count();
+            if let Some(rec) = runs.write().iter_mut().find(|r| r.run_id == run_id) {
+                rec.paint_ms = Some(paint_ms);
+                rec.svg_dom_nodes = dom_nodes;
+            }
+        });
+        let _ = win_inner.request_animation_frame(cb2.unchecked_ref());
+    });
+    let _ = win.request_animation_frame(cb1.unchecked_ref());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn schedule_post_paint(_runs: Signal<Vec<PerfRunRecord>>, _run_id: usize, _start_ms: f64) {}
 
 fn browser_user_agent() -> String {
     #[cfg(target_arch = "wasm32")]
@@ -122,6 +148,10 @@ fn format_json(records: &[PerfRunRecord], ua: &str) -> String {
             Some(v) => v.to_string(),
             None => "null".to_string(),
         };
+        let paint = match r.paint_ms {
+            Some(v) => format!("{v:.3}"),
+            None => "null".to_string(),
+        };
         let nodes = match r.svg_dom_nodes {
             Some(v) => v.to_string(),
             None => "null".to_string(),
@@ -129,7 +159,7 @@ fn format_json(records: &[PerfRunRecord], ua: &str) -> String {
         let comma = if idx + 1 < records.len() { "," } else { "" };
         let _ = writeln!(
             out,
-            "    {{\"run_id\": {}, \"chart_kind\": {:?}, \"renderer\": {:?}, \"input_points\": {}, \"series_count\": {}, \"chart_count\": {}, \"max_points\": {}, \"gen_ms\": {:.3}, \"compile_ms\": {:.3}, \"rendered_buckets\": {}, \"scene_ops\": {}, \"stage_dom_nodes\": {}}}{comma}",
+            "    {{\"run_id\": {}, \"chart_kind\": {:?}, \"renderer\": {:?}, \"input_points\": {}, \"series_count\": {}, \"chart_count\": {}, \"max_points\": {}, \"gen_ms\": {:.3}, \"compile_ms\": {:.3}, \"paint_ms\": {}, \"rendered_buckets\": {}, \"scene_ops\": {}, \"stage_dom_nodes\": {}}}{comma}",
             r.run_id,
             r.chart_kind,
             r.renderer,
@@ -139,6 +169,7 @@ fn format_json(records: &[PerfRunRecord], ua: &str) -> String {
             cap,
             r.gen_ms,
             r.compile_ms,
+            paint,
             r.rendered_buckets,
             r.scene_ops,
             nodes,
@@ -150,20 +181,24 @@ fn format_json(records: &[PerfRunRecord], ua: &str) -> String {
 
 fn format_csv(records: &[PerfRunRecord]) -> String {
     let mut out = String::from(
-        "run_id,chart_kind,renderer,input_points,series_count,chart_count,max_points,gen_ms,compile_ms,rendered_buckets,scene_ops,stage_dom_nodes\n",
+        "run_id,chart_kind,renderer,input_points,series_count,chart_count,max_points,gen_ms,compile_ms,paint_ms,rendered_buckets,scene_ops,stage_dom_nodes\n",
     );
     for r in records {
         let cap = r
             .max_points
             .map(|v| v.to_string())
             .unwrap_or_else(|| "none".to_string());
+        let paint = r
+            .paint_ms
+            .map(|v| format!("{v:.3}"))
+            .unwrap_or_else(|| "pending".to_string());
         let nodes = r
             .svg_dom_nodes
             .map(|v| v.to_string())
             .unwrap_or_else(|| "unavailable".to_string());
         let _ = writeln!(
             out,
-            "{},{},{},{},{},{},{},{:.3},{:.3},{},{},{}",
+            "{},{},{},{},{},{},{},{:.3},{:.3},{},{},{},{}",
             r.run_id,
             r.chart_kind,
             r.renderer,
@@ -173,6 +208,7 @@ fn format_csv(records: &[PerfRunRecord]) -> String {
             cap,
             r.gen_ms,
             r.compile_ms,
+            paint,
             r.rendered_buckets,
             r.scene_ops,
             nodes,
@@ -247,6 +283,7 @@ pub fn PerfLabView() -> Element {
 
         let buckets = compiled.hit_buckets.len();
         let ops_len = compiled.ops.len();
+        let paint_start = now_ms();
         active_series.set(generated);
         let dom_nodes = query_stage_node_count();
 
@@ -267,10 +304,12 @@ pub fn PerfLabView() -> Element {
             max_points: effective_cap,
             gen_ms: (t1 - t0).max(0.0),
             compile_ms: (c1 - c0).max(0.0),
+            paint_ms: None,
             rendered_buckets: buckets,
             scene_ops: ops_len,
             svg_dom_nodes: dom_nodes,
         });
+        schedule_post_paint(runs, next_id, paint_start);
     };
 
     let pts_val = *point_count.read();
@@ -483,8 +522,18 @@ pub fn PerfLabView() -> Element {
                                     p { "{r.gen_ms:.2} ms (measured live on your device)" }
                                 }
                                 div { class: "dx-perf-card",
-                                    strong { "LTTB + Scene IR Compile ({r.renderer})" }
+                                    strong { "LTTB + Scene IR Compile (Core)" }
                                     p { "{r.compile_ms:.2} ms ({mpts_sec:.1} M pts/s) · {r.rendered_buckets} buckets · {r.scene_ops} ops" }
+                                }
+                                div { class: "dx-perf-card",
+                                    strong { "Renderer Commit + Paint ({r.renderer})" }
+                                    p {
+                                        if let Some(pm) = r.paint_ms {
+                                            "{pm:.2} ms (post-rAF browser paint)"
+                                        } else {
+                                            "measuring next frame…"
+                                        }
+                                    }
                                 }
                                 div { class: "dx-perf-card",
                                     strong { "Canvas/SVG DOM Nodes (Stage)" }
@@ -556,6 +605,7 @@ pub fn PerfLabView() -> Element {
                                     th { "CAP" }
                                     th { "GEN (MS)" }
                                     th { "COMPILE (MS)" }
+                                    th { "PAINT (MS)" }
                                     th { "OPS" }
                                 }
                             }
@@ -571,6 +621,9 @@ pub fn PerfLabView() -> Element {
                                         }
                                         td { "{r.gen_ms:.2}" }
                                         td { "{r.compile_ms:.2}" }
+                                        td {
+                                            if let Some(pm) = r.paint_ms { "{pm:.2}" } else { "—" }
+                                        }
                                         td { "{r.scene_ops}" }
                                     }
                                 }
