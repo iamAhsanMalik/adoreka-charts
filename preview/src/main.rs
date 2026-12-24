@@ -1,6 +1,7 @@
 //! Documentation & live interactive showcase for `adoreka-charts`
 //! powered directly by the shared `dx-docs-kit` crate.
 
+mod chart_demos;
 mod docs_data;
 mod docs_views;
 mod enterprise_lab;
