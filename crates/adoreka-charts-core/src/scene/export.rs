@@ -87,6 +87,7 @@ fn push_prefixed_paint(out: &mut String, paint: &Paint, id_prefix: &str) {
 
 /// Serializes a compiled [`SceneIr`] into a standalone XML SVG string using `"dx"` as the ID
 /// prefix for clip-paths and gradients.
+#[must_use]
 pub fn to_svg_string(scene: &SceneIr) -> String {
     to_svg_string_with_prefix(scene, "dx")
 }
@@ -94,6 +95,7 @@ pub fn to_svg_string(scene: &SceneIr) -> String {
 /// Serializes a compiled [`SceneIr`] into a standalone XML SVG string, scoping `<clipPath>` and
 /// `<linearGradient>` IDs with `id_prefix` so multiple inline SVGs never collide in one DOM.
 /// Streams directly into a single output buffer with fixed-point `f64` formatting.
+#[must_use]
 pub fn to_svg_string_with_prefix(scene: &SceneIr, id_prefix: &str) -> String {
     let width = if scene.width.is_finite() {
         scene.width.max(0.0)
@@ -333,6 +335,7 @@ pub fn to_svg_string_with_prefix(scene: &SceneIr, id_prefix: &str) -> String {
 /// String headers and category labels are guarded against spreadsheet formula injection
 /// (OWASP CWE-1236) by prefixing `'` before leading `=`, `@`, `\t`, `\r`, or non-numeric
 /// `+`/`-` (including after leading whitespace). Numeric value cells are emitted unquoted.
+#[must_use]
 pub fn to_csv_string(scene: &SceneIr) -> String {
     let Some(first) = scene.hit_buckets.first() else {
         return String::new();

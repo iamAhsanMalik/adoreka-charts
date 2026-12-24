@@ -119,7 +119,8 @@ fn bench_scene_compilation(c: &mut Criterion) {
     for &size in &[100_000usize, 1_000_000] {
         let series = vec![ChartSeries::new("Metric", synthetic_points(size))];
         let (xs, ys) = synthetic_numeric_xy(size);
-        let num_ref = NumericSeriesRef::try_new("Metric", &xs, &ys).unwrap();
+        let num_ref = NumericSeriesRef::try_new("Metric", &xs, &ys)
+            .expect("synthetic x and y slices have equal length");
         let num_slice = [num_ref];
         let cfg = SceneConfig::new(ChartKind::Area)
             .with_curve(CurveKind::Monotone)
@@ -217,7 +218,10 @@ fn bench_hit_test_and_analytics(c: &mut Criterion) {
             .with_show_labels(false)
             .with_downsample_mode(DownsampleMode::None);
         let scene = build_chart_scene(&series, &[], &hidden, &cfg);
-        let mid_bucket = &scene.hit_buckets[size / 2];
+        let mid_bucket = scene
+            .hit_buckets
+            .get(size / 2)
+            .expect("synthetic scene has midpoint hit bucket");
         agroup.bench_with_input(BenchmarkId::from_parameter(size), &scene, |b, sc| {
             b.iter(|| compute_tooltip_analytics(black_box(sc), black_box(mid_bucket)));
         });

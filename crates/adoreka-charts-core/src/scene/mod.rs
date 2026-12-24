@@ -50,6 +50,7 @@ pub use scale::{
 };
 pub use time::{format_timestamp_ms, parse_timestamp_ms, time_ticks};
 
+#[cfg(any(feature = "cartesian", feature = "polar", feature = "candlestick"))]
 use crate::data::DownsampleMode;
 use crate::data::{Candle, ChartData, ChartKind, ChartSeries, NumericSeriesRef};
 #[cfg(any(feature = "cartesian", feature = "polar"))]
@@ -76,7 +77,7 @@ impl<'a> SeriesSource<'a> {
         }
     }
 
-    #[allow(dead_code)]
+    #[cfg(feature = "polar")]
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -129,7 +130,7 @@ pub(crate) struct VisibleSeries<'a> {
     pub name: Arc<str>,
     pub color: Arc<str>,
     pub source: SeriesSource<'a>,
-    #[allow(dead_code)]
+    #[cfg(feature = "cartesian")]
     pub y_axis: YAxisSide,
 }
 
@@ -187,7 +188,7 @@ fn sanitize_dimensions(cfg: &SceneConfig) -> (f64, f64) {
     (w, h)
 }
 
-#[allow(dead_code)]
+#[cfg(any(feature = "cartesian", feature = "candlestick"))]
 pub(crate) fn resolve_downsample_cap(
     mode: DownsampleMode,
     max_points: Option<usize>,
@@ -234,6 +235,7 @@ pub(crate) fn resolve_downsample_cap(
 /// and [`SceneConfig`] into a renderer-agnostic [`SceneIr`].
 ///
 /// Direct `Numeric` and `Categorical` paths avoid per-point `String` allocations entirely.
+#[must_use]
 pub fn build_chart_scene_data(
     data: ChartData<'_>,
     hidden_series: &BTreeSet<String>,
@@ -298,10 +300,13 @@ pub fn build_chart_scene_data(
                 Some(cap) => maybe_downsample_source(source, cap),
                 None => source,
             };
+            #[cfg(not(feature = "cartesian"))]
+            let _ = y_axis;
             VisibleSeries {
                 name: Arc::from(name),
                 color: color_arc,
                 source,
+                #[cfg(feature = "cartesian")]
                 y_axis,
             }
         }
@@ -387,7 +392,7 @@ pub fn build_chart_scene_data(
                     )
                 })
                 .collect(),
-            ChartData::Candles(_) => unreachable!(),
+            ChartData::Candles(_) => return empty_scene(w, h, hit_mode_for_kind(cfg.kind)),
         };
 
         let scene = match cfg.kind {
@@ -435,7 +440,7 @@ pub fn build_chart_scene_data(
                     empty_scene(w, h, HitMode::PolarRing)
                 }
             }
-            ChartKind::Candlestick => unreachable!(),
+            ChartKind::Candlestick => empty_scene(w, h, HitMode::CartesianX),
             _ => {
                 #[cfg(feature = "cartesian")]
                 {
@@ -454,6 +459,7 @@ pub fn build_chart_scene_data(
 
 /// Zero-copy convenience entry point compiling [`NumericSeriesRef`] slices directly without
 /// per-point `String` allocations.
+#[must_use]
 pub fn build_chart_scene_numeric(
     series: &[NumericSeriesRef<'_>],
     hidden_series: &BTreeSet<String>,
@@ -464,6 +470,7 @@ pub fn build_chart_scene_numeric(
 
 /// Compiles chart series or candlestick data and options into a renderer-agnostic [`SceneIr`].
 /// Delegates directly to [`build_chart_scene_data`].
+#[must_use]
 pub fn build_chart_scene(
     series: &[ChartSeries],
     candles: &[Candle],

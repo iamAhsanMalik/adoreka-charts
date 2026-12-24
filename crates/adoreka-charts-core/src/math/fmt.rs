@@ -1,8 +1,8 @@
-//! Safe zero-allocation fixed-point coordinate formatters for SVG paths (zero `unsafe`).
+//! Fixed-point coordinate formatters for SVG paths.
 
 use std::fmt::Write as _;
 
-/// Formats `val` with `PLACES` decimal digits into `out` without heap allocation or `unsafe`.
+/// Formats `val` with `PLACES` decimal digits directly into `out`.
 /// Falls back to `core::fmt` for non-finite values or magnitudes exceeding safe `i64` scaling.
 #[inline]
 pub(crate) fn push_fixed<const PLACES: u8>(out: &mut String, val: f64) {
