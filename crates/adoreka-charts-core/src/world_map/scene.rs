@@ -102,6 +102,7 @@ impl MarkerStatus {
 
 /// Arbitrary geographic point marker / proportional bubble rendered on the map.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct MapMarker {
     pub id: String,
@@ -168,6 +169,7 @@ impl MapMarker {
 
 /// Zoom thresholds and cap controlling progressive on-map country labels.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct CountryLabelConfig {
     /// Minimum zoom level at which major countries (`area_km2 >= 1_200_000`) appear.
@@ -397,6 +399,7 @@ pub struct ProjectedCountry {
 /// Only derives `Serialize` (not `Deserialize`) under the `serde` feature because `compass`
 /// borrows a static string slice.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct ProjectedRoute {
     pub id: String,
@@ -420,6 +423,7 @@ pub struct ProjectedRoute {
 
 /// Projected 2D marker bubble ready for delegated `<svg>` rendering and hit-testing.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct ProjectedMarker {
     pub id: String,
@@ -437,6 +441,7 @@ pub struct ProjectedMarker {
 
 /// Collision-resolved, zoom-gated country label placed directly on the map canvas.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct PlacedCountryLabel {
     pub name: &'static str,
@@ -472,6 +477,7 @@ pub struct PlacedCallout {
 /// Only derives `Serialize` (not `Deserialize`) under the `serde` feature because contained
 /// [`ProjectedCountry`] and [`ProjectedRoute`] items borrow static string slices.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct ProjectedWorldScene {
     pub width: f64,
