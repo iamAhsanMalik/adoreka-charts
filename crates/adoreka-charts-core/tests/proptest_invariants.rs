@@ -301,4 +301,76 @@ proptest! {
             prop_assert!((ba.rows[0].py.unwrap() - bb.rows[0].py.unwrap()).abs() < 1e-6);
         }
     }
+
+    #[test]
+    fn waterfall_running_total_invariants(
+        deltas in prop::collection::vec(-500.0_f64..500.0_f64, 2..25),
+        total_mask in prop::collection::vec(any::<bool>(), 2..25),
+    ) {
+        let len = deltas.len().min(total_mask.len());
+        let deltas = &deltas[..len];
+        let totals: BTreeSet<usize> = total_mask[..len]
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &is_t)| is_t.then_some(i))
+            .collect();
+
+        let steps = adoreka_charts_core::compute_waterfall_steps(deltas, &totals);
+        prop_assert_eq!(steps.len(), len);
+        let mut expected_running = 0.0_f64;
+        for (i, step) in steps.iter().enumerate() {
+            if totals.contains(&i) {
+                prop_assert_eq!(step.start, 0.0);
+                prop_assert!((step.end - expected_running).abs() <= 1e-9);
+            } else {
+                prop_assert!((step.start - expected_running).abs() <= 1e-9);
+                expected_running += deltas[i];
+                prop_assert!((step.end - expected_running).abs() <= 1e-9);
+            }
+        }
+
+        let series = vec![ChartSeries::new(
+            "Bridge",
+            deltas
+                .iter()
+                .enumerate()
+                .map(|(i, &v)| DataPoint::new(format!("S{i}"), v))
+                .collect(),
+        )];
+        let cfg = SceneConfig::new(ChartKind::Waterfall).with_waterfall_totals(totals);
+        let sc = build_chart_scene(&series, &[], &BTreeSet::new(), &cfg);
+        prop_assert_eq!(sc.hit_buckets.len(), len);
+        let svg = sc.to_svg_string();
+        prop_assert!(!svg.contains("NaN"));
+    }
+
+    #[test]
+    fn bollinger_and_moving_average_invariants(
+        vals in prop::collection::vec(-1e6_f64..1e6_f64, 1..40),
+        period in 1usize..12usize,
+    ) {
+        let s = adoreka_charts_core::sma(&vals, period);
+        let e = adoreka_charts_core::ema(&vals, period);
+        let bb = adoreka_charts_core::bollinger_bands(&vals, period, 2.0);
+        prop_assert_eq!(s.len(), vals.len());
+        prop_assert_eq!(e.len(), vals.len());
+        prop_assert_eq!(bb.upper.len(), vals.len());
+        prop_assert_eq!(bb.middle.len(), vals.len());
+        prop_assert_eq!(bb.lower.len(), vals.len());
+
+        let vmin = vals.iter().copied().fold(f64::INFINITY, f64::min);
+        let vmax = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        for i in 0..vals.len() {
+            if i + 1 < period {
+                prop_assert!(s[i].is_nan());
+                prop_assert!(e[i].is_nan());
+                prop_assert!(bb.middle[i].is_nan());
+            } else {
+                prop_assert!(s[i].is_finite() && s[i] >= vmin - 1e-6 && s[i] <= vmax + 1e-6);
+                prop_assert!(e[i].is_finite() && e[i] >= vmin - 1e-6 && e[i] <= vmax + 1e-6);
+                prop_assert!(bb.lower[i] <= bb.middle[i] + 1e-6);
+                prop_assert!(bb.middle[i] <= bb.upper[i] + 1e-6);
+            }
+        }
+    }
 }
