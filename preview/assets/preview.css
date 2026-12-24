@@ -169,6 +169,7 @@ html[data-theme="light"] .dx-app-shell {
 [data-chart-tooltip],
 [data-world-map-tooltip],
 [data-world-map-callout],
+[data-world-map-selection-callout],
 [data-chart-canvas] text {
   letter-spacing: normal;
 }

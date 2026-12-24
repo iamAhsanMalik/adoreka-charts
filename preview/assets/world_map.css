@@ -106,8 +106,11 @@
 
 [data-world-map-tooltip],
 [data-world-map-callout],
+[data-world-map-selection-callout],
 .wm-search-flag,
-.wm-compare-chip {
+.wm-search-item-main,
+.wm-compare-chip,
+.wm-compare-card-head {
   font-family: "Twemoji Country Flags", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", var(--kit-font-sans, system-ui, sans-serif);
 }
 
