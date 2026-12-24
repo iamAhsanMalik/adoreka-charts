@@ -143,6 +143,7 @@ impl MapRoute {
 
 /// Haversine great-circle distance in kilometers.
 /// Returns `NaN` if any input coordinate is non-finite.
+#[must_use]
 pub fn distance_km(lon1: f64, lat1: f64, lon2: f64, lat2: f64) -> f64 {
     if !lon1.is_finite() || !lat1.is_finite() || !lon2.is_finite() || !lat2.is_finite() {
         return f64::NAN;
@@ -413,6 +414,7 @@ pub fn country_index_at_lon_lat(lon: f64, lat: f64) -> Option<usize> {
 }
 
 /// Returns the Natural Earth country name containing `(lon, lat)`, or `None` over open water.
+#[must_use]
 pub fn country_at_lon_lat(lon: f64, lat: f64) -> Option<&'static str> {
     country_index_at_lon_lat(lon, lat).map(|idx| COUNTRIES[idx].name)
 }
@@ -421,6 +423,7 @@ pub fn country_at_lon_lat(lon: f64, lat: f64) -> Option<&'static str> {
 /// `0.0` km distance for interior hits), or falls back to the nearest Natural Earth coastline
 /// vertex by exact geodesic Haversine distance when `(lon, lat)` lies over open water or in a
 /// border gap.
+#[must_use]
 pub fn nearest_country(lon: f64, lat: f64) -> Option<(&'static str, f64)> {
     if !lon.is_finite() || !lat.is_finite() {
         return None;

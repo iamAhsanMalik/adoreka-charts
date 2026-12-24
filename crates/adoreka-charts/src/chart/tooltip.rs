@@ -219,7 +219,7 @@ pub fn Tooltip(
             "aria-live": "polite",
             "aria-atomic": "true",
             "data-chart-sr-live": "",
-            style: "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;",
+            style: crate::SR_ONLY_STYLE,
             "{sr_announcement}"
         }
         div {

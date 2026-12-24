@@ -33,7 +33,7 @@ pub(crate) fn ChartA11yTable(scene: SceneProp, table_id: String, caption: String
         table {
             id: "{table_id}",
             "data-chart-a11y-table": "",
-            style: "position:absolute;left:0;top:0;display:block;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap;border:0;",
+            style: crate::SR_ONLY_STYLE,
             caption { "{caption}" }
             thead {
                 tr {

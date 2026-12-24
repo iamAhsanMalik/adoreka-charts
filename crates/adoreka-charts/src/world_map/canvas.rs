@@ -456,14 +456,12 @@ pub fn Canvas(
                     let sc = Rc::clone(&ctx.scene.peek());
                     let ov_key_opt = active_overlay_key.peek().clone();
                     if let Some(ov_key) = ov_key_opt {
-                        let still_exists = sc
-                            .routes
-                            .iter()
-                            .any(|r| format!("rt-{}", r.id) == ov_key)
-                            || sc
-                                .callouts
-                                .iter()
-                                .any(|c| format!("pc-{}", c.code) == ov_key);
+                        let still_exists = ov_key
+                            .strip_prefix("rt-")
+                            .is_some_and(|id| sc.routes.iter().any(|r| r.id == id))
+                            || ov_key
+                                .strip_prefix("pc-")
+                                .is_some_and(|code| sc.callouts.iter().any(|c| c.code == code));
                         if still_exists {
                             let moved = (*ctx.hover_client.peek()).is_none_or(|(px, py)| {
                                 (pt.x - px).abs() >= 1.0 || (pt.y - py).abs() >= 1.0
@@ -475,7 +473,7 @@ pub fn Canvas(
                         }
                         active_overlay_key.set(None);
                     }
-                    // Delegated hit-testing replaces per-country & per-marker boxed closures!
+                    // Delegated hit-testing avoids per-country and per-marker closures.
                     let cam = *ctx.camera.peek();
                     let tf = ViewBoxTransform::from_rect(*svg_rect.peek(), sc.width, sc.height);
                     let (vx, vy) = tf.client_to_viewbox(pt.x, pt.y);

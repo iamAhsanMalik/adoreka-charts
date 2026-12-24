@@ -267,6 +267,7 @@ impl ChartContext {
 
     /// Returns non-fatal scene compilation diagnostics (e.g., `XScaleFallback`,
     /// `DuplicateJoinedLabel`).
+    #[must_use]
     pub fn warnings(&self) -> Vec<SceneWarning> {
         self.scene.read().warnings.clone()
     }
@@ -390,6 +391,7 @@ impl ChartContext {
     }
 
     /// Exports the current compiled chart scene as a standalone XML SVG string.
+    #[must_use]
     pub fn export_svg(&self) -> String {
         let sid = self.surface_id.read();
         adoreka_charts_core::to_svg_string_with_prefix(
@@ -399,6 +401,7 @@ impl ChartContext {
     }
 
     /// Exports the current compiled chart scene's data buckets as an RFC-4180 CSV string.
+    #[must_use]
     pub fn export_csv(&self) -> String {
         self.scene.read().to_csv_string()
     }
@@ -406,6 +409,7 @@ impl ChartContext {
     /// Renders the current compiled chart scene to an offscreen HiDPI HTML5 Canvas2D on `wasm32`
     /// styled from this chart's own `<figure>` element without cloning `SceneIr` (returns `None`
     /// on non-wasm targets).
+    #[must_use]
     pub fn export_png(&self, scale: f64) -> Option<String> {
         let sc = Rc::clone(&self.scene.read());
         let id = format!("dx-chart-fig-{}", self.surface_id.read());

@@ -58,6 +58,15 @@ mod inner {
 
     impl<'a> SingleSource<'a> {
         #[inline]
+        fn len(&self) -> usize {
+            match self {
+                Self::Points(pts) => pts.len(),
+                Self::Numeric(n) => n.len(),
+                Self::Categorical(c) => c.len(),
+            }
+        }
+
+        #[inline]
         fn label_at(&self, i: usize) -> Cow<'a, str> {
             match self {
                 Self::Points(pts) => pts
@@ -181,7 +190,7 @@ mod inner {
                     }
                 }
             }
-            ChartData::Candles(_) => unreachable!(),
+            ChartData::Candles(_) => return None,
         }
         if sources.is_empty() {
             return None;
@@ -191,11 +200,7 @@ mod inner {
             let mut labels: Vec<Cow<'a, str>> = Vec::new();
             let mut seen: HashSet<Cow<'a, str>> = HashSet::new();
             for src in &sources {
-                let len = match src {
-                    SingleSource::Points(pts) => pts.len(),
-                    SingleSource::Numeric(n) => n.len(),
-                    SingleSource::Categorical(c) => c.len(),
-                };
+                let len = src.len();
                 for i in 0..len {
                     let lbl = src.label_at(i);
                     if seen.insert(lbl.clone()) {
@@ -210,29 +215,11 @@ mod inner {
             return Some(RawOrder::Joined { labels, cont_x });
         }
 
-        let len = sources
-            .iter()
-            .map(|src| match src {
-                SingleSource::Points(pts) => pts.len(),
-                SingleSource::Numeric(n) => n.len(),
-                SingleSource::Categorical(c) => c.len(),
-            })
-            .max()
-            .unwrap_or(0);
+        let len = sources.iter().map(SingleSource::len).max().unwrap_or(0);
         if len == 0 {
             return None;
         }
-        let first_idx = sources
-            .iter()
-            .position(|src| {
-                let slen = match src {
-                    SingleSource::Points(pts) => pts.len(),
-                    SingleSource::Numeric(n) => n.len(),
-                    SingleSource::Categorical(c) => c.len(),
-                };
-                slen == len
-            })
-            .unwrap_or(0);
+        let first_idx = sources.iter().position(|src| src.len() == len).unwrap_or(0);
         let first = sources.swap_remove(first_idx);
         let (has_labels, numeric_x) = match &first {
             SingleSource::Numeric(n) => (n.x().is_some(), n.x()),

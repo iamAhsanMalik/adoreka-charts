@@ -3,7 +3,7 @@
 //! - Exact inverse projection (`unproject_point`) for clicking anywhere on ocean or land
 //! - Equirectangular Flat projection with Sutherland–Hodgman antimeridian ring splitting
 //! - O(1) case-insensitive country reference metadata (`CountryMeta`, `CountryInfo`, `iso2_to_flag`)
-//! - Apple Maps–inspired color themes (`MapTheme::AppleDark`, `AppleLight`, `Political`, `Atlas`, `Monochrome`)
+//! - Built-in color themes (`MapTheme::AppleDark`, `AppleLight`, `Political`, `Atlas`, `Monochrome`)
 //! - Spherical SLERP great-circle routes, Haversine distance (`km` / `nm` / `mi`),
 //!   forward compass bearing, freight transit-time estimation, and ray-casting `nearest_country`
 //! - Pre-compiled [`ProjectedWorldScene`] for zero-reprojection hover in Dioxus (`Memo<Rc<_>>`)

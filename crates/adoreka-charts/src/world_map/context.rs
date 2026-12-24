@@ -318,6 +318,7 @@ impl WorldMapContext {
     }
 
     /// Resolves full static + extensible [`CountryInfo`] for any Natural Earth country name.
+    #[must_use]
     pub fn country_info(&self, name: &str) -> Option<CountryInfo> {
         let metric = self.country_values.read().get(name).copied();
         let custom = self
@@ -330,6 +331,7 @@ impl WorldMapContext {
     }
 
     /// Returns the full [`CountryInfo`] for the currently selected country, if any.
+    #[must_use]
     pub fn selected_info(&self) -> Option<CountryInfo> {
         let name = self.selected_country.read().clone()?;
         self.country_info(&name)

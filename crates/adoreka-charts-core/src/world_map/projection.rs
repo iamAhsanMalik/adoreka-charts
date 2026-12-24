@@ -124,6 +124,7 @@ fn push_horizon_arc(d: &mut String, ax: f64, ay: f64, bx: f64, by: f64, cx: f64,
 }
 
 /// Projects `(lon, lat)` in degrees to 2D SVG coordinates with hemisphere visibility.
+#[must_use]
 pub fn project_point(
     lon: f64,
     lat: f64,
@@ -175,6 +176,7 @@ pub fn project_point(
 /// Exact inverse projection from SVG viewBox `(x, y)` back to WGS84 `(lon, lat)` degrees.
 /// Returns `None` if inputs/camera are non-finite, `(x, y)` lies outside the 3D Globe disk,
 /// or latitude falls outside `[-90, 90]`.
+#[must_use]
 pub fn unproject_point(
     x: f64,
     y: f64,
@@ -851,6 +853,7 @@ impl MapRegion {
 ///
 /// Safely handles antimeridian-crossing bounds (when `min_lon > max_lon`, e.g. `150.0` to `-140.0`),
 /// inverted latitude bounds, degenerate point bounds, and non-finite inputs.
+#[must_use]
 pub fn fit_bounds(
     min_lon: f64,
     max_lon: f64,
@@ -942,6 +945,7 @@ pub fn fit_bounds(
 
 /// Smoothly interpolates between two [`MapCamera`] positions using cubic ease-out and
 /// shortest-arc longitude wrapping across the ±180° antimeridian.
+#[must_use]
 pub fn interpolate_camera(from: MapCamera, to: MapCamera, t: f64) -> MapCamera {
     if !t.is_finite() {
         return to;

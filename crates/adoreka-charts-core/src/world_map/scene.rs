@@ -597,6 +597,7 @@ pub fn layout_callouts(
 
 /// Compiles the full 177-country Natural Earth scene, graticule, SLERP routes, choropleth
 /// intensities, and collision-free callouts into a single cacheable [`ProjectedWorldScene`].
+#[must_use]
 pub fn build_world_map_scene(
     projection: MapProjection,
     cam: MapCamera,
@@ -838,6 +839,7 @@ fn layout_country_labels(
 
 /// Compiles the full 177-country Natural Earth scene using explicit [`WorldMapConfig`] bounds.
 #[allow(clippy::too_many_arguments)]
+#[must_use]
 pub fn build_world_map_scene_with_config(
     projection: MapProjection,
     cam: MapCamera,
@@ -865,6 +867,7 @@ pub fn build_world_map_scene_with_config(
 /// choropleth scaling, weighted/animated SLERP routes, collision-free callouts, and optional
 /// zoom-aware progressive country labels.
 #[allow(clippy::too_many_arguments)]
+#[must_use]
 pub fn build_world_map_scene_full(
     projection: MapProjection,
     cam: MapCamera,

@@ -973,11 +973,11 @@ pub const KEYBOARD_ROWS: &[KeyRow] = &[
 ];
 
 pub const CODE_INSTALL: &str = r##"[dependencies]
-dioxus = { version = "0.8.0-alpha.4", features = ["web"] }
+dioxus = { version = "=0.8.0-alpha.4", features = ["web"] }
 adoreka-charts = { version = "0.1.0", features = ["full"] }
 
 # Feature flags:
-# - default = ["svg", "area", "bar", "line", "pie", "radar", "radial", "candlestick", "scatter", "sparkline"]
+# - default = ["canvas", "cartesian", "polar", "candlestick"]
 # - "canvas"    (HiDPI HTML5 Canvas2D backend on wasm32; SVG always available)
 # - "cartesian" / "polar" / "candlestick" (default chart families)
 # - "world-map" (Flat & 3D Globe WorldMap primitives)

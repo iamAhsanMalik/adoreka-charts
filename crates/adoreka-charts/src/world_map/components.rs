@@ -144,7 +144,7 @@ pub fn CountryCard(
                 }
             } else if let Some(click) = ocean_click {
                 div { "data-card-header": "",
-                    strong { "data-card-name": "", "🌊 Open Water" }
+                    strong { "data-card-name": "", "Open Water" }
                     button {
                         r#type: "button",
                         "data-card-close": "",
@@ -198,7 +198,7 @@ pub fn Controls(
     let is_flat = *ctx.projection.read() == MapProjection::Flat;
     let active_theme = *ctx.theme.read();
     let is_rot = *ctx.auto_rotate.read();
-    let show_rotate_btn = show_rotate && cfg!(target_arch = "wasm32");
+    let show_rotate_btn = show_rotate;
 
     rsx! {
         div {
@@ -219,7 +219,7 @@ pub fn Controls(
                         };
                         ctx.set_projection(next);
                     },
-                    if is_flat { "3D Globe" } else { "Flat Map" }
+                    "3D Globe"
                 }
             }
             if show_theme {
@@ -426,7 +426,7 @@ pub fn Tooltip(
             "aria-live": "polite",
             "aria-atomic": "true",
             "data-world-map-sr-live": "",
-            style: "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;",
+            style: crate::SR_ONLY_STYLE,
             "{sr_announcement}"
         }
         div {

@@ -1,5 +1,5 @@
 //! Static geographic, political, and reference metadata for all 177 Natural Earth 1:110m
-//! countries/territories, zero-KB Unicode flag generation, and Apple Maps–inspired color themes.
+//! countries and territories, regional-indicator Unicode flags, and built-in map color themes.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -52,15 +52,15 @@ impl Continent {
     }
 }
 
-/// Built-in colorful and headless map styling themes (including Apple Maps–inspired palettes).
+/// Built-in color and headless map styling themes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum MapTheme {
-    /// Deep ocean navy with lush, muted Apple Maps dark-mode continent colors & globe halo.
+    /// Dark ocean navy with muted dark-mode continent colors and globe atmosphere.
     #[default]
     AppleDark,
-    /// Bright sky-aqua ocean with crisp Apple Maps daytime pastel-biome continent colors.
+    /// Light ocean blue with daytime pastel continent colors.
     AppleLight,
     /// High-contrast 8-color political atlas where neighboring countries stand out clearly.
     Political,
@@ -212,6 +212,7 @@ pub struct CountryInfo {
 }
 
 /// Converts a 2-letter ASCII ISO-3166 country code (e.g. `"MY"`, `"BR"`) into its Unicode flag emoji.
+#[must_use]
 pub fn iso2_to_flag(iso2: &str) -> String {
     let bytes = iso2.as_bytes();
     if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1].is_ascii_alphabetic() {
@@ -385,6 +386,7 @@ fn with_lower<R>(name: &str, f: impl FnOnce(&str) -> R) -> R {
 
 /// Looks up curated static metadata for any Natural Earth country name in O(1) time
 /// (case-insensitive, with automatic `ADMIN`/`NAME` alias normalization).
+#[must_use]
 pub fn country_meta(name: &str) -> Option<&'static CountryMeta> {
     with_lower(name, |lower| {
         meta_index().get(lower).map(|&idx| &COUNTRY_META_TABLE[idx])
@@ -436,6 +438,7 @@ pub fn port_presets() -> Vec<GeoLocation> {
 
 /// Resolves complete static + extensible [`CountryInfo`] for any of the 177 Natural Earth
 /// countries (case-insensitive, with automatic alias resolution such as `"United States"`).
+#[must_use]
 pub fn resolve_country_info(
     name: &str,
     metric_value: Option<f64>,

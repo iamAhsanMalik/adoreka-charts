@@ -81,3 +81,6 @@ pub mod prelude {
         resolve_country_info, unproject_point,
     };
 }
+
+/// Visually-hidden inline CSS for screen-reader-only live regions and data tables.
+pub(crate) const SR_ONLY_STYLE: &str = "position:absolute;left:0;top:0;display:block;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap;border:0;";

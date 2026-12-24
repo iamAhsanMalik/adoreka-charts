@@ -298,7 +298,28 @@ impl Scale {
         }
     }
 
+    #[inline]
+    fn sanitize_log_params(base: f64, domain_min: f64, domain_max: f64) -> (f64, f64, f64) {
+        let b = if base.is_finite() && base > 1.0 {
+            base
+        } else {
+            10.0
+        };
+        let lo = if domain_min.is_finite() && domain_min > 0.0 {
+            domain_min
+        } else {
+            1e-9
+        };
+        let hi = if domain_max.is_finite() && domain_max > lo {
+            domain_max
+        } else {
+            lo * b
+        };
+        (b, lo, hi)
+    }
+
     /// Maps a domain value (or category index) into pixel range coordinates.
+    #[must_use]
     pub fn map(&self, value: f64) -> f64 {
         match *self {
             Self::Category {
@@ -351,21 +372,7 @@ impl Scale {
                 if value.is_nan() {
                     return f64::NAN;
                 }
-                let b = if base.is_finite() && base > 1.0 {
-                    base
-                } else {
-                    10.0
-                };
-                let lo = if domain_min.is_finite() && domain_min > 0.0 {
-                    domain_min
-                } else {
-                    1e-9
-                };
-                let hi = if domain_max.is_finite() && domain_max > lo {
-                    domain_max
-                } else {
-                    lo * b
-                };
+                let (b, lo, hi) = Self::sanitize_log_params(base, domain_min, domain_max);
                 let safe_v = value.max(lo);
                 let log_lo = lo.log(b);
                 let log_hi = hi.log(b);
@@ -387,6 +394,7 @@ impl Scale {
     }
 
     /// Inverse mapping from pixel coordinate back to domain space.
+    #[must_use]
     pub fn invert(&self, px: f64) -> f64 {
         match *self {
             Self::Category {
@@ -431,21 +439,7 @@ impl Scale {
                 range_start,
                 range_end,
             } => {
-                let b = if base.is_finite() && base > 1.0 {
-                    base
-                } else {
-                    10.0
-                };
-                let lo = if domain_min.is_finite() && domain_min > 0.0 {
-                    domain_min
-                } else {
-                    1e-9
-                };
-                let hi = if domain_max.is_finite() && domain_max > lo {
-                    domain_max
-                } else {
-                    lo * b
-                };
+                let (b, lo, hi) = Self::sanitize_log_params(base, domain_min, domain_max);
                 let r_span = range_end - range_start;
                 if r_span.abs() <= 1e-12 {
                     return lo;
@@ -472,6 +466,7 @@ impl Scale {
     }
 
     /// Generates human-readable tick positions in domain space.
+    #[must_use]
     pub fn ticks(&self, target_count: usize) -> Vec<f64> {
         let count = target_count.max(2);
         match *self {

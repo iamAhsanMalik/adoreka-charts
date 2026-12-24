@@ -1,4 +1,4 @@
-# cargo-deny supply-chain configuration for dioxus-charts
+# cargo-deny supply-chain configuration for adoreka-charts
 
 [advisories]
 version = 2
