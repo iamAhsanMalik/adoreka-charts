@@ -14,7 +14,7 @@ test.describe("Browser Smoke & Regression Guardrails", () => {
 
     const navStart = Date.now();
     await page.goto("/");
-    await page.getByRole("button", { name: /Explore All 15 Charts/i }).click();
+    await page.getByRole("button", { name: /Explore All 16 Charts/i }).click();
     await expect(page.locator("[data-chart]").first()).toBeVisible();
     const firstChartMs = Date.now() - navStart;
 
@@ -97,7 +97,7 @@ test.describe("Browser Smoke & Regression Guardrails", () => {
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
     expect(rafStats.sameSceneNode).toBe(true);
-    expect(metrics.chartCount).toBeGreaterThanOrEqual(15);
+    expect(metrics.chartCount).toBeGreaterThanOrEqual(16);
     expect(metrics.svgDomNodes).toBeGreaterThan(0);
     // Flake-resistant ceiling guardrails (fail only on severe regressions)
     expect(firstChartMs).toBeLessThan(15_000);
@@ -131,7 +131,7 @@ test.describe("Browser Smoke & Regression Guardrails", () => {
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
     await page.goto("/");
-    await page.getByRole("button", { name: /Explore All 15 Charts/i }).click();
+    await page.getByRole("button", { name: /Explore All 16 Charts/i }).click();
     await expect(page.getByTestId("open-perf-lab")).toBeVisible();
     await page.getByTestId("open-perf-lab").click();
     await expect(page.getByTestId("perf-run")).toBeVisible();
@@ -238,7 +238,7 @@ test.describe("Browser Smoke & Regression Guardrails", () => {
 
     const start = Date.now();
     await page.goto("/");
-    await page.getByRole("button", { name: /Explore All 15 Charts/i }).click();
+    await page.getByRole("button", { name: /Explore All 16 Charts/i }).click();
     await expect(page.locator("[data-chart]").first()).toBeVisible();
     const mobileRenderMs = Date.now() - start;
 

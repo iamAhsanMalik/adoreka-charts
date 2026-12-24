@@ -7,7 +7,7 @@ test.describe("WCAG 2.1 AA Accessibility (Axe-core)", () => {
   }) => {
     await page.goto("/");
     await expect(page.locator(".kit-landing-hero")).toBeVisible();
-    await page.getByRole("button", { name: /Explore All 15 Charts/i }).click();
+    await page.getByRole("button", { name: /Explore All 16 Charts/i }).click();
     await expect(page.locator("[data-chart]").first()).toBeVisible();
     await expect(page.locator("[data-world-map]")).toBeVisible();
 
