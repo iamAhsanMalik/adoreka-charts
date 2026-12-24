@@ -188,7 +188,7 @@ pub fn ThemingView() -> Element {
             DocHeader {
                 eyebrow: "GETTING STARTED",
                 title: "Theming & CSS Tokens",
-                lead: "Every chart and map primitive is 100% headless: style any surface, mark, candlestick, legend button, tooltip, or ocean fill with --dx-* CSS tokens and data-* selectors."
+                lead: "Every chart and map primitive is headless: style any surface, mark, candlestick, legend button, tooltip, or ocean fill with --dx-* CSS tokens and data-* selectors."
             }
             section { id: "headless-model", class: "dx-doc-section",
                 h2 { class: "dx-h2", "Headless Styling Model" }
@@ -220,7 +220,7 @@ pub fn ChartCategoryView(
     let (title, lead, kind, code) = match page_id {
         "charts-area" => (
             "Area & Stacked Area",
-            "Seam-free monotone or linear cumulative trends with automatic peak callouts, NaN gap splitting, and 100% expanded channel mix.",
+            "Monotone or linear cumulative trends with automatic peak callouts, NaN gap splitting, and 100% expanded channel mix.",
             ChartKind::StackedArea,
             CODE_QUICKSTART,
         ),

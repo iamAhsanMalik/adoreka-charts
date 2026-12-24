@@ -1,5 +1,5 @@
-//! Pure-Rust numerical algorithms: Heckbert nice ticks, zero-clone single/multi-series LTTB
-//! downsampling, zero-allocation Fritsch–Butland monotone cubic Hermite splines, and safe
+//! Pure-Rust numerical algorithms: Heckbert nice ticks, index-only single/multi-series LTTB
+//! downsampling, single-buffer Fritsch–Butland monotone cubic Hermite splines, and safe
 //! fixed-point SVG path geometry builders.
 
 mod curves;

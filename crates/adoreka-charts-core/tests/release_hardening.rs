@@ -783,3 +783,39 @@ fn scales_shapes_exports_analytics_and_dual_axis_nan_invariants() {
     );
     assert_eq!(dense_bar.hit_buckets.len(), 1000);
 }
+
+#[test]
+fn lttb_single_handles_extreme_f64_span_without_overflow() {
+    // 4+ consecutive 1e308 values in a single bucket plus a -1e308 trough:
+    // unnormalized sums and half-scaled sums both overflow f64::MAX.
+    let mut vals = vec![1e308_f64; 60];
+    vals[27] = -1e308_f64;
+    let idx = adoreka_charts_core::math::lttb_downsample_by(vals.len(), |i| vals[i], 10);
+    assert_eq!(idx.len(), 10);
+    assert_eq!(idx[0], 0);
+    assert_eq!(*idx.last().unwrap(), 59);
+    assert!(
+        idx.contains(&27),
+        "single-series LTTB must preserve the -1e308 trough without overflowing: {idx:?}"
+    );
+}
+
+#[test]
+fn lttb_single_handles_extreme_f64_with_nan_gaps() {
+    let mut vals = vec![1e308_f64; 80];
+    vals[20] = -1e308_f64;
+    vals[40] = f64::NAN;
+    vals[41] = f64::NAN;
+    vals[60] = -1e308_f64;
+    let idx = adoreka_charts_core::math::lttb_downsample_by(vals.len(), |i| vals[i], 14);
+    assert!(idx.len() <= 14);
+    assert!(idx.windows(2).all(|w| w[0] < w[1]));
+    assert!(
+        idx.iter().any(|&i| vals[i].is_nan()),
+        "mixed NaN + extreme values must retain a gap separator: {idx:?}"
+    );
+    assert!(
+        idx.contains(&20) || idx.contains(&60),
+        "extreme finite troughs must be preserved alongside NaN gaps: {idx:?}"
+    );
+}

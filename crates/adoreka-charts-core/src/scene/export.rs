@@ -352,22 +352,26 @@ pub fn to_csv_string(scene: &SceneIr) -> String {
         out.push_str(",Value\n");
         for b in &scene.hit_buckets {
             push_csv_escaped(&mut out, &b.label);
-            if let Some(r) = b.rows.first() {
-                out.push(',');
-                if r.raw.is_finite() {
-                    let _ = write!(out, "{}", r.raw);
-                }
+            out.push(',');
+            if let Some(r) = b.rows.first()
+                && r.raw.is_finite()
+            {
+                let _ = write!(out, "{}", r.raw);
             }
             out.push('\n');
         }
     } else {
         let mut columns: Vec<&str> = Vec::new();
+        let mut col_index: std::collections::HashMap<&str, usize> =
+            std::collections::HashMap::new();
         for b in &scene.hit_buckets {
             for r in &b.rows {
                 let name = r.name.as_ref();
-                if !columns.contains(&name) {
+                col_index.entry(name).or_insert_with(|| {
+                    let idx = columns.len();
                     columns.push(name);
-                }
+                    idx
+                });
             }
         }
         for col in &columns {
@@ -375,16 +379,22 @@ pub fn to_csv_string(scene: &SceneIr) -> String {
             push_csv_escaped(&mut out, col);
         }
         out.push('\n');
+        let mut row_vals: Vec<Option<f64>> = vec![None; columns.len()];
         for b in &scene.hit_buckets {
             push_csv_escaped(&mut out, &b.label);
-            if !b.rows.is_empty() {
-                for col in &columns {
-                    out.push(',');
-                    if let Some(r) = b.rows.iter().find(|r| r.name.as_ref() == *col)
-                        && r.raw.is_finite()
-                    {
-                        let _ = write!(out, "{}", r.raw);
-                    }
+            row_vals.fill(None);
+            for r in &b.rows {
+                if let Some(&idx) = col_index.get(r.name.as_ref())
+                    && row_vals[idx].is_none()
+                    && r.raw.is_finite()
+                {
+                    row_vals[idx] = Some(r.raw);
+                }
+            }
+            for val in &row_vals {
+                out.push(',');
+                if let Some(v) = val {
+                    let _ = write!(out, "{v}");
                 }
             }
             out.push('\n');
@@ -620,7 +630,7 @@ mod tests {
         assert!(csv.contains("\"'@SUM(1)\""));
         assert!(csv.contains("\"'\t=1\""));
         assert!(csv.contains("\"' =2\""));
-        assert!(csv.contains("\n-42.5\n"));
-        assert!(csv.contains("\n+10\n"));
+        assert!(csv.contains("\n-42.5,,,\n"));
+        assert!(csv.contains("\n+10,,,\n"));
     }
 }

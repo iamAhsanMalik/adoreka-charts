@@ -39,6 +39,7 @@ opt-level = 3
 [profile.dev]
 debug = 0
 
+# Temporary pin for unreleased Dioxus 0.8 alpha fixes; remove once dioxus 0.8 stable ships on crates.io.
 [patch.crates-io]
 const-array-vec = { git = "https://github.com/DioxusLabs/dioxus", rev = "d2a18ae3dc7a4cf51ed684e074e38590a46334ee" }
 const-serialize = { git = "https://github.com/DioxusLabs/dioxus", rev = "d2a18ae3dc7a4cf51ed684e074e38590a46334ee" }

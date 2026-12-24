@@ -114,7 +114,8 @@ pub fn Legend(
     if kind == ChartKind::Candlestick {
         return rsx! {};
     }
-    let meta = collect_series_meta(&ctx);
+    let meta_memo = use_memo(move || collect_series_meta(&ctx));
+    let meta = meta_memo.read();
 
     // Point-level legend for single-series Pie, Donut, and RadialBar charts
     if matches!(
@@ -221,9 +222,9 @@ pub fn Legend(
             role: "group",
             "aria-label": "Chart series legend",
             class: "{class}",
-            for (idx, (name, color)) in meta.into_iter().enumerate() {
+            for (idx, (name, color)) in meta.iter().enumerate() {
                 {
-                    let is_hidden = hidden.contains(&name);
+                    let is_hidden = hidden.contains(name.as_str());
                     let click_name = name.clone();
                     rsx! {
                         button {

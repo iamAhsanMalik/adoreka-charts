@@ -40,6 +40,8 @@
 /* Apple Maps–style frosted glass CountryCard inspector */
 [data-world-map-card] {
   width: min(272px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
   background: rgba(15, 23, 42, 0.88);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -60,6 +62,8 @@
 
 [data-world-map-card][data-placement="inline"] {
   width: 100%;
+  max-height: none;
+  overflow-y: visible;
   margin-top: 0;
 }
 
@@ -615,8 +619,12 @@
   cursor: pointer;
 }
 
-.wm-context-menu button[role="menuitem"]:hover,
+.wm-context-menu button[role="menuitem"]:hover {
+  background: rgba(99, 102, 241, 0.22);
+}
+
 .wm-context-menu button[role="menuitem"]:focus-visible {
   background: rgba(99, 102, 241, 0.22);
-  outline: none;
+  outline: 2px solid var(--dx-accent-text, #818cf8);
+  outline-offset: -2px;
 }

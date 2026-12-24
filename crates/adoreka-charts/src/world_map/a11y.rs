@@ -1,6 +1,6 @@
 //! Visually-hidden accessible summary table for `world_map::Canvas` covering pinned callouts,
-//! great-circle routes, proportional markers (capped at 64 entries), and choropleth country
-//! values (capped at 64 entries with notice).
+//! great-circle routes, proportional markers (capped at 64 entries), choropleth country values
+//! (capped at 64 entries with notice), and total navigable country count.
 
 use std::rc::Rc;
 
@@ -11,8 +11,18 @@ use dioxus::prelude::*;
 const MAX_CHOROPLETH_ROWS: usize = 64;
 const MAX_MARKER_ROWS: usize = 64;
 
+pub(crate) fn scene_has_a11y_table(scene: &ProjectedWorldScene) -> bool {
+    !scene.callouts.is_empty()
+        || !scene.routes.is_empty()
+        || !scene.markers.is_empty()
+        || !scene.countries.is_empty()
+}
+
 #[component]
 pub(crate) fn WorldMapA11yTable(scene: Rc<ProjectedWorldScene>, table_id: String) -> Element {
+    if !scene_has_a11y_table(&scene) {
+        return rsx! {};
+    }
     let mut choropleth: Vec<(&'static str, f64)> = scene
         .countries
         .iter()
@@ -20,13 +30,11 @@ pub(crate) fn WorldMapA11yTable(scene: Rc<ProjectedWorldScene>, table_id: String
         .collect();
     let total_choropleth = choropleth.len();
     let total_markers = scene.markers.len();
-    let has_any = !scene.callouts.is_empty()
+    let total_countries = scene.countries.len();
+    let has_data_rows = !scene.callouts.is_empty()
         || !scene.routes.is_empty()
         || total_markers > 0
         || total_choropleth > 0;
-    if !has_any {
-        return rsx! {};
-    }
     choropleth.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
     let truncated_choropleth = total_choropleth > MAX_CHOROPLETH_ROWS;
     let truncated_markers = total_markers > MAX_MARKER_ROWS;
@@ -36,7 +44,7 @@ pub(crate) fn WorldMapA11yTable(scene: Rc<ProjectedWorldScene>, table_id: String
             id: "{table_id}",
             "data-world-map-a11y-table": "",
             style: crate::SR_ONLY_STYLE,
-            caption { "World map markets, routes, markers, and country metrics" }
+            caption { "World map markets, routes, markers, and country metrics ({total_countries} countries)" }
             thead {
                 tr {
                     th { scope: "col", "Entity" }
@@ -78,6 +86,12 @@ pub(crate) fn WorldMapA11yTable(scene: Rc<ProjectedWorldScene>, table_id: String
                     tr { key: "sr-v-{name}",
                         th { scope: "row", "{name}" }
                         td { "{format_number(*val)}" }
+                    }
+                }
+                if !has_data_rows {
+                    tr {
+                        th { scope: "row", "Countries" }
+                        td { "{total_countries} available; use arrow keys and Enter to inspect." }
                     }
                 }
             }

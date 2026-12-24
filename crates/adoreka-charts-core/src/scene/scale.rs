@@ -430,7 +430,13 @@ impl Scale {
                     return domain_min;
                 }
                 let t = (px - range_start) / r_span;
-                domain_min + t * (domain_max - domain_min)
+                let span = domain_max - domain_min;
+                if span.is_finite() {
+                    domain_min + t * span
+                } else {
+                    let half = domain_max * 0.5 - domain_min * 0.5;
+                    domain_min + (t * 2.0) * half
+                }
             }
             Self::Log {
                 base,
@@ -510,7 +516,7 @@ impl Scale {
                 domain_max,
                 ..
             } => {
-                let eps = (domain_max - domain_min).abs() * 1e-6;
+                let eps = (domain_max * 0.5 - domain_min * 0.5).abs() * 2e-6;
                 let mut filtered: Vec<f64> = raw
                     .into_iter()
                     .filter(|&v| v >= domain_min - eps && v <= domain_max + eps)

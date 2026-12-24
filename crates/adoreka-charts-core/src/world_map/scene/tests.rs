@@ -654,3 +654,38 @@ fn weighted_and_animated_routes_clamp_stroke_width() {
     assert!(light.stroke_width >= 1.2 && light.stroke_width < heavy.stroke_width);
     assert!((unwt.stroke_width - 1.8).abs() < 1e-6);
 }
+
+#[test]
+fn choropleth_log_breaks_stay_finite_on_extreme_positive_range() {
+    let mut vals = HashMap::new();
+    vals.insert("United States of America".to_string(), 1e-300_f64);
+    vals.insert("Germany".to_string(), 1.0_f64);
+    vals.insert("Japan".to_string(), 1e300_f64);
+
+    let sc = build_world_map_scene_full(
+        MapProjection::Flat,
+        MapCamera::default(),
+        880.0,
+        410.0,
+        &vals,
+        &[],
+        &[],
+        &[],
+        WorldMapConfig::default().with_choropleth_scale(ChoroplethScale::Log),
+    );
+    assert_eq!(sc.choropleth_breaks.len(), 5);
+    assert!(
+        sc.choropleth_breaks
+            .iter()
+            .all(|b| b.is_finite() && *b > 0.0),
+        "all log breaks must be finite and positive: {:?}",
+        sc.choropleth_breaks
+    );
+    assert!(
+        sc.choropleth_breaks.windows(2).all(|w| w[0] < w[1]),
+        "log breaks must be strictly increasing: {:?}",
+        sc.choropleth_breaks
+    );
+    assert_eq!(sc.choropleth_breaks[0], 1e-300_f64);
+    assert_eq!(sc.choropleth_breaks[4], 1e300_f64);
+}

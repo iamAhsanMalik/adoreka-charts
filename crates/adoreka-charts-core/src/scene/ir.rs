@@ -262,7 +262,11 @@ impl HitBucket {
                 has_finite = true;
             }
         }
-        if has_finite { Some(sum) } else { None }
+        if has_finite && sum.is_finite() {
+            Some(sum)
+        } else {
+            None
+        }
     }
 }
 

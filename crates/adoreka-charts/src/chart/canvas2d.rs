@@ -31,13 +31,18 @@ fn resolve_css_color(raw: &str, style: Option<&web_sys::CssStyleDeclaration>) ->
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
-fn color_with_alpha(
-    color: &str,
-    alpha: f64,
-    style: Option<&web_sys::CssStyleDeclaration>,
-) -> String {
-    let resolved = resolve_css_color(color, style);
-    mix_color_with_alpha(&resolved, alpha)
+fn color_with_alpha(color: &str, alpha: f64, theme: &ResolvedTheme) -> String {
+    let trimmed = color.trim();
+    let resolved = if trimmed.starts_with("var(") {
+        theme
+            .var_cache
+            .get(trimmed)
+            .map(String::as_str)
+            .unwrap_or(trimmed)
+    } else {
+        trimmed
+    };
+    mix_color_with_alpha(resolved, alpha)
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
@@ -50,6 +55,7 @@ struct ResolvedTheme {
     kpi_font: String,
     val_font: String,
     axis_font: String,
+    var_cache: std::collections::HashMap<String, String>,
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
@@ -80,6 +86,61 @@ impl ResolvedTheme {
             kpi_font: format!("700 24px {font_family}"),
             val_font: format!("600 11px {font_family}"),
             axis_font: format!("500 10.5px {font_family}"),
+            var_cache: std::collections::HashMap::new(),
+        }
+    }
+
+    fn populate_var_cache(
+        &mut self,
+        scene: &adoreka_charts_core::SceneIr,
+        existing_style: Option<&web_sys::CssStyleDeclaration>,
+        window: &web_sys::Window,
+        style_el: &web_sys::Element,
+    ) {
+        use adoreka_charts_core::{Paint, SceneOp};
+        let mut missing: Vec<String> = Vec::new();
+        let mut check = |raw: &str| {
+            let t = raw.trim();
+            if t.starts_with("var(")
+                && !self.var_cache.contains_key(t)
+                && !missing.iter().any(|m| m == t)
+            {
+                missing.push(t.to_string());
+            }
+        };
+        for g in &scene.gradients {
+            check(&g.color);
+        }
+        for op in &scene.ops {
+            match op {
+                SceneOp::Line {
+                    stroke: Paint::Color(c),
+                    ..
+                } => check(c),
+                SceneOp::Path { fill, stroke, .. } | SceneOp::Circle { fill, stroke, .. } => {
+                    if let Paint::Color(c) = fill {
+                        check(c);
+                    }
+                    if let Paint::Color(c) = stroke {
+                        check(c);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if missing.is_empty() {
+            return;
+        }
+        let owned_style;
+        let st_ref = if let Some(st) = existing_style {
+            Some(st)
+        } else {
+            owned_style = window.get_computed_style(style_el).ok().flatten();
+            owned_style.as_ref()
+        };
+        for raw in missing {
+            let resolved = resolve_css_color(&raw, st_ref);
+            self.var_cache.insert(raw, resolved);
         }
     }
 }
@@ -88,7 +149,6 @@ impl ResolvedTheme {
 fn resolve_canvas_paint<'a>(
     paint: &'a adoreka_charts_core::Paint,
     theme: &'a ResolvedTheme,
-    style: Option<&web_sys::CssStyleDeclaration>,
 ) -> Option<(std::borrow::Cow<'a, str>, f64)> {
     use adoreka_charts_core::Paint;
     use std::borrow::Cow;
@@ -100,8 +160,14 @@ fn resolve_canvas_paint<'a>(
         Paint::CandleUp => Some((Cow::Borrowed(&theme.candle_up), 1.0)),
         Paint::CandleDown => Some((Cow::Borrowed(&theme.candle_down), 1.0)),
         Paint::Color(c) => {
-            if c.starts_with("var(") {
-                Some((Cow::Owned(resolve_css_color(c, style)), 1.0))
+            let trimmed = c.trim();
+            if trimmed.starts_with("var(") {
+                let resolved = theme
+                    .var_cache
+                    .get(trimmed)
+                    .map(String::as_str)
+                    .unwrap_or(trimmed);
+                Some((Cow::Borrowed(resolved), 1.0))
             } else {
                 Some((Cow::Borrowed(c.as_ref()), 1.0))
             }
@@ -222,30 +288,14 @@ fn draw_scene_to_canvas_el(
     let _ = ctx.set_transform(sx, 0.0, 0.0, sy, 0.0, 0.0);
     ctx.clear_rect(0.0, 0.0, scene.width, scene.height);
 
-    let owned_theme: ResolvedTheme;
-    let computed: Option<web_sys::CssStyleDeclaration>;
-    let needs_var_style = scene.ops.iter().any(|op| match op {
-        SceneOp::Line {
-            stroke: Paint::Color(c),
-            ..
-        } => c.starts_with("var("),
-        SceneOp::Path { fill, stroke, .. } => {
-            matches!(fill, Paint::Color(c) if c.starts_with("var("))
-                || matches!(stroke, Paint::Color(c) if c.starts_with("var("))
-        }
-        SceneOp::Circle { fill, stroke, .. } => {
-            matches!(fill, Paint::Color(c) if c.starts_with("var("))
-                || matches!(stroke, Paint::Color(c) if c.starts_with("var("))
-        }
-        _ => false,
-    }) || scene.gradients.iter().any(|g| g.color.starts_with("var("));
+    let mut owned_theme: ResolvedTheme;
     let (theme, cached_paths): (
         &ResolvedTheme,
         Option<&std::collections::HashMap<usize, web_sys::Path2d>>,
     ) = if let Some(cache) = path_cache {
         cache.sync_for_scene(scene);
         let theme_stale = cache.theme.as_ref().is_none_or(|t| t.tick != theme_tick);
-        computed = if theme_stale || needs_var_style {
+        let computed = if theme_stale {
             window.get_computed_style(style_el).ok().flatten()
         } else {
             None
@@ -253,21 +303,22 @@ fn draw_scene_to_canvas_el(
         if theme_stale {
             cache.theme = Some(ResolvedTheme::from_style(computed.as_ref(), theme_tick));
         }
+        let resolved = cache
+            .theme
+            .get_or_insert_with(|| ResolvedTheme::from_style(computed.as_ref(), theme_tick));
+        resolved.populate_var_cache(scene, computed.as_ref(), window, style_el);
         let paths_opt = if cache.paths.is_empty() {
             None
         } else {
             Some(&cache.paths)
         };
-        let resolved = cache
-            .theme
-            .get_or_insert_with(|| ResolvedTheme::from_style(computed.as_ref(), theme_tick));
-        (resolved, paths_opt)
+        (&*resolved, paths_opt)
     } else {
-        computed = window.get_computed_style(style_el).ok().flatten();
+        let computed = window.get_computed_style(style_el).ok().flatten();
         owned_theme = ResolvedTheme::from_style(computed.as_ref(), theme_tick);
+        owned_theme.populate_var_cache(scene, computed.as_ref(), window, style_el);
         (&owned_theme, None)
     };
-    let st_ref = computed.as_ref();
 
     if fill_background {
         ctx.set_global_alpha(1.0);
@@ -283,8 +334,8 @@ fn draw_scene_to_canvas_el(
     let grad_bot = (scene.plot_box.y + scene.plot_box.h).max(grad_top + 1.0);
     for g in &scene.gradients {
         let cg = ctx.create_linear_gradient(0.0, grad_top, 0.0, grad_bot);
-        let top_col = color_with_alpha(&g.color, g.top_opacity, st_ref);
-        let bot_col = color_with_alpha(&g.color, g.bot_opacity, st_ref);
+        let top_col = color_with_alpha(&g.color, g.top_opacity, theme);
+        let bot_col = color_with_alpha(&g.color, g.bot_opacity, theme);
         let _ = cg.add_color_stop(0.0, &top_col);
         let _ = cg.add_color_stop(1.0, &bot_col);
         gradients.insert(g.id.as_str(), cg);
@@ -343,7 +394,7 @@ fn draw_scene_to_canvas_el(
                 {
                     continue;
                 }
-                if let Some((col, base_a)) = resolve_canvas_paint(stroke, theme, st_ref) {
+                if let Some((col, base_a)) = resolve_canvas_paint(stroke, theme) {
                     let target_a = (base_a * op_dim).clamp(0.0, 1.0);
                     if (cur_alpha - target_a).abs() > 1e-4 {
                         ctx.set_global_alpha(target_a);
@@ -407,7 +458,7 @@ fn draw_scene_to_canvas_el(
                         }
                     }
                     other => {
-                        if let Some((col, base_a)) = resolve_canvas_paint(other, theme, st_ref) {
+                        if let Some((col, base_a)) = resolve_canvas_paint(other, theme) {
                             let eff_base = if other.is_grid() && *fill_opacity < 0.999 {
                                 1.0
                             } else {
@@ -428,7 +479,7 @@ fn draw_scene_to_canvas_el(
                     }
                 }
                 if *stroke_width > 0.0
-                    && let Some((col, base_a)) = resolve_canvas_paint(stroke, theme, st_ref)
+                    && let Some((col, base_a)) = resolve_canvas_paint(stroke, theme)
                 {
                     let target_a = (base_a * op_dim).clamp(0.0, 1.0);
                     if (cur_alpha - target_a).abs() > 1e-4 {
@@ -473,7 +524,7 @@ fn draw_scene_to_canvas_el(
                 }
                 ctx.begin_path();
                 let _ = ctx.arc(*cx, *cy, *r, 0.0, std::f64::consts::TAU);
-                if let Some((col, base_a)) = resolve_canvas_paint(fill, theme, st_ref) {
+                if let Some((col, base_a)) = resolve_canvas_paint(fill, theme) {
                     let target_a = (base_a * *fill_opacity * op_dim).clamp(0.0, 1.0);
                     if (cur_alpha - target_a).abs() > 1e-4 {
                         ctx.set_global_alpha(target_a);
@@ -487,7 +538,7 @@ fn draw_scene_to_canvas_el(
                     ctx.fill();
                 }
                 if *stroke_width > 0.0
-                    && let Some((col, base_a)) = resolve_canvas_paint(stroke, theme, st_ref)
+                    && let Some((col, base_a)) = resolve_canvas_paint(stroke, theme)
                 {
                     let target_a = (base_a * op_dim).clamp(0.0, 1.0);
                     if (cur_alpha - target_a).abs() > 1e-4 {

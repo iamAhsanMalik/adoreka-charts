@@ -680,7 +680,7 @@ mod tests {
             ),
             BrushAction::Capture
         );
-        // Evenly-indexed NumericSeries has Captured(None): subsequent ticks MUST resolve (NoOp)!
+        // Evenly-indexed NumericSeries has Captured(None); subsequent ticks resolve as NoOp.
         assert_eq!(
             decide_brush_action(
                 Some((2, 5)),

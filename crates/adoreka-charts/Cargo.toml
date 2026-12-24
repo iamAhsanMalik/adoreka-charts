@@ -1,6 +1,6 @@
 [package]
 name = "adoreka-charts"
-description = "Headless, accessible SVG & HTML5 Canvas2D charts and 3D WorldMap compound primitives for Dioxus 0.8 (Web, Desktop, Mobile & Blitz)."
+description = "Headless, accessible SVG & HTML5 Canvas2D charts and 3D WorldMap compound primitives for Dioxus 0.8."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -220,19 +220,19 @@ pub fn LandingView(on_navigate: EventHandler<&'static str>) -> Element {
         MetricStrip { items: LANDING_METRICS }
 
         section { class: "dx-doc-section",
-            h2 { "Built for Production Dioxus 0.8 Apps" }
-            p { "Every chart compiles down to a framework-agnostic Rust SceneIr in adoreka-charts-core—giving you identical geometry across Web, Desktop, Mobile, SSR, and Blitz." }
+            h2 { "Built for Dioxus 0.8 Applications" }
+            p { "Every chart compiles down to a framework-agnostic Rust SceneIr in adoreka-charts-core, sharing geometry across Web/WASM, SSR, and pure-SVG Dioxus renderers." }
             div { class: "kit-bento-grid",
                 FeatureCard {
                     eyebrow: "Dual Renderer",
                     title: "Auto SVG + HiDPI Canvas2D",
-                    description: "Crisp DOM SVG below 1,500 buckets; seamless web-sys Canvas2D with cached Path2D and shared DPR/theme observers above.",
+                    description: "DOM SVG below 1,500 buckets; web-sys Canvas2D with cached Path2D and shared DPR/theme observers above.",
                     on_click: move |_| on_navigate.call("overview"),
                 }
                 FeatureCard {
                     eyebrow: "5M-Point Telemetry",
                     title: "LTTB Downsampling & Columnar API",
-                    description: "Zero-allocation NumericSeriesRef streaming, NaN outage preservation, and O(log N) binary-search hover hit-testing.",
+                    description: "Borrowed NumericSeriesRef streaming, NaN outage preservation, and O(log N) binary-search hover hit-testing.",
                     on_click: move |_| on_navigate.call("perf-lab"),
                 }
                 FeatureCard {
@@ -242,7 +242,7 @@ pub fn LandingView(on_navigate: EventHandler<&'static str>) -> Element {
                     on_click: move |_| on_navigate.call("world-map"),
                 }
                 FeatureCard {
-                    eyebrow: "Enterprise Axes",
+                    eyebrow: "Scales & Overlays",
                     title: "Log, Time, Dual-Y & Brush Zoom",
                     description: "Category, Linear, Log, and ISO Time scales, ReferenceLine/Band overlays, click-to-highlight, and SVG/CSV/PNG export.",
                     on_click: move |_| on_navigate.call("enterprise-lab"),

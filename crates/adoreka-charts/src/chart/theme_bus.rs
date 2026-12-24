@@ -86,7 +86,7 @@ fn ensure_initialized(bus: &mut ThemeBus) {
         if let Ok(obs) = web_sys::MutationObserver::new(cb.as_ref().unchecked_ref()) {
             let opts = web_sys::MutationObserverInit::new();
             opts.set_attributes(true);
-            let filter = js_sys::Array::of3(&"data-theme".into(), &"class".into(), &"style".into());
+            let filter = js_sys::Array::of2(&"data-theme".into(), &"class".into());
             opts.set_attribute_filter(&filter);
             let _ = obs.observe_with_options(&root_el, &opts);
             if let Some(body) = doc.body() {

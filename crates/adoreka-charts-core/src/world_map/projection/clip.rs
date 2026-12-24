@@ -234,7 +234,9 @@ pub(super) fn append_flat_ring(
     }
 
     let k_min = ((u_min + 180.0) / 360.0).floor() as i32;
-    let k_max = (((u_max + 180.0) / 360.0).ceil() as i32 - 1).min(k_min + 4);
+    let k_max = (((u_max + 180.0) / 360.0).ceil() as i32)
+        .saturating_sub(1)
+        .min(k_min.saturating_add(4));
 
     for k in k_min..=k_max {
         let shift = 360.0 * k as f64;

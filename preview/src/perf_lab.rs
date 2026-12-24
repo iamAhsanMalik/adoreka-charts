@@ -265,22 +265,33 @@ pub fn PerfLabView() -> Element {
             if !*streaming.read() {
                 return;
             }
+            let mut backpressure_ms: u32 = 0;
             loop {
                 let cc = *chart_count.peek();
                 let rmode = *renderer_mode.peek();
-                // Adaptive pacing ensures main-thread input events (like Stop Live Stream)
-                // always interleave cleanly even with multiple SVG charts mounted.
-                let interval_ms = if cc >= 4 {
+                // Adaptive pacing + frame-budget backpressure ensures main-thread input
+                // events (like Stop Live Stream) always interleave cleanly even with
+                // multiple charts mounted.
+                let base_interval = if cc >= 4 {
                     320
                 } else if cc > 1 || rmode == RendererMode::Svg {
                     220
                 } else {
                     160
                 };
+                let interval_ms = base_interval.max(backpressure_ms);
                 gloo_timers::future::TimeoutFuture::new(interval_ms).await;
                 if !*streaming.peek() {
                     break;
                 }
+                if web_sys::window()
+                    .and_then(|w| w.document())
+                    .is_some_and(|d| d.hidden())
+                {
+                    gloo_timers::future::TimeoutFuture::new(500).await;
+                    continue;
+                }
+                let tick_t0 = now_ms();
                 let next_tick = *ticks_sig.peek() + 1;
                 ticks_sig.set(next_tick);
                 let pts = (*point_count.peek()).min(2_000);
@@ -306,8 +317,10 @@ pub fn PerfLabView() -> Element {
                 } else {
                     s_sig.set(generate_numeric_series(pts, sc, phase));
                 }
-                // Yield one frame so browser click/scroll events never starve.
+                // Yield one frame so browser paint + click/scroll events finish before measuring.
                 gloo_timers::future::TimeoutFuture::new(16).await;
+                let elapsed = (now_ms() - tick_t0 - 16.0).max(0.0);
+                backpressure_ms = (elapsed * 2.5).clamp(0.0, 2_000.0) as u32;
             }
         });
     }
@@ -397,10 +410,10 @@ pub fn PerfLabView() -> Element {
     rsx! {
         article { class: "dx-doc-article",
             section { id: "perf-overview", class: "dx-component-header",
-                span { class: "dx-kicker", "LIVE BROWSER PERFORMANCE LABORATORY" }
+                span { class: "dx-kicker", "BROWSER BENCHMARK LAB" }
                 h1 { class: "dx-h1", "Dioxus Charts Performance Lab" }
                 p { class: "dx-lead",
-                    "Real-time, client-side benchmark laboratory running pure-Rust adoreka-charts-core + SVG and HTML5 Canvas2D renderers in your browser — up to 5,000,000 points live. Zero simulated numbers."
+                    "Client-side benchmark running adoreka-charts-core + SVG and HTML5 Canvas2D renderers in WASM with synthetic datasets up to 5,000,000 points."
                 }
             }
 
@@ -626,7 +639,12 @@ pub fn PerfLabView() -> Element {
                             chart::Header {
                                 chart::Title {
                                     description: Some(format!(
-                                        "{pts_val} input pts · LTTB cap: {effective_render_cap:?} · {sc_val} series"
+                                        "{} input pts · LTTB cap: {effective_render_cap:?} · {sc_val} series",
+                                        if *streaming.read() {
+                                            pts_val.min(2_000)
+                                        } else {
+                                            pts_val
+                                        }
                                     )),
                                     "Benchmark Chart #{idx + 1}"
                                 }

@@ -198,7 +198,6 @@ pub fn Controls(
     let is_flat = *ctx.projection.read() == MapProjection::Flat;
     let active_theme = *ctx.theme.read();
     let is_rot = *ctx.auto_rotate.read();
-    let show_rotate_btn = show_rotate;
 
     rsx! {
         div {
@@ -230,7 +229,7 @@ pub fn Controls(
                     "Theme: {active_theme.label()}"
                 }
             }
-            if show_rotate_btn {
+            if show_rotate {
                 button {
                     r#type: "button",
                     "data-map-control": "auto-rotate",
@@ -395,7 +394,11 @@ pub fn Tooltip(
     } else {
         None
     };
-    let cursor = *ctx.hover_client.read();
+    let cursor = if mode == TooltipMode::Cursor {
+        *ctx.hover_client.read()
+    } else {
+        *ctx.hover_client.peek()
+    };
     let is_active = hovered.is_some();
     let announce_live = is_active && cursor.is_none();
     let sr_announcement = if announce_live {
