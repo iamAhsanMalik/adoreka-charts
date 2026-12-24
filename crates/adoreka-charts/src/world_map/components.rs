@@ -67,7 +67,7 @@ pub fn CountryCard(
                 div { "data-card-header": "",
                     div { "data-card-title-group": "",
                         if show_flag {
-                            span { "data-card-flag": "", "aria-hidden": "true", "{info.flag}" }
+                            span { "data-card-flag": "", "data-iso2": "{info.iso2}", "aria-hidden": "true", "{info.flag}" }
                         }
                         div {
                             strong { "data-card-name": "", "{info.name}" }
