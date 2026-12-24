@@ -241,14 +241,15 @@ fn bench_world_map_projection(c: &mut Criterion) {
     values.insert("Malaysia".to_string(), 482_000.0);
     values.insert("United States of America".to_string(), 1_240_000.0);
     values.insert("India".to_string(), 612_000.0);
-    let routes = vec![MapRoute {
-        id: "kl-rtm".into(),
-        from: GeoLocation::new("Port Klang", 101.3928, 3.0005),
-        to: GeoLocation::new("Rotterdam", 4.4777, 51.9244),
-        mode: RouteMode::Sea,
-        label: Some("KL → Rotterdam".into()),
-        color: None,
-    }];
+    let routes = vec![
+        MapRoute::new(
+            "kl-rtm",
+            GeoLocation::new("Port Klang", 101.3928, 3.0005),
+            GeoLocation::new("Rotterdam", 4.4777, 51.9244),
+        )
+        .with_mode(RouteMode::Sea)
+        .with_label("KL → Rotterdam"),
+    ];
 
     let mut group = c.benchmark_group("world_map_177_countries");
     for &(label, proj) in &[

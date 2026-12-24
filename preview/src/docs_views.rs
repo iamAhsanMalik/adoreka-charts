@@ -10,6 +10,9 @@ use crate::showcase::{
     WorldMapControls, default_pinned_countries, sample_candles, sample_cashflow, sample_gmv,
     sample_region_share, sample_velocity,
 };
+use crate::world_map_demos::{
+    EdgeStatusMarkersDemo, RegionalPowerUserDemo, SaasChoroplethDemo, SupplyRoutesDemo,
+};
 
 #[component]
 pub fn DocHeader(eyebrow: &'static str, title: &'static str, lead: &'static str) -> Element {
@@ -253,6 +256,32 @@ pub fn ChartCategoryView(
         ),
     };
 
+    let category_kinds: &[ChartKind] = match page_id {
+        "charts-area" => &[
+            ChartKind::StackedArea,
+            ChartKind::Area,
+            ChartKind::StackedAreaExpanded,
+        ],
+        "charts-bar" => &[
+            ChartKind::DivergingBar,
+            ChartKind::Bar,
+            ChartKind::HorizontalBar,
+            ChartKind::StackedBar,
+        ],
+        "charts-radial" => &[ChartKind::Donut, ChartKind::Pie, ChartKind::RadialBar],
+        "charts-line" => &[ChartKind::Line, ChartKind::Scatter, ChartKind::Sparkline],
+        _ => &[ChartKind::Candlestick, ChartKind::Radar],
+    };
+    let mut selected_kind = use_signal(|| kind);
+    let mut radial_semi = use_signal(|| true);
+    let mut last_page = use_signal(|| page_id);
+    if *last_page.peek() != page_id {
+        last_page.set(page_id);
+        selected_kind.set(kind);
+    }
+    let active_kind = *selected_kind.read();
+    let is_semi = *radial_semi.read();
+
     let vals_on = *show_values.read();
     let callouts_on = *show_callouts.read();
     let tick = *reset_tick.read();
@@ -262,18 +291,40 @@ pub fn ChartCategoryView(
             DocHeader { eyebrow: "COMPONENT", title: title, lead: lead }
             section { id: "live-preview", class: "dx-doc-section",
                 h2 { class: "dx-h2", "Preview" }
+                div { class: "wm-demo-toolbar", role: "group", "aria-label": "Select chart variant",
+                    for &k in category_kinds.iter() {
+                        button {
+                            key: "catk-{k.as_str()}",
+                            r#type: "button",
+                            class: "btn",
+                            "aria-pressed": if active_kind == k { "true" } else { "false" },
+                            onclick: move |_| selected_kind.set(k),
+                            "{k.as_str()}"
+                        }
+                    }
+                    if active_kind == ChartKind::RadialBar {
+                        button {
+                            r#type: "button",
+                            class: "btn",
+                            "aria-pressed": if is_semi { "true" } else { "false" },
+                            onclick: move |_| radial_semi.set(!is_semi),
+                            if is_semi { "Arc: Semi (180°)" } else { "Arc: Full (360°)" }
+                        }
+                    }
+                }
                 PreviewWindow {
                     title: title,
                     code: code,
                     on_reset: Some(EventHandler::new(move |_| {
+                        selected_kind.set(kind);
                         let next = *reset_tick.read() + 1;
                         reset_tick.set(next);
                     })),
-                    div { key: "demo-{tick}", class: "doc-demo-stage",
-                        match kind {
-                            ChartKind::StackedArea => rsx! {
+                    div { key: "demo-{tick}-{active_kind.as_str()}", class: "doc-demo-stage",
+                        match active_kind {
+                            ChartKind::StackedArea | ChartKind::Area | ChartKind::StackedAreaExpanded => rsx! {
                                 chart::Root {
-                                    kind: ChartKind::StackedArea,
+                                    kind: active_kind,
                                     series: gmv,
                                     show_values: vals_on,
                                     show_callouts: callouts_on,
@@ -293,11 +344,22 @@ pub fn ChartCategoryView(
                                     chart::Tooltip {}
                                 }
                             },
-                            ChartKind::Donut => rsx! {
+                            ChartKind::Bar | ChartKind::HorizontalBar | ChartKind::StackedBar => rsx! {
                                 chart::Root {
-                                    kind: ChartKind::Donut,
+                                    kind: active_kind,
+                                    series: gmv,
+                                    show_values: vals_on,
+                                    show_callouts: callouts_on,
+                                    chart::Legend {}
+                                    chart::Canvas {}
+                                    chart::Tooltip {}
+                                }
+                            },
+                            ChartKind::Donut | ChartKind::Pie => rsx! {
+                                chart::Root {
+                                    kind: active_kind,
                                     series: region_share,
-                                    inner_radius: 0.62,
+                                    inner_radius: if active_kind == ChartKind::Donut { 0.62 } else { 0.0 },
                                     center_label: "$1.86M".to_string(),
                                     center_sublabel: "Total GMV".to_string(),
                                     show_values: vals_on,
@@ -306,9 +368,20 @@ pub fn ChartCategoryView(
                                     chart::Tooltip {}
                                 }
                             },
-                            ChartKind::Line => rsx! {
+                            ChartKind::RadialBar => rsx! {
                                 chart::Root {
-                                    kind: ChartKind::Line,
+                                    kind: ChartKind::RadialBar,
+                                    series: region_share,
+                                    radial_semi: is_semi,
+                                    show_values: vals_on,
+                                    chart::Legend {}
+                                    chart::Canvas {}
+                                    chart::Tooltip {}
+                                }
+                            },
+                            ChartKind::Line | ChartKind::Scatter | ChartKind::Sparkline => rsx! {
+                                chart::Root {
+                                    kind: active_kind,
                                     series: velocity,
                                     show_values: vals_on,
                                     show_callouts: callouts_on,
@@ -318,10 +391,21 @@ pub fn ChartCategoryView(
                                     chart::Tooltip {}
                                 }
                             },
+                            ChartKind::Radar => rsx! {
+                                chart::Root {
+                                    kind: ChartKind::Radar,
+                                    series: velocity,
+                                    show_values: vals_on,
+                                    chart::Legend {}
+                                    chart::Canvas {}
+                                    chart::Tooltip {}
+                                }
+                            },
                             _ => rsx! {
                                 chart::Root {
                                     kind: ChartKind::Candlestick,
                                     candles: candles,
+                                    brush_enabled: true,
                                     show_values: vals_on,
                                     chart::Canvas {}
                                     chart::Tooltip {}
@@ -387,6 +471,42 @@ pub fn WorldMapDocView() -> Element {
                             world_map::Tooltip {}
                         }
                     }
+                }
+            }
+            section { id: "worldmap-choropleth", class: "dx-doc-section",
+                h2 { class: "dx-h2", "SaaS Revenue Choropleth (Linear · Log · Quantile)" }
+                p { class: "dx-p", "Real-world geographic datasets are often heavily skewed. Switch between Linear, Log, and Quantile choropleth scales and click any country to filter the linked Bar chart." }
+                PreviewWindow {
+                    title: "SaaS ARR Choropleth + Linked Bar Chart",
+                    code: CODE_WORLDMAP_CHOROPLETH,
+                    SaasChoroplethDemo {}
+                }
+            }
+            section { id: "worldmap-markers", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Proportional Markers & Status Pulse" }
+                p { class: "dx-p", "Plot arbitrary (lon, lat) coordinates as proportional MapMarker bubbles with Healthy, Degraded, and Outage indicators, delegated hit-testing, and capped a11y table rows." }
+                PreviewWindow {
+                    title: "Global Edge / Server Status",
+                    code: CODE_WORLDMAP_MARKERS,
+                    EdgeStatusMarkersDemo {}
+                }
+            }
+            section { id: "worldmap-routes", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Weighted & Animated Great-Circle Routes" }
+                p { class: "dx-p", "Scale SLERP great-circle arcs by route volume/weight and enable subtle directional flow animation that respects prefers-reduced-motion and wraps cleanly across the antimeridian." }
+                PreviewWindow {
+                    title: "Global Supply Chain & Backbone Routes",
+                    code: CODE_WORLDMAP_ROUTES,
+                    SupplyRoutesDemo {}
+                }
+            }
+            section { id: "worldmap-regional", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Region Presets, Progressive Labels & Context Menu" }
+                p { class: "dx-p", "Fly smoothly to built-in MapRegion presets, toggle collision-avoiding progressive country labels, and attach your own headless right-click menu via on_context_menu." }
+                PreviewWindow {
+                    title: "Regional Focus & Power-User Interactions",
+                    code: CODE_WORLDMAP_REGIONAL,
+                    RegionalPowerUserDemo {}
                 }
             }
             section { id: "worldmap-parts", class: "dx-doc-section",

@@ -34,6 +34,10 @@ pub const ENTERPRISE_LAB_TOC: &[TocEntry] = &[
         label: "Diverging StackedBar",
     },
     TocEntry {
+        id: "ent-resilience",
+        label: "Curves, NaN & OHLC Brush",
+    },
+    TocEntry {
         id: "ent-export",
         label: "SVG / CSV / PNG Export",
     },
@@ -172,6 +176,9 @@ pub fn EnterpriseLabView() -> Element {
     let mut selected_label = use_signal(|| None::<String>);
     let mut export_tab = use_signal(|| "svg");
     let mut png_data_url = use_signal(|| None::<String>);
+    let mut curve_kind = use_signal(|| CurveKind::Step);
+    let mut simulate_empty = use_signal(|| false);
+    let mut indicator_mode = use_signal(|| TooltipIndicator::Dashed);
 
     let log_series = use_signal(log_latency_series);
     let dual_series = use_signal(dual_axis_series);
@@ -366,6 +373,115 @@ pub fn EnterpriseLabView() -> Element {
                     }
                     chart::Canvas { aria_label: Some("Diverging negative stacked bar chart".to_string()) }
                     chart::Tooltip {}
+                }
+            }
+
+            section { id: "ent-resilience", class: "dx-doc-section",
+                h2 { class: "dx-h2", "Curves (Step / Linear / Monotone), NaN Gaps & Candlestick Brush" }
+                p { class: "dx-p", "Verify CurveKind::Step, f64::NAN outage gap preservation, graceful empty-data handling, TooltipIndicator styles, and drag-to-zoom brushing on OHLC candlesticks." }
+                div { class: "wm-demo-toolbar",
+                    for (ck, lbl) in [
+                        (CurveKind::Step, "Curve: Step"),
+                        (CurveKind::Linear, "Curve: Linear"),
+                        (CurveKind::Monotone, "Curve: Monotone"),
+                    ] {
+                        button {
+                            key: "ck-{lbl}",
+                            r#type: "button",
+                            class: "btn",
+                            "aria-pressed": if *curve_kind.read() == ck { "true" } else { "false" },
+                            onclick: move |_| curve_kind.set(ck),
+                            "{lbl}"
+                        }
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn",
+                        "aria-pressed": if *simulate_empty.read() { "true" } else { "false" },
+                        onclick: move |_| {
+                            let cur = *simulate_empty.read();
+                            simulate_empty.set(!cur);
+                        },
+                        if *simulate_empty.read() { "Data: Empty State" } else { "Data: With NaN Gap" }
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn",
+                        onclick: move |_| {
+                            let next = match *indicator_mode.read() {
+                                TooltipIndicator::Dot => TooltipIndicator::Line,
+                                TooltipIndicator::Line => TooltipIndicator::Dashed,
+                                _ => TooltipIndicator::Dot,
+                            };
+                            indicator_mode.set(next);
+                        },
+                        "Indicator: {indicator_mode.read():?}"
+                    }
+                }
+                {
+                    let outage_series = if *simulate_empty.read() {
+                        Vec::new()
+                    } else {
+                        vec![
+                            ChartSeries::new(
+                                "API Availability (%)",
+                                vec![
+                                    DataPoint::new("00:00", 99.9),
+                                    DataPoint::new("04:00", 99.8),
+                                    DataPoint::new("08:00", f64::NAN),
+                                    DataPoint::new("12:00", 99.4),
+                                    DataPoint::new("16:00", 99.7),
+                                    DataPoint::new("20:00", 99.95),
+                                ],
+                            )
+                            .with_color("#22c55e"),
+                        ]
+                    };
+                    let ohlc_brush_candles: Vec<Candle> = (1..=14)
+                        .map(|d| {
+                            let base = 140.0 + (d as f64) * 3.2;
+                            let delta = if d % 3 == 0 { -6.0 } else { 5.5 };
+                            Candle::new(
+                                format!("D{d:02}"),
+                                base,
+                                base + 9.0,
+                                base - 8.0,
+                                base + delta,
+                            )
+                        })
+                        .collect();
+                    rsx! {
+                        div { class: "enterprise-grid",
+                            chart::Root {
+                                kind: ChartKind::Line,
+                                series: outage_series,
+                                curve: *curve_kind.read(),
+                                tooltip_indicator: *indicator_mode.read(),
+                                show_dots: true,
+                                chart::Header {
+                                    chart::Title {
+                                        description: Some("08:00 contains f64::NAN — curve splits cleanly without connecting across missing telemetry".to_string()),
+                                        "Telemetry Step/NaN Resilience"
+                                    }
+                                }
+                                chart::Canvas {}
+                                chart::Tooltip {}
+                            }
+                            chart::Root {
+                                kind: ChartKind::Candlestick,
+                                candles: ohlc_brush_candles,
+                                brush_enabled: true,
+                                chart::Header {
+                                    chart::Title {
+                                        description: Some("Drag across candles to brush-zoom; double-click to reset".to_string()),
+                                        "OHLC Candlestick with Brush Zoom"
+                                    }
+                                }
+                                chart::Canvas {}
+                                chart::Tooltip {}
+                            }
+                        }
+                    }
                 }
             }
 

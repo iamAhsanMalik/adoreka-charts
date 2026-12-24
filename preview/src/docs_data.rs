@@ -221,6 +221,22 @@ pub fn toc_for(id: &str) -> &'static [TocEntry] {
                 label: "Preview",
             },
             TocEntry {
+                id: "worldmap-choropleth",
+                label: "Choropleth Scales",
+            },
+            TocEntry {
+                id: "worldmap-markers",
+                label: "Proportional Markers",
+            },
+            TocEntry {
+                id: "worldmap-routes",
+                label: "Weighted Routes",
+            },
+            TocEntry {
+                id: "worldmap-regional",
+                label: "Regions & Context Menu",
+            },
+            TocEntry {
                 id: "worldmap-parts",
                 label: "Anatomy & Parts",
             },
@@ -315,10 +331,12 @@ pub const CHART_ANATOMY: &str = r##"chart::SyncGroup {          // Optional cros
     }
 }"##;
 
-pub const WORLD_MAP_ANATOMY: &str = r##"world_map::Root {           // Owns projection, camera, drag state & WorldMapContext
-    /* Custom controls via use_world_map() */
-    world_map::Canvas {}    // SVG globe/flat surface, continents & pinned callouts
-    world_map::Tooltip {}   // role="status" aria-live="polite" region readout
+pub const WORLD_MAP_ANATOMY: &str = r##"world_map::Root {           // Owns projection, camera, fly-to, choropleth, markers & routes
+    world_map::Controls {}  // Optional headless toolbar (projection, theme, zoom, reset)
+    world_map::Canvas {}    // Delegated SVG surface: countries, labels, routes, markers & callouts
+    world_map::CountryCard {} // Optional floating/inline country metadata inspector
+    world_map::Legend {}    // Choropleth scale bands (Linear/Log/Quantile) or continent swatches
+    world_map::Tooltip {}   // Cursor/pinned tooltip + polite screen-reader live region
 }"##;
 
 pub const CHART_KINDS_TABLE: &[PartRow] = &[
@@ -628,9 +646,14 @@ pub const WORLD_MAP_PARTS: &[PartRow] = &[
         desc: "Floating country inspector card (configurable via InspectorPlacement) showing clicked country metadata, choropleth metric, and custom key-value rows.",
     },
     PartRow {
+        name: "world_map::Legend",
+        role: "<div data-world-map-legend>",
+        desc: "Displays choropleth scale bands (Linear, Log, or Quantile) when country_values are active, or continent theme swatches otherwise.",
+    },
+    PartRow {
         name: "world_map::Tooltip",
         role: "status / aria-live=polite",
-        desc: "Displays hovered country or keyboard-focused pinned callout metrics; clears cleanly on ocean leave.",
+        desc: "Displays hovered country, proportional marker, route, or keyboard-focused pinned callout metrics; clears cleanly on ocean leave.",
     },
 ];
 
@@ -690,10 +713,28 @@ pub const WORLD_MAP_ROOT_PROPS: &[PropRow] = &[
         desc: "Opt-in 3D Globe rAF rotation (pauses on drag, hidden tabs, and prefers-reduced-motion: reduce; off by default per WCAG 2.2.2).",
     },
     PropRow {
-        name: "on_country_click / on_map_click / on_hover",
+        name: "choropleth_scale",
+        ty: "ReadSignal<ChoroplethScale>",
+        default: "ChoroplethScale::Linear",
+        desc: "Choropleth normalization mode: Linear (default), Log (guards <= 0 / NaN), or Quantile (rank bands).",
+    },
+    PropRow {
+        name: "markers",
+        ty: "ReadSignal<Vec<MapMarker>>",
+        default: "vec![]",
+        desc: "Proportional point markers / bubbles at arbitrary (lon, lat) with optional value scaling, status (Healthy/Degraded/Outage), and pulse rings.",
+    },
+    PropRow {
+        name: "show_country_labels / country_label_config",
+        ty: "ReadSignal<bool> / ReadSignal<CountryLabelConfig>",
+        default: "false / Default",
+        desc: "Zoom-aware progressive country labels with collision avoidance and Globe limb culling.",
+    },
+    PropRow {
+        name: "on_country_click / on_marker_click / on_map_click / on_context_menu / on_hover",
         ty: "Option<EventHandler<...>>",
         default: "None",
-        desc: "Interactive event callbacks delivering clicked country ISO metadata, lon/lat coordinates, and hover targets.",
+        desc: "Interactive callbacks for country/marker/ocean clicks, hover targets, and headless right-click context menu (calls prevent_default() only when Some).",
     },
     PropRow {
         name: "width / height",
@@ -723,10 +764,28 @@ pub const WORLD_MAP_DATA_ATTRS: &[DataAttrRow] = &[
         desc: "Targets individual pinned country callout badges and leader lines.",
     },
     DataAttrRow {
+        attr: "data-world-map-markers",
+        values: "child circle[data-part=\"marker\"][data-status]",
+        target: "world_map::Canvas (<g>)",
+        desc: "Targets proportional marker bubbles and optional [data-part=\"marker-pulse\"] rings.",
+    },
+    DataAttrRow {
+        attr: "data-world-map-labels",
+        values: "child text[data-part=\"country-label\"][data-tier]",
+        target: "world_map::Canvas (<g>)",
+        desc: "Targets zoom-aware progressive country labels (tier 0 major, 1 medium, 2 small).",
+    },
+    DataAttrRow {
+        attr: "data-map-legend-scale",
+        values: "\"linear\" | \"log\" | \"quantile\"",
+        target: "world_map::Legend",
+        desc: "Exposed on world_map::Legend when choropleth scale bands are active.",
+    },
+    DataAttrRow {
         attr: "data-world-map-tooltip",
         values: "data-active=\"true|false\"",
         target: "world_map::Tooltip",
-        desc: "Live-region readout active only while hovering a continent/callout or stepping via keyboard.",
+        desc: "Live-region readout active only while hovering a country, marker, route, or callout, or stepping via keyboard.",
     },
 ];
 
@@ -742,6 +801,18 @@ pub const WORLD_MAP_METHODS: &[PropRow] = &[
         ty: "fn(&mut self, f64)",
         default: "—",
         desc: "Multiplies camera zoom clamped safely to [0.6, 4.0].",
+    },
+    PropRow {
+        name: "map.fly_to(camera) / map.fly_to_region(region)",
+        ty: "fn(&mut self, MapCamera / MapRegion)",
+        default: "—",
+        desc: "Smoothly animates camera to target or built-in MapRegion preset (respects prefers-reduced-motion; cancels on drag/wheel).",
+    },
+    PropRow {
+        name: "map.fit_bounds(min_lon, max_lon, min_lat, max_lat)",
+        ty: "fn(&mut self, f64, f64, f64, f64)",
+        default: "—",
+        desc: "Computes bounding-box framing (antimeridian-safe) and smoothly flies the camera to fit.",
     },
     PropRow {
         name: "map.reset_view()",
@@ -1019,4 +1090,68 @@ pub const CODE_THEMING: &str = r##"/* Customize via CSS custom properties & data
 
 [data-chart-canvas] [data-part="mark"] {
   transition: opacity 150ms ease;
+}"##;
+
+pub const CODE_WORLDMAP_CHOROPLETH: &str = r##"world_map::Root {
+    initial_projection: MapProjection::Flat,
+    country_values: arr_by_country,
+    choropleth_scale: ChoroplethScale::Log, // Linear | Log | Quantile
+    show_country_labels: true,
+    on_country_click: move |evt: CountryClickEvent| {
+        selected_country.set(Some(evt.info.name));
+    },
+    world_map::Controls {}
+    world_map::Canvas {}
+    world_map::Legend {} // Automatically displays active scale breaks
+    world_map::Tooltip { mode: TooltipMode::Cursor }
+}"##;
+
+pub const CODE_WORLDMAP_MARKERS: &str = r##"let markers = vec![
+    MapMarker::new("sin1", "Singapore Edge", 103.82, 1.35)
+        .with_value(14_800.0)
+        .with_status(MarkerStatus::Healthy)
+        .with_pulse(true),
+    MapMarker::new("gru1", "Sao Paulo PoP", -46.63, -23.55)
+        .with_value(4_900.0)
+        .with_status(MarkerStatus::Outage)
+        .with_pulse(true),
+];
+
+world_map::Root {
+    markers,
+    on_marker_click: move |evt: MarkerClickEvent| { /* inspect node */ },
+    world_map::Canvas {}
+    world_map::Tooltip { mode: TooltipMode::Cursor }
+}"##;
+
+pub const CODE_WORLDMAP_ROUTES: &str = r##"let routes = vec![
+    MapRoute::new(
+        "hnd-lax",
+        GeoLocation::new("Tokyo", 139.78, 35.55),
+        GeoLocation::new("Los Angeles", -118.41, 33.94),
+    )
+    .with_mode(RouteMode::Air)
+    .with_weight(640.0)
+    .with_animated(true),
+];
+
+world_map::Root {
+    initial_projection: MapProjection::Globe,
+    routes,
+    world_map::Controls {}
+    world_map::Canvas {}
+}"##;
+
+pub const CODE_WORLDMAP_REGIONAL: &str = r##"world_map::Root {
+    show_country_labels: true,
+    wheel_zoom: false, // Ctrl/Cmd + Scroll zooms; page scroll stays intact
+    on_context_menu: move |evt: MapContextMenuEvent| {
+        // Render your own headless menu at (evt.client_x, evt.client_y)
+        // Inspect evt.lon, evt.lat, and evt.target (Country | Marker | Route | Ocean)
+    },
+    // Inside a child component:
+    // map.fly_to_region(MapRegion::SoutheastAsia);
+    // map.fit_bounds(95.0, 141.0, -11.0, 21.0);
+    world_map::Controls {}
+    world_map::Canvas {}
 }"##;

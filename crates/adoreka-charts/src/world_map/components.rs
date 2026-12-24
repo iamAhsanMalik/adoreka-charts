@@ -276,11 +276,12 @@ pub fn Controls(
     }
 }
 
-/// Headless legend displaying active continent theme swatches.
+/// Headless legend displaying active choropleth scale bands (when `country_values` are provided)
+/// or active continent theme swatches.
 #[component]
 pub fn Legend(
     #[props(default)] class: String,
-    /// Optional custom legend content overriding the default continent swatches.
+    /// Optional custom legend content overriding the default swatches / choropleth scale.
     #[props(default)]
     children: Option<Element>,
 ) -> Element {
@@ -296,6 +297,43 @@ pub fn Legend(
             }
         };
     }
+    let scene = ctx.scene.read();
+    if !scene.choropleth_breaks.is_empty() {
+        let scale_label = scene.choropleth_scale.label();
+        let scale_slug = scene.choropleth_scale.as_str();
+        let count = scene.choropleth_breaks.len();
+        return rsx! {
+            div {
+                "data-world-map-legend": "",
+                "data-map-legend-scale": "{scale_slug}",
+                role: "group",
+                "aria-label": "Choropleth {scale_label} scale legend",
+                class: "{class}",
+                span { "data-map-legend-scale-label": "", "Scale ({scale_label}):" }
+                for (idx, val) in scene.choropleth_breaks.iter().enumerate() {
+                    {
+                        let t = if count <= 1 {
+                            1.0
+                        } else {
+                            idx as f64 / (count - 1) as f64
+                        };
+                        let opacity = format!("{:.2}", 0.36 + t * 0.60);
+                        rsx! {
+                            span { key: "ch-{idx}", "data-map-legend-item": "break-{idx}",
+                                span {
+                                    "data-map-legend-swatch": "",
+                                    "aria-hidden": "true",
+                                    style: "background:var(--dx-accent, #6366f1);opacity:{opacity};"
+                                }
+                                "{format_number(*val)}"
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    }
+
     let theme = *ctx.theme.read();
     let continents = [
         Continent::NorthAmerica,
@@ -326,7 +364,7 @@ pub fn Legend(
     }
 }
 
-/// Accessible tooltip displaying the hovered or focused country/route.
+/// Accessible tooltip displaying the hovered or focused country, marker, or route.
 /// Uses `role="status"` + `aria-live="polite"` on keyboard focus (cursor = `None`) and
 /// `role="tooltip"` during continuous pointer hover to avoid flooding screen readers.
 #[component]

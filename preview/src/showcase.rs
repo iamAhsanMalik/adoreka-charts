@@ -5,7 +5,19 @@ use adoreka_charts::prelude::*;
 use dioxus::prelude::*;
 
 use crate::docs_data::*;
+use crate::world_map_demos::{
+    EdgeStatusMarkersDemo, RegionalPowerUserDemo, SaasChoroplethDemo, SupplyRoutesDemo,
+};
 use dx_docs_kit::prelude::{DocsHero, PartsTable, PreviewWindow, PropsTable};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WorldMapScenario {
+    PinnedMarkets,
+    SaasChoropleth,
+    EdgeStatus,
+    SupplyRoutes,
+    RegionalContext,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ChartSuite {
@@ -452,6 +464,7 @@ pub fn OverviewShowcase(
     let mut active_suite = use_signal(|| ChartSuite::All);
     let mut pinned_countries = use_signal(default_pinned_countries);
     let mut map_reset_tick = use_signal(|| 0u32);
+    let mut map_scenario = use_signal(|| WorldMapScenario::PinnedMarkets);
 
     let gmv_series = use_signal(sample_gmv);
     let tenant_series = use_signal(|| {
@@ -527,7 +540,7 @@ pub fn OverviewShowcase(
     let pos_throughput_series = use_signal(|| {
         vec![
             ChartSeries::new(
-                "Orders / Hour",
+                "In-Store Orders / Hr",
                 vec![
                     DataPoint::new("09:00", 120.0),
                     DataPoint::new("11:00", 285.0),
@@ -538,6 +551,18 @@ pub fn OverviewShowcase(
                 ],
             )
             .with_color("#f59e0b"),
+            ChartSeries::new(
+                "Pickup Orders / Hr",
+                vec![
+                    DataPoint::new("09:00", 64.0),
+                    DataPoint::new("11:00", 142.0),
+                    DataPoint::new("13:00", 268.0),
+                    DataPoint::new("15:00", 195.0),
+                    DataPoint::new("17:00", 310.0),
+                    DataPoint::new("19:00", 390.0),
+                ],
+            )
+            .with_color("#38bdf8"),
         ]
     });
     let channel_mix_series = use_signal(|| {
@@ -657,15 +682,45 @@ pub fn OverviewShowcase(
                         map_reset_tick.set(next);
                     })),
                     div { key: "showcase-wm-{wm_tick}",
-                        world_map::Root {
-                            initial_projection: MapProjection::Flat,
-                            show_country_on_hover: true,
-                            auto_rotate: false,
-                            pinned_callouts: pinned_countries,
-                            WorldMapControls { pinned: pinned_countries }
-                            world_map::Canvas {}
-                            world_map::Tooltip {}
+                      div { class: "wm-demo-toolbar", role: "tablist", "aria-label": "WorldMap dashboard scenarios",
+                        for (scen, label, tid) in [
+                            (WorldMapScenario::PinnedMarkets, "Pinned Markets", "wm-tab-pinned"),
+                            (WorldMapScenario::SaasChoropleth, "SaaS Choropleth", "wm-tab-choropleth"),
+                            (WorldMapScenario::EdgeStatus, "Edge Status Markers", "wm-tab-markers"),
+                            (WorldMapScenario::SupplyRoutes, "Supply Chain Routes", "wm-tab-routes"),
+                            (WorldMapScenario::RegionalContext, "Regional & Context Menu", "wm-tab-regional"),
+                        ] {
+                            button {
+                                key: "{tid}",
+                                r#type: "button",
+                                class: "btn",
+                                role: "tab",
+                                "data-testid": "{tid}",
+                                "aria-selected": if *map_scenario.read() == scen { "true" } else { "false" },
+                                onclick: move |_| map_scenario.set(scen),
+                                "{label}"
+                            }
                         }
+                    }
+                    div {
+                        match *map_scenario.read() {
+                            WorldMapScenario::PinnedMarkets => rsx! {
+                                world_map::Root {
+                                    initial_projection: MapProjection::Flat,
+                                    show_country_on_hover: true,
+                                    auto_rotate: false,
+                                    pinned_callouts: pinned_countries,
+                                    WorldMapControls { pinned: pinned_countries }
+                                    world_map::Canvas {}
+                                    world_map::Tooltip {}
+                                }
+                            },
+                            WorldMapScenario::SaasChoropleth => rsx! { SaasChoroplethDemo {} },
+                            WorldMapScenario::EdgeStatus => rsx! { EdgeStatusMarkersDemo {} },
+                            WorldMapScenario::SupplyRoutes => rsx! { SupplyRoutesDemo {} },
+                            WorldMapScenario::RegionalContext => rsx! { RegionalPowerUserDemo {} },
+                        }
+                      }
                     }
                 }
             }

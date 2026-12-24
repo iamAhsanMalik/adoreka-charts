@@ -73,6 +73,7 @@ impl RouteMode {
 
 /// Great-circle route rendered between two geographic endpoints.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct MapRoute {
     pub id: String,
@@ -81,6 +82,63 @@ pub struct MapRoute {
     pub mode: RouteMode,
     pub label: Option<String>,
     pub color: Option<String>,
+    /// Optional positive volume/weight mapped proportionally to stroke width.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub weight: Option<f64>,
+    /// Enables subtle directional dash-flow animation along the arc (respects `prefers-reduced-motion`).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub animated: bool,
+}
+
+impl MapRoute {
+    /// Creates a new great-circle route with sensible defaults (`RouteMode::Sea`, unweighted, static).
+    pub fn new(id: impl Into<String>, from: GeoLocation, to: GeoLocation) -> Self {
+        Self {
+            id: id.into(),
+            from,
+            to,
+            mode: RouteMode::default(),
+            label: None,
+            color: None,
+            weight: None,
+            animated: false,
+        }
+    }
+
+    /// Sets the transport mode used for default styling and transit estimation.
+    #[must_use]
+    pub const fn with_mode(mut self, mode: RouteMode) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    /// Sets a custom display label for tooltips and accessibility tables.
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// Sets a custom CSS stroke color overriding the mode default.
+    #[must_use]
+    pub fn with_color(mut self, color: impl Into<String>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
+
+    /// Sets a positive weight/volume used to scale route stroke width proportionally.
+    #[must_use]
+    pub const fn with_weight(mut self, weight: f64) -> Self {
+        self.weight = Some(weight);
+        self
+    }
+
+    /// Enables or disables directional arc animation.
+    #[must_use]
+    pub const fn with_animated(mut self, animated: bool) -> Self {
+        self.animated = animated;
+        self
+    }
 }
 
 /// Haversine great-circle distance in kilometers.
