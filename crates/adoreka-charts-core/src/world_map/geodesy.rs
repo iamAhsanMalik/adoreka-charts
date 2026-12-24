@@ -73,6 +73,7 @@ impl RouteMode {
 
 /// Great-circle route rendered between two geographic endpoints.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct MapRoute {
     pub id: String,

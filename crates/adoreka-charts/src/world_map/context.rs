@@ -133,6 +133,7 @@ impl InspectorPlacement {
 /// Reactive state shared across `world_map::Root`, `Canvas`, `CountryCard`, `Controls`,
 /// `Legend`, `Tooltip`, and custom user components via [`use_world_map`].
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub struct WorldMapContext {
     /// Deterministic instance ID used to scope SVG `<defs>` gradient IDs and ARIA links.
     pub surface_id: ReadSignal<String>,
