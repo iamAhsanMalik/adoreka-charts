@@ -86,7 +86,7 @@ test.describe("Headless Chart Primitives", () => {
 
     const themeBtn = page.getByTestId("toggle-theme");
     await themeBtn.click();
-    await expect(page.locator('[data-theme="light"]')).toBeVisible();
+    await expect(page.locator(".dx-app-shell")).toHaveAttribute("data-theme", "light");
   });
 
   test("has zero horizontal page overflow on narrow mobile viewport", async ({
