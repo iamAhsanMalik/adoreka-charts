@@ -444,9 +444,9 @@ pub fn WorldMapControls(mut pinned: Signal<Vec<PinnedCountryCallout>>) -> Elemen
 
 #[component]
 pub fn OverviewShowcase(
-    show_values: ReadSignal<bool>,
-    show_callouts: ReadSignal<bool>,
-    sync_enabled: ReadSignal<bool>,
+    mut show_values: Signal<bool>,
+    mut show_callouts: Signal<bool>,
+    mut sync_enabled: Signal<bool>,
     on_navigate: EventHandler<&'static str>,
 ) -> Element {
     let mut active_suite = use_signal(|| ChartSuite::All);
@@ -636,7 +636,7 @@ pub fn OverviewShowcase(
         div { class: "dx-doc-article",
             div {
                 DocsHero {
-                    subtitle: "adoreka-charts · v0.1.0 · Dioxus 0.8",
+                    subtitle: "adoreka-charts · v0.1.1 · Dioxus 0.8",
                     title: "Headless Charting & 3D WorldMap Primitives",
                     summary: "Pure-Rust SVG Scene IR core (adoreka-charts-core) paired with strictly headless compound Dioxus 0.8 primitives — zero document::eval, all 15 ChartKinds, SyncGroup, WCAG 2.1 AA keyboard navigation, and Flat / 3D Globe WorldMap.",
                     command: "cargo add adoreka-charts --features full",
@@ -719,6 +719,41 @@ pub fn OverviewShowcase(
                         onclick: move |_| active_suite.set(ChartSuite::Selfima),
                         "Selfima Identity"
                     }
+                }
+                div { class: "toolbar",
+                    button {
+                        r#type: "button",
+                        class: "btn",
+                        "data-testid": "toggle-values",
+                        "aria-pressed": if vals_on { "true" } else { "false" },
+                        onclick: move |_| {
+                            let cur = *show_values.read();
+                            show_values.set(!cur);
+                        },
+                        "Values"
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn",
+                        "data-testid": "toggle-callouts",
+                        "aria-pressed": if callouts_on { "true" } else { "false" },
+                        onclick: move |_| {
+                            let cur = *show_callouts.read();
+                            show_callouts.set(!cur);
+                        },
+                        "Callouts"
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn",
+                        "data-testid": "toggle-sync",
+                        "aria-pressed": if is_sync { "true" } else { "false" },
+                        onclick: move |_| {
+                            let cur = *sync_enabled.read();
+                            sync_enabled.set(!cur);
+                        },
+                        if is_sync { "Sync: On" } else { "Sync: Off" }
+                    }
                     span {
                         id: "sync-status",
                         class: "sync-status",
@@ -743,7 +778,7 @@ pub fn OverviewShowcase(
                                 series: gmv_series,
                                 show_values: vals_on,
                                 show_callouts: callouts_on,
-                                tooltip_mode: TooltipMode::Pinned,
+                                tooltip_mode: TooltipMode::Cursor,
                                 chart::Header {
                                     chart::Title {
                                         description: Some("Multi-tenant GMV across 1P brands & 3P curated sellers".to_string()),
@@ -762,7 +797,7 @@ pub fn OverviewShowcase(
                                 series: tenant_series,
                                 show_values: vals_on,
                                 show_callouts: callouts_on,
-                                tooltip_mode: TooltipMode::Pinned,
+                                tooltip_mode: TooltipMode::Cursor,
                                 chart::Header {
                                     chart::Title {
                                         description: Some("Total verified customers owned by each enterprise tenant".to_string()),
@@ -780,7 +815,7 @@ pub fn OverviewShowcase(
                                 series: selfima_series,
                                 show_values: vals_on,
                                 show_callouts: callouts_on,
-                                tooltip_mode: TooltipMode::Inline,
+                                tooltip_mode: TooltipMode::Cursor,
                                 chart::Header {
                                     chart::Title {
                                         description: Some("Selfima identity hub engagement across modules".to_string()),
@@ -801,7 +836,7 @@ pub fn OverviewShowcase(
                                 center_sublabel: "Global Buyers",
                                 show_values: vals_on,
                                 show_callouts: false,
-                                tooltip_mode: TooltipMode::Pinned,
+                                tooltip_mode: TooltipMode::Cursor,
                                 chart::Header {
                                     chart::Title {
                                         description: Some("Verified buyer distribution across world regions".to_string()),
@@ -820,7 +855,7 @@ pub fn OverviewShowcase(
                                 series: cashflow_series,
                                 show_values: vals_on,
                                 show_callouts: callouts_on,
-                                tooltip_mode: TooltipMode::Pinned,
+                                tooltip_mode: TooltipMode::Cursor,
                                 chart::Header {
                                     chart::Title {
                                         description: Some("Quarterly net operating cashflow & settlement variance".to_string()),
@@ -838,7 +873,7 @@ pub fn OverviewShowcase(
                                 series: selfima_series,
                                 show_values: vals_on,
                                 show_callouts: false,
-                                tooltip_mode: TooltipMode::Pinned,
+                                tooltip_mode: TooltipMode::Cursor,
                                 chart::Header {
                                     chart::Title {
                                         description: Some("Multi-dimensional Selfima profile strength & authority".to_string()),
@@ -857,7 +892,7 @@ pub fn OverviewShowcase(
                                 candles: pos_candles,
                                 show_values: vals_on,
                                 show_callouts: false,
-                                tooltip_mode: TooltipMode::Pinned,
+                                tooltip_mode: TooltipMode::Cursor,
                                 chart::Header {
                                     chart::Title {
                                         description: Some("Adoreka POS daily settlement OHLC band across terminals".to_string()),
@@ -877,7 +912,7 @@ pub fn OverviewShowcase(
                                 center_sublabel: "POS SLA",
                                 show_values: vals_on,
                                 show_callouts: false,
-                                tooltip_mode: TooltipMode::Pinned,
+                                tooltip_mode: TooltipMode::Cursor,
                                 chart::Header {
                                     chart::Title {
                                         description: Some("Adoreka POS real-time service health concentric rings".to_string()),
@@ -896,7 +931,7 @@ pub fn OverviewShowcase(
                                 series: pos_margin_series,
                                 show_values: vals_on,
                                 show_callouts: callouts_on,
-                                tooltip_mode: TooltipMode::Pinned,
+                                tooltip_mode: TooltipMode::Cursor,
                                 chart::Header {
                                     chart::Title {
                                         description: Some("Positive & negative outlet margin across Adoreka POS stores".to_string()),
@@ -916,7 +951,7 @@ pub fn OverviewShowcase(
                                 show_values: vals_on,
                                 show_dots: true,
                                 show_callouts: callouts_on,
-                                tooltip_mode: TooltipMode::Pinned,
+                                tooltip_mode: TooltipMode::Cursor,
                                 chart::Header {
                                     chart::Title {
                                         description: Some("Monthly organic article reads vs newsletter shares".to_string()),
@@ -936,7 +971,7 @@ pub fn OverviewShowcase(
                                 series: pos_throughput_series,
                                 show_values: vals_on,
                                 show_callouts: callouts_on,
-                                tooltip_mode: TooltipMode::Pinned,
+                                tooltip_mode: TooltipMode::Cursor,
                                 chart::Header {
                                     chart::Title {
                                         description: Some("Hourly completed checkout volume across live terminals".to_string()),
@@ -955,7 +990,7 @@ pub fn OverviewShowcase(
                                 series: channel_mix_series,
                                 show_values: false,
                                 show_callouts: false,
-                                tooltip_mode: TooltipMode::Pinned,
+                                tooltip_mode: TooltipMode::Cursor,
                                 chart::Header {
                                     chart::Title {
                                         description: Some("Normalized 100% revenue share across Web, Mobile & POS".to_string()),
@@ -975,7 +1010,7 @@ pub fn OverviewShowcase(
                                 show_values: vals_on,
                                 show_dots: true,
                                 show_callouts: callouts_on,
-                                tooltip_mode: TooltipMode::Pinned,
+                                tooltip_mode: TooltipMode::Cursor,
                                 chart::Header {
                                     chart::Title {
                                         description: Some("Promotion discount tiers vs measured conversion lift".to_string()),
@@ -993,7 +1028,7 @@ pub fn OverviewShowcase(
                                 series: tender_pie_series,
                                 show_values: vals_on,
                                 show_callouts: false,
-                                tooltip_mode: TooltipMode::Pinned,
+                                tooltip_mode: TooltipMode::Cursor,
                                 chart::Header {
                                     chart::Title {
                                         description: Some("Payment method breakdown across Malaysia & regional POS".to_string()),
