@@ -15,8 +15,28 @@ fn scoped_paint(paint: &Paint, sid: &str) -> std::borrow::Cow<'static, str> {
     }
 }
 
+/// Pointer-equality wrapper around `Rc<SceneIr>` so Dioxus prop diffing runs in O(1)
+/// instead of deep-comparing thousands of `SceneOp`s on unrelated re-renders.
+#[derive(Clone)]
+pub(crate) struct SceneProp(pub(crate) Rc<SceneIr>);
+
+impl PartialEq for SceneProp {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl std::ops::Deref for SceneProp {
+    type Target = SceneIr;
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
 #[component]
-pub(crate) fn SvgSceneLayer(scene: Rc<SceneIr>, sid: String, has_selection: bool) -> Element {
+pub(crate) fn SvgSceneLayer(scene: SceneProp, sid: String, has_selection: bool) -> Element {
     let clip_id = format!("dx-{sid}-plot-clip");
     let clip_url = format!("url(#{clip_id})");
     let mark_opacity = if has_selection { "0.52" } else { "1" };

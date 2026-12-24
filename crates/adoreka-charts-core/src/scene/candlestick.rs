@@ -350,15 +350,22 @@ pub(crate) fn build_candlestick_scene(
             });
             continue;
         }
-        let open = if c.open.is_finite() {
-            c.open
-        } else {
-            domain_min
-        };
-        let close = if c.close.is_finite() {
-            c.close
-        } else {
-            domain_min
+        let (open, close) = match (c.open.is_finite(), c.close.is_finite()) {
+            (true, true) => (c.open, c.close),
+            (true, false) => (c.open, c.open),
+            (false, true) => (c.close, c.close),
+            (false, false) => {
+                let fallback = if c.high.is_finite() && c.low.is_finite() {
+                    (c.high + c.low) * 0.5
+                } else if c.high.is_finite() {
+                    c.high
+                } else if c.low.is_finite() {
+                    c.low
+                } else {
+                    domain_min
+                };
+                (fallback, fallback)
+            }
         };
         let high = if c.high.is_finite() {
             c.high

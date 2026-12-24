@@ -92,7 +92,9 @@ fn schedule_post_paint(mut runs: Signal<Vec<PerfRunRecord>>, run_id: usize, star
         let cb2 = Closure::once_into_js(move || {
             let paint_ms = (now_ms() - start_ms).max(0.0);
             let dom_nodes = query_stage_node_count();
-            if let Some(rec) = runs.write().iter_mut().find(|r| r.run_id == run_id) {
+            if let Ok(mut guard) = runs.try_write()
+                && let Some(rec) = guard.iter_mut().find(|r| r.run_id == run_id)
+            {
                 rec.paint_ms = Some(paint_ms);
                 rec.svg_dom_nodes = dom_nodes;
             }
@@ -217,6 +219,27 @@ fn format_csv(records: &[PerfRunRecord]) -> String {
     out
 }
 
+/// Isolated live-stream toggle button so high-frequency `stream_ticks` increments never
+/// invalidate or re-render the entire `PerfLabView` page (controls, summary cards, table, exports).
+#[component]
+fn StreamToggleButton(mut streaming: Signal<bool>, stream_ticks: Signal<u32>) -> Element {
+    let is_streaming = *streaming.read();
+    let ticks = *stream_ticks.read();
+    rsx! {
+        button {
+            r#type: "button",
+            class: "btn",
+            "data-testid": "perf-stream",
+            "aria-pressed": if is_streaming { "true" } else { "false" },
+            onclick: move |_| {
+                let next = !*streaming.peek();
+                streaming.set(next);
+            },
+            if is_streaming { "Stop Live Stream ({ticks})" } else { "Start Live Stream" }
+        }
+    }
+}
+
 #[component]
 pub fn PerfLabView() -> Element {
     let mut point_count = use_signal(|| 1_000usize);
@@ -243,7 +266,18 @@ pub fn PerfLabView() -> Element {
                 return;
             }
             loop {
-                gloo_timers::future::TimeoutFuture::new(120).await;
+                let cc = *chart_count.peek();
+                let rmode = *renderer_mode.peek();
+                // Adaptive pacing ensures main-thread input events (like Stop Live Stream)
+                // always interleave cleanly even with multiple SVG charts mounted.
+                let interval_ms = if cc >= 4 {
+                    320
+                } else if cc > 1 || rmode == RendererMode::Svg {
+                    220
+                } else {
+                    160
+                };
+                gloo_timers::future::TimeoutFuture::new(interval_ms).await;
                 if !*streaming.peek() {
                     break;
                 }
@@ -251,7 +285,29 @@ pub fn PerfLabView() -> Element {
                 ticks_sig.set(next_tick);
                 let pts = (*point_count.peek()).min(2_000);
                 let sc = *series_count.peek();
-                s_sig.set(generate_numeric_series(pts, sc, (next_tick as f64) * 0.25));
+                let phase = (next_tick as f64) * 0.25;
+                // O(S) sliding-window update in place when shape matches, avoiding full trig rebuilds.
+                let shape_matches = {
+                    let cur = s_sig.peek();
+                    cur.len() == sc && cur.iter().all(|s| s.len() == pts && pts > 0)
+                };
+                if shape_matches {
+                    let mut guard = s_sig.write();
+                    for (s_idx, ser) in guard.iter_mut().enumerate() {
+                        let x = (pts + next_tick as usize) as f64;
+                        let offset = (s_idx as f64) * 1.15 + phase;
+                        let v = 420.0
+                            + (x * 0.017 + offset).sin() * 190.0
+                            + (x * 0.004 + offset * 0.5).cos() * 85.0
+                            + (s_idx as f64) * 35.0;
+                        let _ = ser.push_y(v);
+                        ser.retain_latest(pts);
+                    }
+                } else {
+                    s_sig.set(generate_numeric_series(pts, sc, phase));
+                }
+                // Yield one frame so browser click/scroll events never starve.
+                gloo_timers::future::TimeoutFuture::new(16).await;
             }
         });
     }
@@ -318,13 +374,19 @@ pub fn PerfLabView() -> Element {
     let rmode_val = *renderer_mode.read();
     let sc_val = *series_count.read();
     let cc_val = *chart_count.read();
-    let is_streaming = *streaming.read();
-    let ticks = *stream_ticks.read();
     let tick_key = *remount_tick.read();
     let recorded = runs.read().clone();
     let latest = recorded.last().cloned();
     let active_export = *export_tab.read();
     let ua_str = ua.read().clone();
+    let export_text = use_memo(move || {
+        let recs = runs.read();
+        if *export_tab.read() == "json" {
+            format_json(&recs, &ua.read())
+        } else {
+            format_csv(&recs)
+        }
+    });
 
     let effective_render_cap = match cap_val {
         None if pts_val > 10_000 && rmode_val == RendererMode::Svg => Some(500),
@@ -465,17 +527,7 @@ pub fn PerfLabView() -> Element {
                             onclick: move |_| run_benchmark(),
                             "Run Benchmark"
                         }
-                        button {
-                            r#type: "button",
-                            class: "btn",
-                            "data-testid": "perf-stream",
-                            "aria-pressed": if is_streaming { "true" } else { "false" },
-                            onclick: move |_| {
-                                let next = !*streaming.read();
-                                streaming.set(next);
-                            },
-                            if is_streaming { "Stop Live Stream ({ticks})" } else { "Start Live Stream" }
-                        }
+                        StreamToggleButton { streaming, stream_ticks }
                         button {
                             r#type: "button",
                             class: "btn",
@@ -650,13 +702,7 @@ pub fn PerfLabView() -> Element {
                         }
                     }
                     pre { class: "code-block", "data-testid": "perf-export-output",
-                        code {
-                            if active_export == "json" {
-                                "{format_json(&recorded, &ua_str)}"
-                            } else {
-                                "{format_csv(&recorded)}"
-                            }
-                        }
+                        code { "{export_text}" }
                     }
                 }
             }

@@ -123,6 +123,7 @@ pub fn Canvas(
     let mut active_pin_idx = use_signal(|| None::<usize>);
     let mut active_overlay_key = use_signal(|| None::<String>);
     let mut svg_rect = use_signal(|| None::<(f64, f64, f64, f64)>);
+    let wheel_rect_in_flight = use_hook(|| Rc::new(std::cell::Cell::new(false)));
     let mut mounted_svg = use_signal(|| None::<Rc<MountedData>>);
 
     let (ocean_inner, ocean_outer) = active_theme.ocean_colors();
@@ -315,21 +316,36 @@ pub fn Canvas(
                     let mods = evt.modifiers();
                     let allow = *ctx.wheel_zoom.peek() || mods.ctrl() || mods.meta();
                     if !allow {
-                        // Refresh cached SVG rect asynchronously when page scrolls beneath cursor.
-                        let m_svg = mounted_svg;
-                        let mut rect_sig = svg_rect;
-                        spawn(async move {
-                            if let Some(data) = m_svg.peek().clone()
-                                && let Ok(rect) = data.get_client_rect().await
-                            {
-                                rect_sig.set(Some((
-                                    rect.origin.x,
-                                    rect.origin.y,
-                                    rect.size.width,
-                                    rect.size.height,
-                                )));
-                            }
-                        });
+                        // Refresh cached SVG rect asynchronously when page scrolls beneath cursor,
+                        // gated by an in-flight flag so trackpad scrolling cannot flood tasks.
+                        if !wheel_rect_in_flight.get() {
+                            wheel_rect_in_flight.set(true);
+                            let in_flight = Rc::clone(&wheel_rect_in_flight);
+                            let m_svg = mounted_svg;
+                            let mut rect_sig = svg_rect;
+                            spawn(async move {
+                                if let Some(data) = m_svg.peek().clone()
+                                    && let Ok(rect) = data.get_client_rect().await
+                                {
+                                    let next = (
+                                        rect.origin.x,
+                                        rect.origin.y,
+                                        rect.size.width,
+                                        rect.size.height,
+                                    );
+                                    let changed = (*rect_sig.peek()).is_none_or(|p| {
+                                        (p.0 - next.0).abs() > 0.5
+                                            || (p.1 - next.1).abs() > 0.5
+                                            || (p.2 - next.2).abs() > 0.5
+                                            || (p.3 - next.3).abs() > 0.5
+                                    });
+                                    if changed {
+                                        rect_sig.set(Some(next));
+                                    }
+                                }
+                                in_flight.set(false);
+                            });
+                        }
                         return;
                     }
                     evt.prevent_default();
@@ -449,7 +465,12 @@ pub fn Canvas(
                                 .iter()
                                 .any(|c| format!("pc-{}", c.code) == ov_key);
                         if still_exists {
-                            ctx.hover_client.set(Some((pt.x, pt.y)));
+                            let moved = (*ctx.hover_client.peek()).is_none_or(|(px, py)| {
+                                (pt.x - px).abs() >= 1.0 || (pt.y - py).abs() >= 1.0
+                            });
+                            if moved {
+                                ctx.hover_client.set(Some((pt.x, pt.y)));
+                            }
                             return;
                         }
                         active_overlay_key.set(None);

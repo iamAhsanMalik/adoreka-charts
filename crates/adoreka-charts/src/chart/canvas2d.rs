@@ -117,12 +117,16 @@ fn resolve_canvas_paint<'a>(
 #[derive(Default)]
 pub(crate) struct Path2dCache {
     scene_ref: Option<std::rc::Weak<adoreka_charts_core::SceneIr>>,
+    draw_hits: u32,
     paths: std::collections::HashMap<usize, web_sys::Path2d>,
     theme: Option<ResolvedTheme>,
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
 impl Path2dCache {
+    /// Lazily populates `Path2d` objects only on the 2nd draw of the same `Rc<SceneIr>`.
+    /// Live-streaming ticks replace `SceneIr` every frame (`draw_hits == 0`), so skipping
+    /// eager HashMap construction eliminates 0%-hit-rate allocation churn during streaming.
     fn sync_for_scene(&mut self, scene: &std::rc::Rc<adoreka_charts_core::SceneIr>) {
         let weak = std::rc::Rc::downgrade(scene);
         if self
@@ -130,18 +134,22 @@ impl Path2dCache {
             .as_ref()
             .is_some_and(|prev| std::rc::Weak::ptr_eq(prev, &weak))
         {
+            self.draw_hits = self.draw_hits.saturating_add(1);
+            if self.draw_hits == 1 && self.paths.is_empty() {
+                for (idx, op) in scene.ops.iter().enumerate() {
+                    if let adoreka_charts_core::SceneOp::Path { d, .. } = op
+                        && !d.is_empty()
+                        && let Ok(p2d) = web_sys::Path2d::new_with_path_string(d)
+                    {
+                        self.paths.insert(idx, p2d);
+                    }
+                }
+            }
             return;
         }
         self.scene_ref = Some(weak);
+        self.draw_hits = 0;
         self.paths.clear();
-        for (idx, op) in scene.ops.iter().enumerate() {
-            if let adoreka_charts_core::SceneOp::Path { d, .. } = op
-                && !d.is_empty()
-                && let Ok(p2d) = web_sys::Path2d::new_with_path_string(d)
-            {
-                self.paths.insert(idx, p2d);
-            }
-        }
     }
 }
 
@@ -166,7 +174,7 @@ fn draw_scene_to_canvas_el(
     theme_tick: u32,
     fill_background: bool,
     dim_marks: bool,
-    use_client_size: bool,
+    client_size: Option<(i32, i32)>,
     path_cache: Option<&mut Path2dCache>,
 ) {
     use adoreka_charts_core::{Paint, SceneOp, TextAlign, TextKind};
@@ -178,15 +186,9 @@ fn draw_scene_to_canvas_el(
     } else {
         1.0
     };
-    let css_w = if use_client_size {
-        canvas.client_width() as f64
-    } else {
-        0.0
-    };
-    let css_h = if use_client_size {
-        canvas.client_height() as f64
-    } else {
-        0.0
+    let (css_w, css_h) = match client_size {
+        Some((w, h)) if w > 0 && h > 0 => (w as f64, h as f64),
+        _ => (0.0, 0.0),
     };
     let (backing_w, backing_h, sx, sy) =
         if css_w > 1.0 && css_h > 1.0 && scene.width > 0.0 && scene.height > 0.0 {
@@ -222,32 +224,41 @@ fn draw_scene_to_canvas_el(
 
     let owned_theme: ResolvedTheme;
     let computed: Option<web_sys::CssStyleDeclaration>;
+    let needs_var_style = scene.ops.iter().any(|op| match op {
+        SceneOp::Line {
+            stroke: Paint::Color(c),
+            ..
+        } => c.starts_with("var("),
+        SceneOp::Path { fill, stroke, .. } => {
+            matches!(fill, Paint::Color(c) if c.starts_with("var("))
+                || matches!(stroke, Paint::Color(c) if c.starts_with("var("))
+        }
+        SceneOp::Circle { fill, stroke, .. } => {
+            matches!(fill, Paint::Color(c) if c.starts_with("var("))
+                || matches!(stroke, Paint::Color(c) if c.starts_with("var("))
+        }
+        _ => false,
+    });
     let (theme, cached_paths): (
         &ResolvedTheme,
         Option<&std::collections::HashMap<usize, web_sys::Path2d>>,
     ) = if let Some(cache) = path_cache {
         cache.sync_for_scene(scene);
-        let st = window.get_computed_style(style_el).ok().flatten();
-        let live_fg = st
-            .as_ref()
-            .and_then(|s| s.get_property_value("color").ok())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-        let live_surf = st
-            .as_ref()
-            .and_then(|s| s.get_property_value("--dx-chart-surface").ok())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-        let theme_stale = cache.theme.as_ref().is_none_or(|t| {
-            t.tick != theme_tick
-                || live_fg.as_deref().is_some_and(|fg| fg != t.fg_color)
-                || live_surf.as_deref().is_some_and(|sf| sf != t.surface_color)
-        });
+        let theme_stale = cache.theme.as_ref().is_none_or(|t| t.tick != theme_tick);
+        computed = if theme_stale || needs_var_style {
+            window.get_computed_style(style_el).ok().flatten()
+        } else {
+            None
+        };
         if theme_stale {
-            cache.theme = Some(ResolvedTheme::from_style(st.as_ref(), theme_tick));
+            cache.theme = Some(ResolvedTheme::from_style(computed.as_ref(), theme_tick));
         }
-        computed = st;
-        (cache.theme.as_ref().expect("just set"), Some(&cache.paths))
+        let paths_opt = if cache.paths.is_empty() {
+            None
+        } else {
+            Some(&cache.paths)
+        };
+        (cache.theme.as_ref().expect("just set"), paths_opt)
     } else {
         computed = window.get_computed_style(style_el).ok().flatten();
         owned_theme = ResolvedTheme::from_style(computed.as_ref(), theme_tick);
@@ -552,6 +563,7 @@ pub(crate) fn draw_scene_to_canvas2d(
     scene: &std::rc::Rc<adoreka_charts_core::SceneIr>,
     dim_marks: bool,
     theme_tick: u32,
+    client_size: Option<(i32, i32)>,
     path_cache: &mut Path2dCache,
 ) -> bool {
     use wasm_bindgen::JsCast;
@@ -567,7 +579,8 @@ pub(crate) fn draw_scene_to_canvas2d(
     let Ok(canvas) = el.clone().dyn_into::<web_sys::HtmlCanvasElement>() else {
         return false;
     };
-    let dpr = window.device_pixel_ratio().clamp(1.0, 3.0);
+    let dpr = window.device_pixel_ratio().clamp(1.0, 4.0);
+    let resolved_size = client_size.or_else(|| Some((el.client_width(), el.client_height())));
     draw_scene_to_canvas_el(
         &window,
         &canvas,
@@ -577,7 +590,7 @@ pub(crate) fn draw_scene_to_canvas2d(
         theme_tick,
         false,
         dim_marks,
-        true,
+        resolved_size,
         Some(path_cache),
     );
     true
@@ -604,7 +617,7 @@ pub(crate) fn export_scene_rc_to_png_data_url(
             .or_else(|| document.query_selector("body").ok().flatten())
             .or_else(|| document.document_element())?;
         draw_scene_to_canvas_el(
-            &window, &canvas, &style_el, scene_rc, scale, 0, true, false, false, None,
+            &window, &canvas, &style_el, scene_rc, scale, 0, true, false, None, None,
         );
         canvas.to_data_url_with_type("image/png").ok()
     }

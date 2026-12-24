@@ -235,11 +235,13 @@ pub fn EnterpriseLabView() -> Element {
         build_chart_scene(&log_series.read(), &[], &BTreeSet::new(), &cfg)
     });
 
-    let export_output = if active_export == "svg" {
-        export_scene.read().to_svg_string()
-    } else {
-        export_scene.read().to_csv_string()
-    };
+    let export_output = use_memo(move || {
+        if *export_tab.read() == "svg" {
+            export_scene.read().to_svg_string()
+        } else {
+            export_scene.read().to_csv_string()
+        }
+    });
 
     rsx! {
         article { class: "dx-doc-article",
@@ -451,7 +453,7 @@ pub fn EnterpriseLabView() -> Element {
                         })
                         .collect();
                     rsx! {
-                        div { class: "enterprise-grid",
+                        div { class: "grid-2",
                             chart::Root {
                                 kind: ChartKind::Line,
                                 series: outage_series,
