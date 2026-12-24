@@ -3,6 +3,9 @@ import { expect, test } from "@playwright/test";
 test.describe("Headless Chart Primitives", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/");
+    const exploreBtn = page.getByRole("button", { name: /Explore All 15 Charts/i });
+    await expect(exploreBtn).toBeVisible();
+    await exploreBtn.click();
     await expect(page.locator("[data-chart]").first()).toBeVisible();
   });
 
@@ -32,6 +35,8 @@ test.describe("Headless Chart Primitives", () => {
 
     const tooltip = areaChart.locator('[data-chart-tooltip][data-active="true"]');
     await expect(tooltip).toBeVisible();
+    const box = await tooltip.boundingBox();
+    expect(box && box.width > 40 && box.height > 20).toBeTruthy();
     await expect(tooltip.locator("[data-tooltip-label]")).toContainText("Jan");
     await expect(tooltip.locator("[data-tooltip-rank]")).toBeVisible();
 

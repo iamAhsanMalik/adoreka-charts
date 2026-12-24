@@ -1,0 +1,10 @@
+/* Landing page live interactive preview containers */
+.landing-hero-chart {
+  width: 100%;
+  padding: 6px;
+}
+
+.landing-world-showcase {
+  width: 100%;
+  min-height: 420px;
+}
