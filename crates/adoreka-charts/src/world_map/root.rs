@@ -164,15 +164,16 @@ pub fn Root(
     #[cfg(target_arch = "wasm32")]
     {
         let theme_tick = use_signal(|| 0u32);
-        let _theme_guard =
-            use_hook(move || Rc::new(crate::chart::theme_bus::subscribe(theme_tick)));
+        let _theme_guard = use_hook(move || {
+            auto_follow_doc_theme.then(|| Rc::new(crate::chart::theme_bus::subscribe(theme_tick)))
+        });
         let mut last_doc_theme = use_signal(read_document_theme_attr);
         let mut theme_sync = theme_sig;
         use_effect(move || {
-            let _ = *theme_tick.read();
             if !auto_follow_doc_theme {
                 return;
             }
+            let _ = *theme_tick.read();
             let current = read_document_theme_attr();
             if *last_doc_theme.peek() != current {
                 last_doc_theme.set(current.clone());
@@ -259,6 +260,9 @@ pub fn Root(
                 raf_id_cb.set(None);
                 if !running_cb.get() || fly_sig.peek().is_none() || *is_dragging.peek() {
                     running_cb.set(false);
+                    if *is_dragging.peek() && fly_sig.peek().is_some() {
+                        fly_sig.set(None);
+                    }
                     return;
                 }
                 let t0 = match start_ts.get() {
@@ -350,7 +354,7 @@ pub fn Root(
                 }
                 let prev = last_ts.get();
                 // Cap step at ~30 FPS equivalent so rotation speed is independent of refresh rate.
-                if prev == 0.0 || ts - prev >= 33.0 {
+                if prev == 0.0 || ts - prev >= 30.0 {
                     let dt = if prev == 0.0 {
                         0.033
                     } else {

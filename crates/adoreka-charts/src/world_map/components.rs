@@ -395,7 +395,11 @@ pub fn Tooltip(
     } else {
         None
     };
-    let cursor = *ctx.hover_client.read();
+    let cursor = if mode == TooltipMode::Cursor {
+        *ctx.hover_client.read()
+    } else {
+        *ctx.hover_client.peek()
+    };
     let is_active = hovered.is_some();
     let announce_live = is_active && cursor.is_none();
     let sr_announcement = if announce_live {

@@ -292,9 +292,14 @@ pub fn Canvas(
                         active_overlay_key.set(None);
                     }
                     // Delegated hit-testing avoids per-country and per-marker closures.
+                    let coords = evt.element_coordinates();
                     let cam = *ctx.camera.peek();
                     let tf = ViewBoxTransform::from_rect(*svg_rect.peek(), sc.width, sc.height);
-                    let (vx, vy) = tf.client_to_viewbox(pt.x, pt.y);
+                    let (vx, vy) = if tf.valid {
+                        tf.client_to_viewbox(pt.x, pt.y)
+                    } else {
+                        (coords.x, coords.y)
+                    };
                     if let Some(m) = hit_test_marker(vx, vy, &sc.markers) {
                         let lbl = format_marker_hover_label(m);
                         ctx.set_hovered(
@@ -411,7 +416,7 @@ pub fn Canvas(
                                 let country_name = country.name;
                                 ctx.selected_marker.set(None);
                                 ctx.selected_country.set(Some(country_name.to_string()));
-                                if let Some(info) = ctx.country_info(country_name) {
+                                if let Some(info) = ctx.country_info_peek(country_name) {
                                     let map_evt = MapClickEvent {
                                         lon,
                                         lat,

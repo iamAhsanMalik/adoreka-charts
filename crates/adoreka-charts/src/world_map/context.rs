@@ -330,6 +330,19 @@ impl WorldMapContext {
         resolve_country_info(name, metric, custom)
     }
 
+    /// Non-subscribing variant of [`Self::country_info`] for event handlers.
+    #[must_use]
+    pub(crate) fn country_info_peek(&self, name: &str) -> Option<CountryInfo> {
+        let metric = self.country_values.peek().get(name).copied();
+        let custom = self
+            .custom_metadata
+            .peek()
+            .get(name)
+            .cloned()
+            .unwrap_or_default();
+        resolve_country_info(name, metric, custom)
+    }
+
     /// Returns the full [`CountryInfo`] for the currently selected country, if any.
     #[must_use]
     pub fn selected_info(&self) -> Option<CountryInfo> {
