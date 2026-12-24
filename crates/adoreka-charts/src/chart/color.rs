@@ -15,6 +15,7 @@ pub(crate) fn mix_color_with_alpha(color: &str, alpha: f64) -> String {
 
     if let Some(hex) = trimmed.strip_prefix('#') {
         if hex.len() == 6
+            && hex.is_ascii()
             && let (Ok(r), Ok(g), Ok(b)) = (
                 u8::from_str_radix(&hex[0..2], 16),
                 u8::from_str_radix(&hex[2..4], 16),
@@ -24,6 +25,7 @@ pub(crate) fn mix_color_with_alpha(color: &str, alpha: f64) -> String {
             return format!("rgba({r}, {g}, {b}, {a:.3})");
         }
         if hex.len() == 3
+            && hex.is_ascii()
             && let (Ok(r), Ok(g), Ok(b)) = (
                 u8::from_str_radix(&hex[0..1], 16),
                 u8::from_str_radix(&hex[1..2], 16),
@@ -70,13 +72,13 @@ pub(crate) fn mix_color_with_alpha(color: &str, alpha: f64) -> String {
 fn parse_rgb_channels(color: &str) -> Option<(f64, f64, f64)> {
     let trimmed = color.trim();
     if let Some(hex) = trimmed.strip_prefix('#') {
-        if hex.len() == 6 {
+        if hex.len() == 6 && hex.is_ascii() {
             let r = u8::from_str_radix(&hex[0..2], 16).ok()? as f64;
             let g = u8::from_str_radix(&hex[2..4], 16).ok()? as f64;
             let b = u8::from_str_radix(&hex[4..6], 16).ok()? as f64;
             return Some((r, g, b));
         }
-        if hex.len() == 3 {
+        if hex.len() == 3 && hex.is_ascii() {
             let r = (u8::from_str_radix(&hex[0..1], 16).ok()? * 17) as f64;
             let g = (u8::from_str_radix(&hex[1..2], 16).ok()? * 17) as f64;
             let b = (u8::from_str_radix(&hex[2..3], 16).ok()? * 17) as f64;
@@ -87,9 +89,14 @@ fn parse_rgb_channels(color: &str) -> Option<(f64, f64, f64)> {
         .strip_prefix("rgba(")
         .or_else(|| trimmed.strip_prefix("rgb("))
         .and_then(|s| s.strip_suffix(')'))
-        && inner.contains(',')
     {
-        let mut it = inner.split(',').map(str::trim);
+        let channels = inner.split('/').next().unwrap_or(inner).trim();
+        let mut it = if channels.contains(',') {
+            channels.split(',').map(str::trim).collect::<Vec<_>>()
+        } else {
+            channels.split_whitespace().collect::<Vec<_>>()
+        }
+        .into_iter();
         let r = it.next()?.parse::<f64>().ok()?;
         let g = it.next()?.parse::<f64>().ok()?;
         let b = it.next()?.parse::<f64>().ok()?;
@@ -197,6 +204,19 @@ mod tests {
         );
         assert_eq!(
             pick_contrasting_surface_color(None, Some("transparent"), "rgb(250, 250, 250)"),
+            "#09090b"
+        );
+        // CSS Color 4 space-separated rgb() and non-ASCII hex safety (no UTF-8 slice panic).
+        assert_eq!(
+            pick_contrasting_surface_color(None, Some("transparent"), "rgb(15 23 42)"),
+            "#ffffff"
+        );
+        assert_eq!(
+            mix_color_with_alpha("#aébcd", 0.5),
+            "color-mix(in srgb, #aébcd 50.0%, transparent)"
+        );
+        assert_eq!(
+            pick_contrasting_surface_color(None, Some("transparent"), "#aébcd"),
             "#09090b"
         );
     }

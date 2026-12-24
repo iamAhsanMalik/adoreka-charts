@@ -26,6 +26,21 @@ pub fn Canvas(
 ) -> Element {
     let mut ctx = use_chart();
     let scene = Rc::clone(&ctx.scene.read());
+    #[cfg(target_arch = "wasm32")]
+    let a11y_scene = {
+        let mut a11y_sig = use_signal(|| Rc::clone(&scene));
+        let last_a11y_ms = use_hook(|| Rc::new(std::cell::Cell::new(f64::NEG_INFINITY)));
+        let now = js_sys::Date::now();
+        if now - last_a11y_ms.get() >= 1000.0 {
+            last_a11y_ms.set(now);
+            if !Rc::ptr_eq(&*a11y_sig.peek(), &scene) {
+                a11y_sig.set(Rc::clone(&scene));
+            }
+        }
+        Rc::clone(&a11y_sig.peek())
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let a11y_scene = Rc::clone(&scene);
     let is_canvas = ctx.active_renderer() == "canvas";
     let has_selection = ctx.has_valid_selection();
     let is_brushable = *ctx.brush_enabled.read() && scene.hit_mode == HitMode::CartesianX;
@@ -72,6 +87,7 @@ pub fn Canvas(
     {
         let cache = Rc::clone(&path_cache);
         let draw_key = Rc::clone(&last_draw);
+        let cached_client_sz = use_hook(|| Rc::new(std::cell::Cell::new(None::<(i32, i32)>)));
         let ro_holder = Rc::clone(&_canvas_ro_guard);
         let cid_eff = ctx.canvas_element_id();
         use_effect(move || {
@@ -86,7 +102,12 @@ pub fn Canvas(
                 {
                     use wasm_bindgen::JsCast;
                     let mut st_sig = size_tick;
-                    let prev_sz = std::cell::Cell::new((el.client_width(), el.client_height()));
+                    let init_sz = (el.client_width(), el.client_height());
+                    if init_sz.0 > 0 && init_sz.1 > 0 {
+                        cached_client_sz.set(Some(init_sz));
+                    }
+                    let prev_sz = std::cell::Cell::new(init_sz);
+                    let cached_cb = Rc::clone(&cached_client_sz);
                     let cb = wasm_bindgen::closure::Closure::<
                         dyn FnMut(js_sys::Array, web_sys::ResizeObserver),
                     >::new(
@@ -98,6 +119,11 @@ pub fn Canvas(
                                 let cur = (r.width().round() as i32, r.height().round() as i32);
                                 if cur != prev_sz.get() {
                                     prev_sz.set(cur);
+                                    cached_cb.set(if cur.0 > 0 && cur.1 > 0 {
+                                        Some(cur)
+                                    } else {
+                                        None
+                                    });
                                     let next = st_sig.peek().wrapping_add(1);
                                     st_sig.set(next);
                                 }
@@ -111,7 +137,13 @@ pub fn Canvas(
                 }
                 let sc = Rc::clone(&ctx.scene.read());
                 let weak = Rc::downgrade(&sc);
-                let client_sz = crate::chart::canvas2d::canvas_client_size(&cid_eff);
+                let client_sz = cached_client_sz.get().or_else(|| {
+                    let sz = crate::chart::canvas2d::canvas_client_size(&cid_eff);
+                    if sz.is_some() {
+                        cached_client_sz.set(sz);
+                    }
+                    sz
+                });
                 let dpr_q = web_sys::window()
                     .map(|w| (w.device_pixel_ratio().clamp(1.0, 4.0) * 100.0).round() as u16)
                     .unwrap_or(100);
@@ -140,6 +172,7 @@ pub fn Canvas(
                 if let Some((obs, _cb)) = ro_holder.borrow_mut().take() {
                     obs.disconnect();
                 }
+                cached_client_sz.set(None);
                 *draw_key.borrow_mut() = None;
             }
         });
@@ -571,7 +604,7 @@ pub fn Canvas(
             }
 
             ChartA11yTable {
-                scene: SceneProp(scene),
+                scene: SceneProp(a11y_scene),
                 table_id,
                 caption: resolved_label,
             }
