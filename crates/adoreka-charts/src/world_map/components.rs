@@ -368,18 +368,18 @@ pub fn Tooltip(
     let role_attr = is_active.then_some("tooltip");
 
     let style = if !is_active {
-        "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;"
-            .to_string()
+        "display:none;pointer-events:none;".to_string()
     } else if mode == TooltipMode::Cursor
         && let Some((cx, cy)) = cursor
     {
         format!(
-            "position:fixed;left:clamp(10px, {:.0}px, calc(100vw - 240px));top:clamp(12px, {:.0}px, calc(100vh - 64px));pointer-events:none;z-index:40;",
+            "display:block;position:fixed;right:auto;left:clamp(10px, {:.0}px, calc(100vw - 240px));top:clamp(12px, {:.0}px, calc(100vh - 64px));pointer-events:none;z-index:40;",
             cx + 14.0,
             cy - 34.0
         )
     } else {
-        String::new()
+        "display:block;position:absolute;left:auto;right:12px;top:48px;pointer-events:none;z-index:40;"
+            .to_string()
     };
 
     rsx! {

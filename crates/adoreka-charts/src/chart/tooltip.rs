@@ -113,13 +113,16 @@ pub fn Tooltip(
                 )
             });
             format!(
-                "position:fixed;left:clamp(10px, {:.0}px, calc(100vw - 240px));top:clamp(12px, {:.0}px, calc(100vh - 160px));pointer-events:none;",
+                "display:block;position:fixed;right:auto;left:clamp(10px, {:.0}px, calc(100vw - 240px));top:clamp(12px, {:.0}px, calc(100vh - 160px));pointer-events:none;",
                 cx + 14.0,
                 cy - 36.0
             )
         }
-        Some(_) => "position:absolute;right:12px;top:48px;pointer-events:none;".to_string(),
-        None => "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;".to_string(),
+        Some(_) => {
+            "display:block;position:absolute;left:auto;right:12px;top:48px;pointer-events:none;"
+                .to_string()
+        }
+        None => "display:none;pointer-events:none;".to_string(),
     };
     let is_selected = active_pair.as_ref().is_some_and(|(h, _, _)| h.is_selected);
 
