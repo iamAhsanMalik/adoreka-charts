@@ -45,6 +45,7 @@ pub fn FlagshipChartDemo(kind: ChartKind, show_values: bool, show_callouts: bool
         ChartKind::Donut => rsx! { DonutFlagshipDemo { show_values } },
         ChartKind::RadialBar => rsx! { RadialBarFlagshipDemo { show_values } },
         ChartKind::Sparkline => rsx! { SparklineFlagshipDemo {} },
+        ChartKind::Waterfall => rsx! { WaterfallFlagshipDemo { show_values } },
         ChartKind::Candlestick | _ => rsx! { CandlestickFlagshipDemo { show_values } },
     }
 }
@@ -1722,6 +1723,77 @@ fn CandlestickFlagshipDemo(show_values: bool) -> Element {
                         "Settlement OHLC — {active}"
                     }
                     BrushResetButton { range_label: brush_readout }
+                }
+                chart::Canvas {}
+                chart::Tooltip {}
+            }
+        }
+    }
+}
+
+/// 16. `Waterfall` — P&L Revenue Bridge with Subtotal & Net Total anchors.
+#[component]
+fn WaterfallFlagshipDemo(show_values: bool) -> Element {
+    let mut show_subtotal = use_signal(|| true);
+    let sub_on = *show_subtotal.read();
+    let (points, totals) = if sub_on {
+        (
+            vec![
+                DataPoint::new("Gross Rev", 100_000.0),
+                DataPoint::new("Discounts", -5_000.0),
+                DataPoint::new("Refunds", -2_000.0),
+                DataPoint::new("Gross Profit", 0.0),
+                DataPoint::new("OpEx", -20_000.0),
+                DataPoint::new("Tax", -8_000.0),
+                DataPoint::new("Net Result", 0.0),
+            ],
+            vec![3usize, 6usize],
+        )
+    } else {
+        (
+            vec![
+                DataPoint::new("Gross Rev", 100_000.0),
+                DataPoint::new("Discounts", -5_000.0),
+                DataPoint::new("Refunds", -2_000.0),
+                DataPoint::new("OpEx", -20_000.0),
+                DataPoint::new("Tax", -8_000.0),
+                DataPoint::new("Net Result", 0.0),
+            ],
+            vec![5usize],
+        )
+    };
+    let series = vec![ChartSeries::new("P&L Delta", points)];
+    rsx! {
+        div { class: "chart-demo-shell",
+            div { class: "chart-demo-toolbar",
+                div { class: "wm-demo-controls",
+                    button {
+                        r#type: "button",
+                        class: "btn",
+                        "aria-pressed": if sub_on { "true" } else { "false" },
+                        onclick: move |_| show_subtotal.set(!sub_on),
+                        "Gross Profit Subtotal"
+                    }
+                }
+                span { class: "wm-demo-hint", "Cumulative P&L bridge · Dashed step connectors · Total anchors" }
+            }
+            chart::Root {
+                kind: ChartKind::Waterfall,
+                series,
+                waterfall_totals: totals,
+                show_values,
+                y_formatter: Some(ValueFormatter::new(|v| {
+                    if v.abs() >= 1_000.0 {
+                        format!("${:.0}k", v / 1_000.0)
+                    } else {
+                        format!("${v:.0}")
+                    }
+                })),
+                chart::Header {
+                    chart::Title {
+                        description: Some("Accounting & POS revenue-to-net-profit waterfall bridge".to_string()),
+                        "Quarterly P&L Waterfall"
+                    }
                 }
                 chart::Canvas {}
                 chart::Tooltip {}

@@ -20,15 +20,16 @@ pub mod scene;
 pub mod world_map;
 
 pub use data::{
-    Candle, CategoricalSeries, CategoricalSeriesRef, ChartData, ChartKind, ChartSeries,
-    ColumnarError, CurveKind, DEFAULT_PALETTE, DataPoint, DownsampleMode, LabelSlice,
+    Candle, CandleStyle, CategoricalSeries, CategoricalSeriesRef, ChartData, ChartKind,
+    ChartSeries, ColumnarError, CurveKind, DEFAULT_PALETTE, DataPoint, DownsampleMode, LabelSlice,
     NumericSeries, NumericSeriesRef, RendererMode, TooltipIndicator, TooltipMode, YAxisSide,
     format_number,
 };
 pub use math::{
-    build_area_band_path, build_curve_path, donut_arc_path, lttb_downsample, lttb_downsample_by,
-    lttb_downsample_indices, lttb_downsample_multi, nice_ticks, rect_path, rounded_bar_path,
-    rounded_right_bar_path,
+    BollingerBands, WaterfallStep, WaterfallStepKind, bollinger_bands, build_area_band_path,
+    build_curve_path, candle_bollinger_bands, candle_ema, candle_sma, compute_waterfall_steps,
+    donut_arc_path, ema, heikin_ashi, lttb_downsample, lttb_downsample_by, lttb_downsample_indices,
+    lttb_downsample_multi, nice_ticks, rect_path, rounded_bar_path, rounded_right_bar_path, sma,
 };
 pub use scene::{
     ADAPTIVE_AUTO_THRESHOLD, BrushAnchor, HitBucket, HitMode, JoinDuplicatePolicy,

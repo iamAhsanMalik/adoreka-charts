@@ -7,10 +7,10 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use adoreka_charts_core::{
-    Candle, CategoricalSeries, ChartData, ChartKind, ChartSeries, CurveKind, DEFAULT_PALETTE,
-    DownsampleMode, HitBucket, JoinDuplicatePolicy, NumericSeries, ReferenceBand, ReferenceLine,
-    RendererMode, ScaleDomain, SceneConfig, SceneWarning, TooltipIndicator, TooltipMode,
-    ValueFormatter, XScaleKind, YScaleKind, build_chart_scene, build_chart_scene_data,
+    Candle, CandleStyle, CategoricalSeries, ChartData, ChartKind, ChartSeries, CurveKind,
+    DEFAULT_PALETTE, DownsampleMode, HitBucket, JoinDuplicatePolicy, NumericSeries, ReferenceBand,
+    ReferenceLine, RendererMode, ScaleDomain, SceneConfig, SceneWarning, TooltipIndicator,
+    TooltipMode, ValueFormatter, XScaleKind, YScaleKind, build_chart_scene, build_chart_scene_data,
     capture_brush_anchor, resolve_brush_anchor,
 };
 use dioxus::prelude::*;
@@ -188,6 +188,9 @@ pub fn Root(
     #[props(default)] numeric_series: ReadSignal<Vec<NumericSeries>>,
     #[props(default)] categorical_series: ReadSignal<Vec<CategoricalSeries>>,
     #[props(default)] candles: ReadSignal<Vec<Candle>>,
+    #[props(default)] candle_style: ReadSignal<CandleStyle>,
+    #[props(default)] candle_volumes: ReadSignal<Vec<f64>>,
+    #[props(default)] waterfall_totals: ReadSignal<Vec<usize>>,
     #[props(default)] palette: ReadSignal<Vec<String>>,
     #[props(default = 560.0)] width: ReadSignal<f64>,
     #[props(default = 240.0)] height: ReadSignal<f64>,
@@ -369,11 +372,19 @@ pub fn Root(
             .with_reference_lines(reference_lines.read().clone())
             .with_reference_bands(reference_bands.read().clone())
             .with_join_by_label(*join_by_label.read())
-            .with_join_duplicate_policy(*join_duplicate_policy.read());
+            .with_join_duplicate_policy(*join_duplicate_policy.read())
+            .with_candle_style(*candle_style.read())
+            .with_candle_volumes(candle_volumes.read().clone())
+            .with_waterfall_totals(waterfall_totals.read().iter().copied());
 
         let hidden = hidden_sig.read();
         if chart_kind == ChartKind::Candlestick {
-            return Rc::new(build_chart_scene(&[], &candles.read(), &hidden, &cfg));
+            return Rc::new(build_chart_scene(
+                &series.read(),
+                &candles.read(),
+                &hidden,
+                &cfg,
+            ));
         }
         let num = numeric_series.read();
         if !num.is_empty() {

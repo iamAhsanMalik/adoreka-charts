@@ -5,7 +5,9 @@
 use std::collections::HashMap;
 
 use crate::data::{ChartKind, YAxisSide};
-use crate::math::{lttb_downsample_by, lttb_downsample_multi};
+use crate::math::{
+    WaterfallStep, compute_waterfall_steps, lttb_downsample_by, lttb_downsample_multi,
+};
 
 use super::super::layout::{build_x_scale_and_slot, compute_brush_window, resolve_continuous_x};
 use super::super::overlays::{build_y_scale, estimate_axis_pad};
@@ -28,6 +30,7 @@ pub(super) struct CartesianCtx<'a> {
     pub is_stacked_area: bool,
     pub is_stacked_bar: bool,
     pub is_diverging: bool,
+    pub is_waterfall: bool,
     pub is_log_y: bool,
     pub is_log_y2: bool,
     pub has_left_axis: bool,
@@ -38,6 +41,7 @@ pub(super) struct CartesianCtx<'a> {
     pub x_scale: Scale,
     pub sorted_x: Option<Vec<f64>>,
     pub pos_totals: Vec<f64>,
+    pub waterfall_steps: Vec<WaterfallStep>,
     pub any_finite: Vec<bool>,
     pub order: Option<Vec<usize>>,
     pub base_offset: usize,
@@ -393,15 +397,20 @@ pub(super) fn prepare_cartesian<'a>(
     );
     let is_stacked_bar = cfg.kind == ChartKind::StackedBar;
     let is_diverging = cfg.kind == ChartKind::DivergingBar;
+    let is_waterfall = cfg.kind == ChartKind::Waterfall;
     let is_stacked = is_stacked_area || is_stacked_bar || is_expanded;
     let is_bar = matches!(
         cfg.kind,
-        ChartKind::Bar | ChartKind::StackedBar | ChartKind::DivergingBar
+        ChartKind::Bar | ChartKind::StackedBar | ChartKind::DivergingBar | ChartKind::Waterfall
     );
     let is_log_y = matches!(cfg.y_scale, YScaleKind::Log { .. }) && !is_expanded;
     let is_log_y2 = matches!(cfg.y2_scale, YScaleKind::Log { .. }) && !is_expanded;
-    let can_dual_axis =
-        !is_spark && !is_expanded && !is_stacked_area && !is_stacked_bar && !is_diverging;
+    let can_dual_axis = !is_spark
+        && !is_expanded
+        && !is_stacked_area
+        && !is_stacked_bar
+        && !is_diverging
+        && !is_waterfall;
     let has_right_axis = can_dual_axis && visible.iter().any(|s| s.y_axis == YAxisSide::Right);
     let has_left_axis = !has_right_axis || visible.iter().any(|s| s.y_axis == YAxisSide::Left);
 
@@ -488,6 +497,23 @@ pub(super) fn prepare_cartesian<'a>(
         raw_value_at(si, raw_i)
     };
 
+    let waterfall_steps = if is_waterfall && !visible.is_empty() {
+        // Compute cumulative steps in full sorted/raw space so brush zoom preserves true running totals.
+        let full_vals: Vec<f64> = (0..raw_n).map(|raw_i| raw_value_at(0, raw_i)).collect();
+        let full_steps = compute_waterfall_steps(&full_vals, &cfg.waterfall_totals);
+        (0..n)
+            .map(|pos| {
+                let raw_i = match &order {
+                    Some(ord) => ord[pos],
+                    None => base_offset + pos,
+                };
+                full_steps[raw_i]
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
     let (pos_totals, neg_totals, any_finite) = if is_stacked {
         let mut pt = vec![0.0_f64; n];
         let mut nt = if is_stacked_bar && !is_log_y {
@@ -550,6 +576,29 @@ pub(super) fn prepare_cartesian<'a>(
     } else {
         let (auto_min, auto_max) = if is_expanded {
             (0.0, 100.0)
+        } else if is_waterfall {
+            let mut mn = 0.0_f64;
+            let mut mx = 0.0_f64;
+            let mut pos_mn = f64::INFINITY;
+            for step in &waterfall_steps {
+                for v in [step.start, step.end] {
+                    if v.is_finite() {
+                        mn = mn.min(v);
+                        mx = mx.max(v);
+                        if v > 0.0 {
+                            pos_mn = pos_mn.min(v);
+                        }
+                    }
+                }
+            }
+            if is_log_y {
+                let lo = if pos_mn.is_finite() { pos_mn } else { 1.0 };
+                (lo, mx.max(lo * 10.0))
+            } else if (mx - mn).abs() < 1e-12 {
+                (0.0, 10.0)
+            } else {
+                (mn, mx)
+            }
         } else if is_stacked_area || is_stacked_bar {
             let mx = pos_totals.iter().copied().fold(0.0_f64, f64::max);
             let mn_neg = neg_totals.iter().copied().fold(0.0_f64, f64::min);
@@ -688,6 +737,7 @@ pub(super) fn prepare_cartesian<'a>(
             is_stacked_area,
             is_stacked_bar,
             is_diverging,
+            is_waterfall,
             is_log_y,
             is_log_y2,
             has_left_axis,
@@ -698,6 +748,7 @@ pub(super) fn prepare_cartesian<'a>(
             x_scale,
             sorted_x,
             pos_totals,
+            waterfall_steps,
             any_finite,
             order,
             base_offset,

@@ -53,6 +53,8 @@ sparkline = ["cartesian"]
 pie = ["polar"]
 radar = ["polar"]
 radial = ["polar"]
+waterfall = ["cartesian"]
+ohlc = ["candlestick"]
 
 [package.metadata.docs.rs]
 all-features = true

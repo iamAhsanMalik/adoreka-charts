@@ -261,6 +261,7 @@ pub fn ChartCategoryView(
             ChartKind::Bar,
             ChartKind::HorizontalBar,
             ChartKind::StackedBar,
+            ChartKind::Waterfall,
         ],
         "charts-radial" => &[ChartKind::Donut, ChartKind::Pie, ChartKind::RadialBar],
         "charts-line" => &[ChartKind::Line, ChartKind::Scatter, ChartKind::Sparkline],

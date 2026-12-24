@@ -3,7 +3,9 @@
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-use crate::data::{ChartKind, CurveKind, DEFAULT_PALETTE, DownsampleMode};
+use std::collections::BTreeSet;
+
+use crate::data::{CandleStyle, ChartKind, CurveKind, DEFAULT_PALETTE, DownsampleMode};
 
 use super::format::{ValueFormatter, format_opt};
 use super::scale::{ReferenceBand, ReferenceLine, ScaleDomain, XScaleKind, YScaleKind};
@@ -89,6 +91,13 @@ pub struct SceneConfig {
     pub join_by_label: bool,
     /// Policy for resolving duplicate labels within a single series when `join_by_label` is enabled.
     pub join_duplicate_policy: JoinDuplicatePolicy,
+    /// Visual rendering style for [`ChartKind::Candlestick`] (`Candlestick` or `OhlcBar`).
+    pub candle_style: CandleStyle,
+    /// Optional per-candle volume values rendered in a synchronized lower volume pane.
+    pub candle_volumes: Vec<f64>,
+    /// Zero-based bucket indices in [`ChartKind::Waterfall`] that render as subtotal/total bars
+    /// anchored at `0.0` up to the running cumulative total.
+    pub waterfall_totals: BTreeSet<usize>,
 }
 
 impl Default for SceneConfig {
@@ -124,6 +133,9 @@ impl Default for SceneConfig {
             reference_bands: Vec::new(),
             join_by_label: false,
             join_duplicate_policy: JoinDuplicatePolicy::Last,
+            candle_style: CandleStyle::Candlestick,
+            candle_volumes: Vec::new(),
+            waterfall_totals: BTreeSet::new(),
         }
     }
 }
@@ -307,6 +319,24 @@ impl SceneConfig {
     #[must_use]
     pub fn with_join_duplicate_policy(mut self, policy: JoinDuplicatePolicy) -> Self {
         self.join_duplicate_policy = policy;
+        self
+    }
+
+    #[must_use]
+    pub fn with_candle_style(mut self, style: CandleStyle) -> Self {
+        self.candle_style = style;
+        self
+    }
+
+    #[must_use]
+    pub fn with_candle_volumes(mut self, volumes: Vec<f64>) -> Self {
+        self.candle_volumes = volumes;
+        self
+    }
+
+    #[must_use]
+    pub fn with_waterfall_totals(mut self, indices: impl IntoIterator<Item = usize>) -> Self {
+        self.waterfall_totals = indices.into_iter().collect();
         self
     }
 

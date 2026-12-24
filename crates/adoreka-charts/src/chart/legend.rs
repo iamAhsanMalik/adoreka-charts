@@ -111,11 +111,11 @@ pub fn Legend(
     }
 
     let kind = *ctx.kind.read();
-    if kind == ChartKind::Candlestick {
-        return rsx! {};
-    }
     let meta_memo = use_memo(move || collect_series_meta(&ctx));
     let meta = meta_memo.read();
+    if kind == ChartKind::Candlestick && meta.is_empty() {
+        return rsx! {};
+    }
 
     // Point-level legend for single-series Pie, Donut, and RadialBar charts
     if matches!(

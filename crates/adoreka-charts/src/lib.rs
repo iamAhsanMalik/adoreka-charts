@@ -54,10 +54,14 @@ pub mod prelude {
         MapContextMenuEvent, MapContextTarget, MarkerClickEvent, WorldMapContext, use_world_map,
     };
     pub use adoreka_charts_core::data::{
-        Candle, CategoricalSeries, CategoricalSeriesRef, ChartData, ChartKind, ChartSeries,
-        ColumnarError, CurveKind, DEFAULT_PALETTE, DataPoint, DownsampleMode, LabelSlice,
-        NumericSeries, NumericSeriesRef, RendererMode, TooltipIndicator, TooltipMode, YAxisSide,
-        format_number,
+        Candle, CandleStyle, CategoricalSeries, CategoricalSeriesRef, ChartData, ChartKind,
+        ChartSeries, ColumnarError, CurveKind, DEFAULT_PALETTE, DataPoint, DownsampleMode,
+        LabelSlice, NumericSeries, NumericSeriesRef, RendererMode, TooltipIndicator, TooltipMode,
+        YAxisSide, format_number,
+    };
+    pub use adoreka_charts_core::math::{
+        BollingerBands, WaterfallStep, WaterfallStepKind, bollinger_bands, candle_bollinger_bands,
+        candle_ema, candle_sma, compute_waterfall_steps, ema, heikin_ashi, sma,
     };
     pub use adoreka_charts_core::scene::{
         ADAPTIVE_AUTO_THRESHOLD, BrushAnchor, HitBucket, HitMode, JoinDuplicatePolicy,

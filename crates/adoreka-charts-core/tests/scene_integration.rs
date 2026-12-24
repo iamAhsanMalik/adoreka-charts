@@ -452,6 +452,7 @@ fn all_15_chart_kinds_golden_invariants() {
         (ChartKind::RadialBar, HitMode::PolarRing, 4),
         (ChartKind::Sparkline, HitMode::CartesianX, 4),
         (ChartKind::Candlestick, HitMode::CartesianX, 2),
+        (ChartKind::Waterfall, HitMode::CartesianX, 4),
     ];
     let hidden = BTreeSet::new();
     for &(kind, mode, buckets) in expected {
@@ -1107,4 +1108,146 @@ fn svg_prefix_and_render_complexity_invariants() {
     assert!(svg_b.contains("id=\"chart-b-"));
     assert!(!svg_a.contains("chart-b-"));
     assert!(svg_a.contains("stroke-opacity=\"0.14\""));
+}
+
+#[test]
+fn waterfall_cumulative_totals_connectors_and_brush_preserve_running_balance() {
+    let series = vec![ChartSeries::new(
+        "P&L",
+        vec![
+            DataPoint::new("Gross", 100_000.0),
+            DataPoint::new("Discounts", -5_000.0),
+            DataPoint::new("Refunds", -2_000.0),
+            DataPoint::new("Gross Profit", 0.0),
+            DataPoint::new("OpEx", -20_000.0),
+            DataPoint::new("Tax", -8_000.0),
+            DataPoint::new("Net Result", 0.0),
+        ],
+    )];
+    let cfg = SceneConfig::new(ChartKind::Waterfall).with_waterfall_totals([3usize, 6usize]);
+    let scene = build_chart_scene(&series, &[], &BTreeSet::new(), &cfg);
+
+    assert_eq!(scene.hit_buckets.len(), 7);
+    assert_eq!(scene.hit_buckets[0].primary_value, Some(100_000.0));
+    assert_eq!(scene.hit_buckets[1].primary_value, Some(95_000.0));
+    assert_eq!(scene.hit_buckets[3].primary_value, Some(93_000.0));
+    assert_eq!(scene.hit_buckets[6].primary_value, Some(65_000.0));
+    // Subtotal & final total emit 1 Total row; delta steps emit Delta + Total rows.
+    assert_eq!(scene.hit_buckets[0].rows.len(), 2);
+    assert_eq!(scene.hit_buckets[3].rows.len(), 1);
+    assert_eq!(scene.hit_buckets[3].rows[0].name.as_ref(), "Total");
+
+    // Dashed bridge connector lines must be emitted between consecutive bars.
+    let dashed_connectors = scene
+        .ops
+        .iter()
+        .filter(|op| {
+            matches!(
+                op,
+                SceneOp::Line {
+                    stroke: adoreka_charts_core::Paint::GridStrong,
+                    dashed: true,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(dashed_connectors, 6);
+
+    let svg = scene.to_svg_string();
+    assert!(!svg.contains("NaN"));
+    let csv = to_csv_string(&scene);
+    assert!(csv.contains("Net Result"));
+
+    // Brushing to the tail [4..=6] must still preserve the true cumulative running total (93k -> 65k).
+    let zoomed = build_chart_scene(
+        &series,
+        &[],
+        &BTreeSet::new(),
+        &cfg.clone().with_brush_range(Some((4, 6))),
+    );
+    assert_eq!(zoomed.hit_buckets.len(), 3);
+    assert_eq!(zoomed.hit_buckets[0].label, "OpEx");
+    assert_eq!(zoomed.hit_buckets[0].primary_value, Some(73_000.0));
+    assert_eq!(zoomed.hit_buckets[2].label, "Net Result");
+    assert_eq!(zoomed.hit_buckets[2].primary_value, Some(65_000.0));
+}
+
+#[test]
+fn candlestick_ohlc_bar_volume_pane_and_indicator_overlays() {
+    use adoreka_charts_core::{
+        CandleStyle, Paint, candle_bollinger_bands, candle_ema, candle_sma, heikin_ashi,
+    };
+
+    let candles: Vec<Candle> = (0..40)
+        .map(|i| {
+            let base = 100.0 + (i as f64) * 1.5 + ((i as f64) * 0.4).sin() * 4.0;
+            Candle::new(format!("D{i}"), base, base + 5.0, base - 4.0, base + 2.0)
+        })
+        .collect();
+    assert!(candles.iter().all(Candle::is_valid));
+    let invalid = Candle::new("Bad", 100.0, 90.0, 110.0, 105.0);
+    assert!(!invalid.is_valid());
+    assert!(invalid.sanitized().is_valid());
+
+    let volumes: Vec<f64> = (0..40).map(|i| 1_000.0 + (i as f64) * 250.0).collect();
+    let sma5 = candle_sma(&candles, 5);
+    let ema5 = candle_ema(&candles, 5);
+    let [bb_up, bb_mid, bb_lo] = candle_bollinger_bands(&candles, 10, 2.0);
+    let overlays = vec![sma5, ema5, bb_up, bb_mid, bb_lo];
+
+    // 1. OHLC Bar style + Volume lower pane + 5 overlays
+    let cfg = SceneConfig::new(ChartKind::Candlestick)
+        .with_candle_style(CandleStyle::OhlcBar)
+        .with_candle_volumes(volumes.clone())
+        .with_size(640.0, 320.0);
+    let scene = build_chart_scene(&overlays, &candles, &BTreeSet::new(), &cfg);
+    assert_eq!(scene.hit_buckets.len(), 40);
+    // Each bucket has 4 OHLC rows + 1 Volume row + 5 overlay rows = 10 rows.
+    assert_eq!(scene.hit_buckets[20].rows.len(), 10);
+    assert_eq!(scene.hit_buckets[20].rows[4].name.as_ref(), "Volume");
+    assert_eq!(scene.hit_buckets[20].rows[4].raw, volumes[20]);
+    assert_eq!(scene.hit_buckets[20].rows[5].name.as_ref(), "SMA(5)");
+    assert!(scene.hit_buckets[20].rows[5].raw.is_finite());
+
+    // OHLC bars emit 3 non-dashed lines per candle (stem + open tick + close tick).
+    let ohlc_lines = scene
+        .ops
+        .iter()
+        .filter(|op| {
+            matches!(
+                op,
+                SceneOp::Line {
+                    stroke: Paint::CandleUp | Paint::CandleDown,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(ohlc_lines, 40 * 3);
+
+    // 2. Hiding an overlay series via hidden_series removes it from tooltip rows.
+    let mut hidden = BTreeSet::new();
+    hidden.insert("EMA(5)".to_string());
+    let scene_hidden = build_chart_scene(&overlays, &candles, &hidden, &cfg);
+    assert_eq!(scene_hidden.hit_buckets[20].rows.len(), 9);
+
+    // 3. Aggregating candles sums volumes across each bucket and keeps overlays aligned.
+    let agg_cfg = cfg.clone().with_max_points(Some(10));
+    let agg = build_chart_scene(&overlays, &candles, &BTreeSet::new(), &agg_cfg);
+    assert_eq!(agg.hit_buckets.len(), 10);
+    let total_raw_vol: f64 = volumes.iter().sum();
+    let total_agg_vol: f64 = agg.hit_buckets.iter().map(|b| b.rows[4].raw).sum();
+    assert!((total_raw_vol - total_agg_vol).abs() < 1e-6);
+
+    // 4. Heikin-Ashi candles render cleanly without NaN.
+    let ha = heikin_ashi(&candles);
+    let ha_scene = build_chart_scene(
+        &[],
+        &ha,
+        &BTreeSet::new(),
+        &SceneConfig::new(ChartKind::Candlestick),
+    );
+    assert_eq!(ha_scene.hit_buckets.len(), 40);
+    assert!(!ha_scene.to_svg_string().contains("NaN"));
 }
