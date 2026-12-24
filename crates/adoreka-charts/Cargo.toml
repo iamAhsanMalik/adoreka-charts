@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
@@ -57,3 +58,6 @@ web-sys = { version = "0.3", optional = true, features = [
 
 [dev-dependencies]
 dioxus-ssr.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true

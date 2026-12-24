@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
@@ -51,3 +52,6 @@ sparkline = ["cartesian"]
 pie = ["polar"]
 radar = ["polar"]
 radial = ["polar"]
+
+[package.metadata.docs.rs]
+all-features = true
