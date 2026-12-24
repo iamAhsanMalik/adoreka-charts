@@ -411,7 +411,7 @@ pub fn Tooltip(
         && let Some((cx, cy)) = cursor
     {
         format!(
-            "display:block;position:fixed;right:auto;left:clamp(10px, {:.0}px, calc(100vw - 240px));top:clamp(12px, {:.0}px, calc(100vh - 64px));pointer-events:none;z-index:40;",
+            "display:block;position:fixed;left:0;top:0;right:auto;transform:translate3d(clamp(10px, {:.1}px, calc(100vw - 240px)), clamp(12px, {:.1}px, calc(100vh - 64px)), 0);will-change:transform;pointer-events:none;z-index:40;",
             cx + 14.0,
             cy - 34.0
         )

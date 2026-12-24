@@ -168,16 +168,14 @@
 /* Floating cursor-following WorldMap hover pill */
 [data-world-map-tooltip][data-mode="cursor"][data-active="true"] {
   margin-top: 0;
-  background: rgba(15, 23, 42, 0.9);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: rgba(15, 23, 42, 0.96);
   color: #f8fafc;
   border: 1px solid rgba(148, 163, 184, 0.28);
   border-radius: 999px;
   padding: 5px 11px;
   font-size: 0.76rem;
   font-weight: 600;
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.36);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28);
   white-space: nowrap;
 }
 
