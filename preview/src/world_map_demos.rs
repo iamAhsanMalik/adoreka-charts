@@ -601,16 +601,18 @@ pub fn SaasChoroplethDemo() -> Element {
 fn EdgeMarkerFlyHelper(target: ReadSignal<Option<(f64, f64)>>) -> Element {
     let mut map = use_world_map();
     let mut last_seen = use_signal(|| None::<(f64, f64)>);
-    if let Some((lon, lat)) = *target.read()
-        && *last_seen.peek() != Some((lon, lat))
-    {
-        last_seen.set(Some((lon, lat)));
-        map.fly_to(MapCamera {
-            lon,
-            lat,
-            zoom: 2.2,
-        });
-    }
+    use_effect(move || {
+        if let Some((lon, lat)) = *target.read()
+            && *last_seen.peek() != Some((lon, lat))
+        {
+            last_seen.set(Some((lon, lat)));
+            map.fly_to(MapCamera {
+                lon,
+                lat,
+                zoom: 2.2,
+            });
+        }
+    });
     rsx! {}
 }
 

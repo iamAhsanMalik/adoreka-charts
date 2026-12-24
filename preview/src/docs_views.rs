@@ -268,10 +268,12 @@ pub fn ChartCategoryView(
     };
     let mut selected_kind = use_signal(|| kind);
     let mut last_page = use_signal(|| page_id);
-    if *last_page.peek() != page_id {
-        last_page.set(page_id);
-        selected_kind.set(kind);
-    }
+    use_effect(use_reactive((&page_id, &kind), move |(pid, k)| {
+        if *last_page.peek() != pid {
+            last_page.set(pid);
+            selected_kind.set(k);
+        }
+    }));
     let active_kind = *selected_kind.read();
 
     let vals_on = *show_values.read();
