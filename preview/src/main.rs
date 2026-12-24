@@ -69,7 +69,7 @@ const TOP_NAV: &[TopNavItem] = &[
 ];
 
 const ANNOUNCEMENT: Announcement = Announcement {
-    badge: Some("v0.1.1"),
+    badge: Some("v0.1.0"),
     text: "15 headless ChartKinds, 177-country 3D WorldMap, and 5M-point LTTB Canvas2D for Dioxus 0.8.",
     link_label: Some("Open 5M-Point Perf Lab →"),
     href: None,
@@ -322,7 +322,7 @@ fn App() -> Element {
         document::Stylesheet { href: LANDING_CSS }
         DocsShell {
             brand_name: "Adoreka Charts",
-            version: "v0.1.1",
+            version: "v0.1.0",
             layout_mode: mode,
             page_title: Some(page_title_for(page_id)),
             meta_description: Some("Headless, accessible SVG & Canvas2D charts and 177-country 3D WorldMap for Dioxus 0.8."),
