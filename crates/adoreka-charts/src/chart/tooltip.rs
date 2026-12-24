@@ -112,14 +112,16 @@ pub fn Tooltip(
                     bucket.y.unwrap_or(28.0),
                 )
             });
+            let flip_left = bucket.x.is_some_and(|bx| bx > scene.width * 0.56);
+            let left_px = if flip_left { cx - 224.0 } else { cx + 14.0 };
             format!(
-                "display:block;position:fixed;right:auto;left:clamp(10px, {:.0}px, calc(100vw - 240px));top:clamp(12px, {:.0}px, calc(100vh - 160px));pointer-events:none;",
-                cx + 14.0,
-                cy - 36.0
+                "display:block;position:fixed;right:auto;bottom:auto;left:clamp(10px, {:.0}px, calc(100vw - 240px));top:clamp(12px, {:.0}px, calc(100vh - 160px));pointer-events:none;",
+                left_px,
+                cy - 28.0
             )
         }
         Some(_) => {
-            "display:block;position:absolute;left:auto;right:12px;top:48px;pointer-events:none;"
+            "display:block;position:absolute;left:auto;top:auto;right:14px;bottom:14px;pointer-events:none;"
                 .to_string()
         }
         None => "display:none;pointer-events:none;".to_string(),

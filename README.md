@@ -1,4 +1,8 @@
+<div align="center">
+
 # Adoreka Charts
+
+**Headless, accessible SVG + HTML5 Canvas2D charting primitives & a 177-country 3D Orthographic Globe / Flat `WorldMap` for Dioxus `0.8.0-alpha.4`**
 
 [![Crates.io](https://img.shields.io/crates/v/adoreka-charts.svg)](https://crates.io/crates/adoreka-charts)
 [![Docs.rs](https://docs.rs/adoreka-charts/badge.svg)](https://docs.rs/adoreka-charts)
@@ -7,13 +11,42 @@
 [![Web Build](https://github.com/iamAhsanMalik/adoreka-charts/actions/workflows/web.yml/badge.svg)](https://github.com/iamAhsanMalik/adoreka-charts/actions/workflows/web.yml)
 [![Criterion Benchmarks](https://github.com/iamAhsanMalik/adoreka-charts/actions/workflows/benchmarks.yml/badge.svg)](https://github.com/iamAhsanMalik/adoreka-charts/actions/workflows/benchmarks.yml)
 
-Headless, accessible **SVG + HTML5 Canvas2D** charting primitives and a **177-country Natural Earth 1:110m** 3D Orthographic Globe & Flat `WorldMap` for **Dioxus `0.8.0-alpha.4`** (Web, Desktop, Mobile, SSR & Blitz).
+[Live Showcase](https://iamahsanmalik.github.io/adoreka-charts/#overview) &nbsp;·&nbsp;
+[3D WorldMap](https://iamahsanmalik.github.io/adoreka-charts/#world-map) &nbsp;·&nbsp;
+[Scales & Export Lab](https://iamahsanmalik.github.io/adoreka-charts/#enterprise-lab) &nbsp;·&nbsp;
+[5M-Point Perf Lab](https://iamahsanmalik.github.io/adoreka-charts/#perf-lab) &nbsp;·&nbsp;
+[API Reference](https://iamahsanmalik.github.io/adoreka-charts/#api-chart)
 
-- **Live Documentation & 5M-Point Performance Lab:** [iamahsanmalik.github.io/adoreka-charts](https://iamahsanmalik.github.io/adoreka-charts/)
-- **Zero `document::eval`:** Pure-Rust `SceneIr` (`adoreka-charts-core`) rendered via SVG universally or HiDPI `web-sys` HTML5 Canvas2D on `wasm32` (`RendererMode::Auto` switches automatically at `canvas_threshold`, default `1,500` buckets) with a shared dark/light theme & DPR observer and full CSS `var(--*)` / `oklch()` / `color-mix()` support.
-- **All 15 `ChartKind`s + Enterprise Axes:** `Area`, `StackedArea`, `StackedAreaExpanded`, `Line`, `Bar`, `StackedBar`, `HorizontalBar`, `DivergingBar`, `Scatter`, `Pie`, `Donut`, `Radar`, `RadialBar`, `Sparkline`, and `Candlestick`, with `Scale` (`Category`, `Linear`, `Log`, `Time`), `ScaleDomain`, custom `ValueFormatter` callbacks, `ReferenceLine`/`ReferenceBand` overlays, label-based series joining (`join_by_label`), and pure-Rust `SceneIr::to_svg_string()` / `to_csv_string()` export.
-- **WorldMap v3:** All **177/177** Natural Earth countries with static ISO-2/3, Unicode flag emojis, capital, currency, dial code, UTC offset, area, and extensible `custom_metadata`; exact `rz = 0` 3D orthographic horizon clipping; `Memo<Rc<ProjectedWorldScene>>`; isolated 1-path selection overlay; great-circle SLERP routes; ocean click `unproject_point`; `prefers-reduced-motion` guard; and Apple Maps–inspired themes (`AppleDark`, `AppleLight`, `Political`, `Atlas`, `Monochrome`).
-- **Verified Benchmarks:** See [`docs/performance/BENCHMARK_RESULTS.md`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/docs/performance/BENCHMARK_RESULTS.md) for Criterion (`1K`–`5M` points) and `dx bundle --web --release` measurements.
+<br />
+
+<a href="https://iamahsanmalik.github.io/adoreka-charts/#overview">
+  <img src="assets/readme/showcase-preview.svg" alt="Adoreka Charts — StackedArea with live cursor tooltip and 3D Orthographic WorldMap with geodesic route arc" width="100%" />
+</a>
+
+</div>
+
+---
+
+## Why Adoreka Charts?
+
+- **Zero `document::eval` & Cross-Platform:** Pure-Rust `SceneIr` (`adoreka-charts-core`) rendered via universal SVG across Web, Desktop, Mobile, SSR & Blitz, or HiDPI `web-sys` HTML5 Canvas2D on `wasm32` (`RendererMode::Auto` switches seamlessly at `canvas_threshold`, default `1,500` buckets) with automatic dark/light theme & DPR reactivity and full CSS `var(--*)`, `oklch()`, and `color-mix()` support.
+- **All 15 `ChartKind`s + Enterprise Axes:** Dual Y-axes (`secondary_series`), `Scale` (`Category`, `Linear`, `Log`, `Time`), `ScaleDomain`, touch-safe brush zoom (`brush_enabled`), custom `ValueFormatter` callbacks, `ReferenceLine` / `ReferenceBand` overlays, label-based joining (`join_by_label`), and pure-Rust PNG / SVG / RFC-4180 CSV export.
+- **177-Country `WorldMap` v3:** Natural Earth 1:110m geometry with static ISO-2/3 codes, Unicode flags, capitals, currencies, dial codes, UTC offsets, areas, and extensible `custom_metadata`; exact `rz = 0` 3D orthographic horizon clipping; great-circle SLERP routes; ocean-click `unproject_point`; `prefers-reduced-motion` guard; and Apple Maps–inspired themes (`AppleDark`, `AppleLight`, `Political`, `Atlas`, `Monochrome`) that auto-sync with your app's dark/light mode.
+- **Verified Performance:** See [`docs/performance/BENCHMARK_RESULTS.md`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/docs/performance/BENCHMARK_RESULTS.md) for Criterion (`1K`–`5M` points) and `dx bundle --web --release` measurements.
+
+## Interactive Chart Catalog (All 15 `ChartKind`s)
+
+Click any category to jump straight into the live interactive demo with code, props, and keyboard/touch inspection:
+
+| Category | Chart Kinds | Live Interactive Demo |
+|---|---|---|
+| **Area & Trend** | `Area`, `StackedArea`, `StackedAreaExpanded` | [Explore Area Charts →](https://iamahsanmalik.github.io/adoreka-charts/#charts-area) |
+| **Bars & Ranking** | `Bar`, `StackedBar`, `HorizontalBar`, `DivergingBar` | [Explore Bar Charts →](https://iamahsanmalik.github.io/adoreka-charts/#charts-bar) |
+| **Radial & Polar** | `Pie`, `Donut`, `Radar`, `RadialBar` | [Explore Radial Charts →](https://iamahsanmalik.github.io/adoreka-charts/#charts-radial) |
+| **Line, Scatter & KPI** | `Line`, `Scatter`, `Sparkline` | [Explore Line & Scatter →](https://iamahsanmalik.github.io/adoreka-charts/#charts-line) |
+| **Financial & OHLC** | `Candlestick` | [Explore Candlestick →](https://iamahsanmalik.github.io/adoreka-charts/#charts-financial) |
+| **Geospatial (177 Countries)** | `MapProjection::Globe` (3D) & `MapProjection::Flat` (2D) | [Explore WorldMap v3 →](https://iamahsanmalik.github.io/adoreka-charts/#world-map) |
+| **Enterprise & Stress Labs** | Dual Y-Axis, Log/Time Scales, Brush Zoom, PNG/CSV Export, 5M-pt LTTB | [Scales Lab](https://iamahsanmalik.github.io/adoreka-charts/#enterprise-lab) · [Perf Lab](https://iamahsanmalik.github.io/adoreka-charts/#perf-lab) |
 
 ## Installation
 
@@ -30,6 +63,8 @@ adoreka-charts = { version = "0.1.1", features = ["full"] }
 If you are developing against an unreleased Dioxus 0.8 git revision, see the `[patch.crates-io]` block in this repository's root [`Cargo.toml`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/Cargo.toml).
 
 ## Quick Start
+
+### Headless Chart (`chart::*`)
 
 ```rust
 use dioxus::prelude::*;
@@ -64,7 +99,7 @@ fn RevenueChart() -> Element {
 }
 ```
 
-### Headless WorldMap (177 Countries + Click-Anywhere Inspector)
+### Headless WorldMap (`world_map::*`)
 
 ```rust
 use dioxus::prelude::*;
@@ -75,7 +110,7 @@ fn GlobalMap() -> Element {
     rsx! {
         world_map::Root {
             initial_projection: MapProjection::Globe,
-            initial_theme: MapTheme::AppleDark,
+            // Auto-syncs AppleDark / AppleLight with <html data-theme>
             world_map::Controls {}
             world_map::Canvas {}
             world_map::CountryCard { placement: InspectorPlacement::TopRight }

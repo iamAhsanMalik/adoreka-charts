@@ -39,6 +39,29 @@ impl Drop for RafGuard {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+fn read_document_theme_attr() -> Option<String> {
+    let doc = web_sys::window()?.document()?;
+    if let Some(el) = doc.document_element()
+        && let Some(val) = el.get_attribute("data-theme")
+    {
+        let norm = val.trim().to_ascii_lowercase();
+        if norm == "light" || norm == "dark" {
+            return Some(norm);
+        }
+    }
+    None
+}
+
+#[cfg(target_arch = "wasm32")]
+fn map_theme_for_doc_attr(attr: &str) -> Option<MapTheme> {
+    match attr {
+        "light" => Some(MapTheme::AppleLight),
+        "dark" => Some(MapTheme::AppleDark),
+        _ => None,
+    }
+}
+
 /// Headless root container for the 177-country interactive 3D Orthographic Globe and Flat WorldMap.
 #[component]
 pub fn Root(
@@ -91,8 +114,45 @@ pub fn Root(
 
     let local_projection = use_signal(|| initial_projection);
     let proj_sig = projection.unwrap_or(local_projection);
-    let local_theme = use_signal(|| initial_theme);
+    #[cfg(target_arch = "wasm32")]
+    let auto_follow_doc_theme =
+        theme.is_none() && matches!(initial_theme, MapTheme::AppleDark | MapTheme::AppleLight);
+    let local_theme = use_signal(|| {
+        #[cfg(target_arch = "wasm32")]
+        if auto_follow_doc_theme
+            && let Some(attr) = read_document_theme_attr()
+            && let Some(mapped) = map_theme_for_doc_attr(&attr)
+        {
+            return mapped;
+        }
+        initial_theme
+    });
     let theme_sig = theme.unwrap_or(local_theme);
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        let theme_tick = use_signal(|| 0u32);
+        let _theme_guard =
+            use_hook(move || Rc::new(crate::chart::theme_bus::subscribe(theme_tick)));
+        let mut last_doc_theme = use_signal(read_document_theme_attr);
+        let mut theme_sync = theme_sig;
+        use_effect(move || {
+            let _ = *theme_tick.read();
+            if !auto_follow_doc_theme {
+                return;
+            }
+            let current = read_document_theme_attr();
+            if *last_doc_theme.peek() != current {
+                last_doc_theme.set(current.clone());
+                if let Some(ref attr) = current
+                    && let Some(mapped) = map_theme_for_doc_attr(attr)
+                    && *theme_sync.peek() != mapped
+                {
+                    theme_sync.set(mapped);
+                }
+            }
+        });
+    }
     let resolved_cam = resolve_initial_camera(initial_projection, initial_camera);
     let local_camera = use_signal(|| resolved_cam);
     let cam_sig = camera.unwrap_or(local_camera);

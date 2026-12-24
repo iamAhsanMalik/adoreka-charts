@@ -10,8 +10,8 @@ pub mod legend;
 mod overlay;
 pub mod root;
 mod svg_layer;
-#[cfg(all(target_arch = "wasm32", feature = "canvas"))]
-mod theme_bus;
+#[cfg(all(target_arch = "wasm32", any(feature = "canvas", feature = "world-map")))]
+pub(crate) mod theme_bus;
 pub mod tooltip;
 
 pub use canvas::Canvas;

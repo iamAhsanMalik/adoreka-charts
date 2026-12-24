@@ -64,18 +64,6 @@ const TOP_NAV: &[TopNavItem] = &[
         href: None,
         active_ids: &["world-map"],
     },
-    TopNavItem {
-        id: "enterprise-lab",
-        label: "Scales & Export",
-        href: None,
-        active_ids: &["enterprise-lab"],
-    },
-    TopNavItem {
-        id: "perf-lab",
-        label: "Perf Lab",
-        href: None,
-        active_ids: &["perf-lab"],
-    },
 ];
 
 const ANNOUNCEMENT: Announcement = Announcement {
@@ -172,6 +160,73 @@ const FOOTER_COLUMNS: &[FooterColumn] = &[
     },
 ];
 
+#[cfg(target_arch = "wasm32")]
+fn resolve_page_id(raw: &str) -> Option<&'static str> {
+    match raw.trim().trim_start_matches('#').trim_start_matches('/') {
+        "" | "home" => Some("home"),
+        "overview" => Some("overview"),
+        "installation" => Some("installation"),
+        "theming" => Some("theming"),
+        "charts-area" => Some("charts-area"),
+        "charts-bar" => Some("charts-bar"),
+        "charts-radial" => Some("charts-radial"),
+        "charts-line" => Some("charts-line"),
+        "charts-financial" => Some("charts-financial"),
+        "world-map" => Some("world-map"),
+        "enterprise-lab" => Some("enterprise-lab"),
+        "perf-lab" => Some("perf-lab"),
+        "api-chart" => Some("api-chart"),
+        "api-world-map" => Some("api-world-map"),
+        "api-sync" => Some("api-sync"),
+        "accessibility" => Some("accessibility"),
+        _ => None,
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn read_hash_page_id() -> &'static str {
+    web_sys::window()
+        .and_then(|w| w.location().hash().ok())
+        .and_then(|h| resolve_page_id(&h))
+        .unwrap_or("home")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_hash_page_id() -> &'static str {
+    "home"
+}
+
+#[cfg(target_arch = "wasm32")]
+fn write_hash_page_id(page_id: &str) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let target = if page_id == "home" {
+        String::new()
+    } else {
+        format!("#{page_id}")
+    };
+    let current = window.location().hash().unwrap_or_default();
+    if current == target {
+        return;
+    }
+    if let Ok(history) = window.history() {
+        let base = window
+            .location()
+            .pathname()
+            .unwrap_or_else(|_| "/".to_string());
+        let search = window.location().search().unwrap_or_default();
+        let next_url = format!("{base}{search}{target}");
+        let _ =
+            history.push_state_with_url(&web_sys::wasm_bindgen::JsValue::NULL, "", Some(&next_url));
+    } else {
+        let _ = window.location().set_hash(&target);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_hash_page_id(_page_id: &str) {}
+
 fn page_title_for(page: &str) -> &'static str {
     match page {
         "home" => "Adoreka Charts · Headless Charts & 3D WorldMap for Dioxus 0.8",
@@ -216,14 +271,36 @@ fn main() {
 
 #[component]
 fn App() -> Element {
-    let mut active_id = use_signal(|| "home");
-    let mut show_values = use_signal(|| true);
-    let mut show_callouts = use_signal(|| true);
-    let mut sync_enabled = use_signal(|| true);
+    let mut active_id = use_signal(read_hash_page_id);
 
-    let vals_on = *show_values.read();
-    let callouts_on = *show_callouts.read();
-    let is_sync = *sync_enabled.read();
+    use_effect(move || {
+        write_hash_page_id(*active_id.read());
+    });
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        use web_sys::wasm_bindgen::JsCast;
+        let _hash_listener = use_hook(move || {
+            let mut active_sig = active_id;
+            let cb = web_sys::wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
+                let next = read_hash_page_id();
+                if *active_sig.peek() != next {
+                    active_sig.set(next);
+                }
+            });
+            if let Some(win) = web_sys::window() {
+                let _ =
+                    win.add_event_listener_with_callback("hashchange", cb.as_ref().unchecked_ref());
+                let _ =
+                    win.add_event_listener_with_callback("popstate", cb.as_ref().unchecked_ref());
+            }
+            std::rc::Rc::new(cb)
+        });
+    }
+    let show_values = use_signal(|| true);
+    let show_callouts = use_signal(|| true);
+    let sync_enabled = use_signal(|| true);
+
     let page_id = *active_id.read();
     let mode = if page_id == "home" {
         ShellMode::Landing
@@ -236,16 +313,6 @@ fn App() -> Element {
         "enterprise-lab" => ENTERPRISE_LAB_TOC,
         _ => toc_for(page_id),
     };
-
-    let show_chart_toggles = matches!(
-        page_id,
-        "overview"
-            | "charts-area"
-            | "charts-bar"
-            | "charts-radial"
-            | "charts-line"
-            | "charts-financial"
-    );
 
     rsx! {
         document::Stylesheet { href: PREVIEW_CSS }
@@ -269,61 +336,24 @@ fn App() -> Element {
             on_select: move |id| active_id.set(id),
             toc_items: toc,
             snapshot_stats: SNAPSHOT_STATS,
-            header_extra: if show_chart_toggles {
-                Some(rsx! {
-                    button {
-                        r#type: "button",
-                        class: "kit-pill-btn",
-                        "data-testid": "open-enterprise-lab",
-                        "aria-pressed": if page_id == "enterprise-lab" { "true" } else { "false" },
-                        onclick: move |_| active_id.set("enterprise-lab"),
-                        "Scales & Export"
-                    }
-                    button {
-                        r#type: "button",
-                        class: "kit-pill-btn",
-                        "data-testid": "open-perf-lab",
-                        "aria-pressed": if page_id == "perf-lab" { "true" } else { "false" },
-                        onclick: move |_| active_id.set("perf-lab"),
-                        "Perf Lab"
-                    }
-                    button {
-                        r#type: "button",
-                        class: "kit-pill-btn",
-                        "data-testid": "toggle-values",
-                        "aria-pressed": if vals_on { "true" } else { "false" },
-                        onclick: move |_| {
-                            let cur = *show_values.read();
-                            show_values.set(!cur);
-                        },
-                        "Values"
-                    }
-                    button {
-                        r#type: "button",
-                        class: "kit-pill-btn",
-                        "data-testid": "toggle-callouts",
-                        "aria-pressed": if callouts_on { "true" } else { "false" },
-                        onclick: move |_| {
-                            let cur = *show_callouts.read();
-                            show_callouts.set(!cur);
-                        },
-                        "Callouts"
-                    }
-                    button {
-                        r#type: "button",
-                        class: "kit-pill-btn",
-                        "data-testid": "toggle-sync",
-                        "aria-pressed": if is_sync { "true" } else { "false" },
-                        onclick: move |_| {
-                            let cur = *sync_enabled.read();
-                            sync_enabled.set(!cur);
-                        },
-                        "Sync"
-                    }
-                })
-            } else {
-                None
-            },
+            header_extra: Some(rsx! {
+                button {
+                    r#type: "button",
+                    class: "kit-pill-btn",
+                    "data-testid": "open-enterprise-lab",
+                    "aria-pressed": if page_id == "enterprise-lab" { "true" } else { "false" },
+                    onclick: move |_| active_id.set("enterprise-lab"),
+                    "Scales & Export"
+                }
+                button {
+                    r#type: "button",
+                    class: "kit-pill-btn",
+                    "data-testid": "open-perf-lab",
+                    "aria-pressed": if page_id == "perf-lab" { "true" } else { "false" },
+                    onclick: move |_| active_id.set("perf-lab"),
+                    "Perf Lab"
+                }
+            }),
             footer: Some(rsx! {
                 DocsFooter {
                     brand_name: "Adoreka Charts",
