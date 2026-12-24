@@ -40,6 +40,7 @@ pub enum ChartKind {
     Scatter,
     Sparkline,
     Candlestick,
+    Waterfall,
 }
 
 impl ChartKind {
@@ -60,6 +61,28 @@ impl ChartKind {
             Self::Scatter => "scatter",
             Self::Sparkline => "sparkline",
             Self::Candlestick => "candlestick",
+            Self::Waterfall => "waterfall",
+        }
+    }
+}
+
+/// Visual rendering style for [`ChartKind::Candlestick`] charts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[non_exhaustive]
+pub enum CandleStyle {
+    /// Traditional filled candlestick bodies with high/low wicks (default).
+    #[default]
+    Candlestick,
+    /// Open-High-Low-Close (OHLC) bar: vertical high–low stem with left open tick and right close tick.
+    OhlcBar,
+}
+
+impl CandleStyle {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Candlestick => "candlestick",
+            Self::OhlcBar => "ohlc-bar",
         }
     }
 }
@@ -262,6 +285,40 @@ impl Candle {
             close,
         }
     }
+
+    /// Returns `true` if all four OHLC fields are finite and satisfy
+    /// `low <= open.min(close)` and `high >= open.max(close)`.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        self.open.is_finite()
+            && self.high.is_finite()
+            && self.low.is_finite()
+            && self.close.is_finite()
+            && self.high >= self.open.max(self.close)
+            && self.low <= self.open.min(self.close)
+            && self.low <= self.high
+    }
+
+    /// Returns a copy whose `high` and `low` are expanded when finite so
+    /// `low <= open.min(close)` and `high >= open.max(close)` hold.
+    #[must_use]
+    pub fn sanitized(&self) -> Self {
+        let mut out = self.clone();
+        if out.open.is_finite() && out.close.is_finite() {
+            let body_hi = out.open.max(out.close);
+            let body_lo = out.open.min(out.close);
+            if out.high.is_finite() {
+                out.high = out.high.max(body_hi);
+            }
+            if out.low.is_finite() {
+                out.low = out.low.min(body_lo);
+            }
+        }
+        if out.high.is_finite() && out.low.is_finite() && out.low > out.high {
+            std::mem::swap(&mut out.low, &mut out.high);
+        }
+        out
+    }
 }
 
 /// Default semantic palette (consumers can override via `palette` prop or CSS variables).
@@ -298,6 +355,9 @@ mod tests {
         assert_eq!(ChartKind::RadialBar.as_str(), "radial-bar");
         assert_eq!(ChartKind::Scatter.as_str(), "scatter");
         assert_eq!(ChartKind::Candlestick.as_str(), "candlestick");
+        assert_eq!(ChartKind::Waterfall.as_str(), "waterfall");
+        assert_eq!(CandleStyle::Candlestick.as_str(), "candlestick");
+        assert_eq!(CandleStyle::OhlcBar.as_str(), "ohlc-bar");
     }
 
     #[test]

@@ -3,11 +3,16 @@
 //! fixed-point SVG path geometry builders.
 
 mod curves;
+mod financial;
 mod fmt;
 mod lttb;
 mod shapes;
 
 pub use curves::{build_area_band_path, build_curve_path};
+pub use financial::{
+    BollingerBands, WaterfallStep, WaterfallStepKind, bollinger_bands, candle_bollinger_bands,
+    candle_ema, candle_sma, compute_waterfall_steps, ema, heikin_ashi, sma,
+};
 #[cfg(feature = "world-map")]
 pub(crate) use fmt::push_f64_1;
 pub(crate) use fmt::push_f64_2;
