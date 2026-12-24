@@ -1,13 +1,15 @@
 //! Visually-hidden accessible summary table for `world_map::Canvas` covering pinned callouts,
-//! great-circle routes, and choropleth country values (capped at 64 entries with notice).
+//! great-circle routes, proportional markers (capped at 64 entries), and choropleth country
+//! values (capped at 64 entries with notice).
 
 use std::rc::Rc;
 
 use adoreka_charts_core::format_number;
-use adoreka_charts_core::world_map::ProjectedWorldScene;
+use adoreka_charts_core::world_map::{MarkerStatus, ProjectedWorldScene};
 use dioxus::prelude::*;
 
 const MAX_CHOROPLETH_ROWS: usize = 64;
+const MAX_MARKER_ROWS: usize = 64;
 
 #[component]
 pub(crate) fn WorldMapA11yTable(scene: Rc<ProjectedWorldScene>, table_id: String) -> Element {
@@ -17,19 +19,24 @@ pub(crate) fn WorldMapA11yTable(scene: Rc<ProjectedWorldScene>, table_id: String
         .filter_map(|c| c.value.map(|v| (c.name, v)))
         .collect();
     let total_choropleth = choropleth.len();
-    let has_any = !scene.callouts.is_empty() || !scene.routes.is_empty() || total_choropleth > 0;
+    let total_markers = scene.markers.len();
+    let has_any = !scene.callouts.is_empty()
+        || !scene.routes.is_empty()
+        || total_markers > 0
+        || total_choropleth > 0;
     if !has_any {
         return rsx! {};
     }
     choropleth.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
-    let truncated = total_choropleth > MAX_CHOROPLETH_ROWS;
+    let truncated_choropleth = total_choropleth > MAX_CHOROPLETH_ROWS;
+    let truncated_markers = total_markers > MAX_MARKER_ROWS;
 
     rsx! {
         table {
             id: "{table_id}",
             "data-world-map-a11y-table": "",
             style: "position:absolute;left:0;top:0;display:block;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap;border:0;",
-            caption { "World map markets, routes, and country metrics" }
+            caption { "World map markets, routes, markers, and country metrics" }
             thead {
                 tr {
                     th { scope: "col", "Entity" }
@@ -49,6 +56,24 @@ pub(crate) fn WorldMapA11yTable(scene: Rc<ProjectedWorldScene>, table_id: String
                         td { "{format_number(r.distance_km)} km ({r.compass})" }
                     }
                 }
+                for m in scene.markers.iter().take(MAX_MARKER_ROWS) {
+                    {
+                        let metric = match (m.value, m.status) {
+                            (Some(v), None | Some(MarkerStatus::Normal)) => format_number(v),
+                            (Some(v), Some(s)) => format!("{} ({})", format_number(v), s.as_str()),
+                            (None, None | Some(MarkerStatus::Normal)) => {
+                                format!("{:.2}°, {:.2}°", m.lat, m.lon)
+                            }
+                            (None, Some(s)) => s.as_str().to_string(),
+                        };
+                        rsx! {
+                            tr { key: "sr-m-{m.id}",
+                                th { scope: "row", "{m.label}" }
+                                td { "{metric}" }
+                            }
+                        }
+                    }
+                }
                 for (name, val) in choropleth.iter().take(MAX_CHOROPLETH_ROWS) {
                     tr { key: "sr-v-{name}",
                         th { scope: "row", "{name}" }
@@ -56,11 +81,20 @@ pub(crate) fn WorldMapA11yTable(scene: Rc<ProjectedWorldScene>, table_id: String
                     }
                 }
             }
-            if truncated {
+            if truncated_markers || truncated_choropleth {
                 tfoot {
-                    tr {
-                        td { colspan: "2",
-                            "Showing top {MAX_CHOROPLETH_ROWS} of {total_choropleth} country values."
+                    if truncated_markers {
+                        tr {
+                            td { colspan: "2",
+                                "Showing first {MAX_MARKER_ROWS} of {total_markers} markers."
+                            }
+                        }
+                    }
+                    if truncated_choropleth {
+                        tr {
+                            td { colspan: "2",
+                                "Showing top {MAX_CHOROPLETH_ROWS} of {total_choropleth} country values."
+                            }
                         }
                     }
                 }

@@ -11,7 +11,7 @@ mod root;
 pub use canvas::Canvas;
 pub use components::{Controls, CountryCard, Legend, Tooltip};
 pub use context::{
-    CountryClickEvent, HoveredMapTarget, InspectorPlacement, MapClickEvent, WorldMapContext,
-    use_world_map,
+    CountryClickEvent, HoveredMapTarget, InspectorPlacement, MapClickEvent, MapContextMenuEvent,
+    MapContextTarget, MarkerClickEvent, WorldMapContext, use_world_map,
 };
 pub use root::Root;

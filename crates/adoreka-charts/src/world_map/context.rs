@@ -1,12 +1,14 @@
-//! Reactive `WorldMapContext`, structured `HoveredMapTarget`, click event payloads,
-//! `InspectorPlacement`, camera helpers, and `use_world_map()` hook.
+//! Reactive `WorldMapContext`, structured `HoveredMapTarget`, click & context-menu event payloads,
+//! `InspectorPlacement`, camera helpers (including `fly_to`, `fly_to_region`, `fit_bounds`),
+//! and `use_world_map()` hook.
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use adoreka_charts_core::world_map::{
-    CountryInfo, MapCamera, MapProjection, MapRoute, MapTheme, PinnedCountryCallout,
-    ProjectedWorldScene, resolve_country_info,
+    ChoroplethScale, CountryInfo, CountryLabelConfig, MapCamera, MapMarker, MapProjection,
+    MapRegion, MapRoute, MapTheme, MarkerStatus, PinnedCountryCallout, ProjectedWorldScene,
+    fit_bounds as core_fit_bounds, resolve_country_info,
 };
 use dioxus::prelude::*;
 
@@ -32,6 +34,13 @@ pub enum HoveredMapTarget {
         code: String,
         primary_metric: String,
     },
+    /// A proportional map marker / bubble.
+    Marker {
+        id: String,
+        label: String,
+        value: Option<f64>,
+        status: Option<MarkerStatus>,
+    },
 }
 
 /// Event payload emitted when a user clicks any of the 177 countries on `world_map::Canvas`.
@@ -49,6 +58,51 @@ pub struct MapClickEvent {
     pub lat: f64,
     pub country: Option<CountryInfo>,
     pub nearest_country: Option<(String, f64)>,
+}
+
+/// Event payload emitted when a user clicks a proportional [`MapMarker`] on `world_map::Canvas`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MarkerClickEvent {
+    pub id: String,
+    pub label: String,
+    pub lon: f64,
+    pub lat: f64,
+    pub value: Option<f64>,
+    pub status: Option<MarkerStatus>,
+    pub client_x: f64,
+    pub client_y: f64,
+}
+
+/// Target under the pointer when a right-click (`contextmenu`) event fires on `world_map::Canvas`.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum MapContextTarget {
+    /// A Natural Earth country polygon.
+    Country { name: String, value: Option<f64> },
+    /// A great-circle route arc or endpoint.
+    Route { id: String, label: String },
+    /// A proportional marker / bubble.
+    Marker { id: String, label: String },
+    /// Open water / unmapped ocean area.
+    Ocean,
+}
+
+/// Event payload emitted when a user right-clicks `world_map::Canvas` and `on_context_menu` is set.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapContextMenuEvent {
+    pub client_x: f64,
+    pub client_y: f64,
+    pub lon: f64,
+    pub lat: f64,
+    pub target: MapContextTarget,
+}
+
+/// Internal camera fly-to animation request.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct FlyToState {
+    pub from: MapCamera,
+    pub to: MapCamera,
+    pub duration_ms: f64,
 }
 
 /// Placement mode for the headless `world_map::CountryCard` inspector.
@@ -100,12 +154,22 @@ pub struct WorldMapContext {
     pub pinned_callouts: ReadSignal<Vec<PinnedCountryCallout>>,
     /// Choropleth metric values keyed by Natural Earth country name.
     pub country_values: ReadSignal<HashMap<String, f64>>,
+    /// Choropleth color scaling mode (`Linear`, `Log`, `Quantile`).
+    pub choropleth_scale: ReadSignal<ChoroplethScale>,
+    /// Whether zoom-aware progressive country labels are enabled.
+    pub show_country_labels: ReadSignal<bool>,
+    /// Configuration for progressive country label thresholds and caps.
+    pub country_label_config: ReadSignal<CountryLabelConfig>,
     /// Extensible user-defined key-value metadata keyed by Natural Earth country name.
     pub custom_metadata: ReadSignal<HashMap<String, Vec<(String, String)>>>,
     /// Great-circle SLERP routes rendered on the map.
     pub routes: ReadSignal<Vec<MapRoute>>,
+    /// Proportional markers / bubbles rendered on the map.
+    pub markers: ReadSignal<Vec<MapMarker>>,
     /// Currently selected Natural Earth country name.
     pub selected_country: Signal<Option<String>>,
+    /// Currently selected marker ID.
+    pub selected_marker: Signal<Option<String>>,
     /// Last clicked map coordinate & nearest country (works on ocean clicks too).
     pub last_map_click: Signal<Option<MapClickEvent>>,
     /// Structured hovered or keyboard-focused map target.
@@ -124,6 +188,12 @@ pub struct WorldMapContext {
     pub on_country_click: Option<EventHandler<CountryClickEvent>>,
     /// Optional callback fired when a user clicks anywhere on the map (land or ocean).
     pub on_map_click: Option<EventHandler<MapClickEvent>>,
+    /// Optional callback fired when a user clicks a proportional marker.
+    pub on_marker_click: Option<EventHandler<MarkerClickEvent>>,
+    /// Optional callback fired when a user right-clicks the map surface.
+    pub on_context_menu: Option<EventHandler<MapContextMenuEvent>>,
+    /// Internal active camera fly-to transition state.
+    pub(crate) fly_to_state: Signal<Option<FlyToState>>,
     /// Memoized, reference-counted projected world scene (`O(1)` clone on hot paths).
     pub scene: Memo<Rc<ProjectedWorldScene>>,
     /// Logical SVG viewport width.
@@ -141,8 +211,73 @@ impl WorldMapContext {
         }
     }
 
+    /// Cancels any active smooth camera fly-to transition immediately.
+    pub fn cancel_fly_to(&mut self) {
+        if self.fly_to_state.peek().is_some() {
+            self.fly_to_state.set(None);
+        }
+    }
+
+    /// Smoothly flies the camera to `target` (respects `prefers-reduced-motion` and cancels
+    /// automatically if the user starts dragging or wheel-zooming). On non-WASM targets,
+    /// updates the camera immediately.
+    pub fn fly_to(&mut self, target: MapCamera) {
+        let sanitized = MapCamera {
+            lon: if target.lon.is_finite() {
+                ((target.lon + 180.0).rem_euclid(360.0)) - 180.0
+            } else {
+                0.0
+            },
+            lat: if target.lat.is_finite() {
+                target.lat.clamp(-75.0, 75.0)
+            } else {
+                0.0
+            },
+            zoom: if target.zoom.is_finite() {
+                target.zoom.clamp(0.6, 5.0)
+            } else {
+                1.0
+            },
+        };
+        self.auto_rotate.set(false);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let from = *self.camera.peek();
+            self.fly_to_state.set(Some(FlyToState {
+                from,
+                to: sanitized,
+                duration_ms: 450.0,
+            }));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.cancel_fly_to();
+            self.set_camera(sanitized);
+        }
+    }
+
+    /// Smoothly flies the camera to a built-in [`MapRegion`] preset for the active projection.
+    pub fn fly_to_region(&mut self, region: MapRegion) {
+        let proj = *self.projection.peek();
+        let w = *self.width.peek();
+        let h = *self.height.peek();
+        let cam = region.camera(proj, w, h);
+        self.fly_to(cam);
+    }
+
+    /// Computes a bounding-box camera via [`adoreka_charts_core::world_map::fit_bounds`] and
+    /// smoothly flies to it. Safely handles antimeridian-crossing or invalid bounds.
+    pub fn fit_bounds(&mut self, min_lon: f64, max_lon: f64, min_lat: f64, max_lat: f64) {
+        let proj = *self.projection.peek();
+        let w = *self.width.peek();
+        let h = *self.height.peek();
+        let cam = core_fit_bounds(min_lon, max_lon, min_lat, max_lat, proj, w, h);
+        self.fly_to(cam);
+    }
+
     /// Updates `projection` (with default camera framing) and notifies `on_projection_change`.
     pub fn set_projection(&mut self, proj: MapProjection) {
+        self.cancel_fly_to();
         self.projection.set(proj);
         let cam = resolve_initial_camera(proj, MapCamera::default());
         self.set_camera(cam);
@@ -204,9 +339,15 @@ impl WorldMapContext {
         self.selected_country.set(Some(name.into()));
     }
 
-    /// Clears the active country selection and last click point.
+    /// Programmatically selects a marker by ID.
+    pub fn select_marker(&mut self, id: impl Into<String>) {
+        self.selected_marker.set(Some(id.into()));
+    }
+
+    /// Clears the active country selection, marker selection, and last click point.
     pub fn clear_selection(&mut self) {
         self.selected_country.set(None);
+        self.selected_marker.set(None);
         self.last_map_click.set(None);
     }
 
@@ -216,12 +357,13 @@ impl WorldMapContext {
         self.theme.set(next);
     }
 
-    /// Smoothly centers/rotates the map camera onto a geographic coordinate `(lon, lat)`
+    /// Centers/rotates the map camera onto a geographic coordinate `(lon, lat)`
     /// and pauses auto-rotation so the focused country stays centered.
     pub fn focus_country(&mut self, lon: f64, lat: f64) {
         if !lon.is_finite() || !lat.is_finite() {
             return;
         }
+        self.cancel_fly_to();
         self.auto_rotate.set(false);
         let mut cam = *self.camera.peek();
         cam.lon = ((lon + 180.0).rem_euclid(360.0)) - 180.0;
@@ -234,6 +376,7 @@ impl WorldMapContext {
         if !factor.is_finite() || factor <= 0.0 {
             return;
         }
+        self.cancel_fly_to();
         let mut cam = *self.camera.peek();
         let cur = if cam.zoom.is_finite() { cam.zoom } else { 1.0 };
         cam.zoom = (cur * factor).clamp(0.6, 5.0);
@@ -242,6 +385,7 @@ impl WorldMapContext {
 
     /// Resets the camera to the default framing for the active projection.
     pub fn reset_view(&mut self) {
+        self.cancel_fly_to();
         let proj = *self.projection.peek();
         self.set_camera(resolve_initial_camera(proj, MapCamera::default()));
     }

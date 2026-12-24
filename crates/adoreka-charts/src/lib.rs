@@ -51,7 +51,7 @@ pub mod prelude {
     #[cfg(feature = "world-map")]
     pub use crate::world_map::{
         self, CountryClickEvent, HoveredMapTarget, InspectorPlacement, MapClickEvent,
-        WorldMapContext, use_world_map,
+        MapContextMenuEvent, MapContextTarget, MarkerClickEvent, WorldMapContext, use_world_map,
     };
     pub use adoreka_charts_core::data::{
         Candle, CategoricalSeries, CategoricalSeriesRef, ChartData, ChartKind, ChartSeries,
@@ -69,13 +69,15 @@ pub mod prelude {
     };
     #[cfg(feature = "world-map")]
     pub use adoreka_charts_core::world_map::{
-        COUNTRIES, Continent, CountryGeometry, CountryInfo, CountryMeta, GeoLocation, MapCamera,
-        MapProjection, MapRoute, MapTheme, PinnedCountryCallout, PlacedCallout, ProjectedCountry,
-        ProjectedPoint, ProjectedRoute, ProjectedWorldScene, RouteMode, WorldMapConfig,
-        build_world_map_scene_with_config, compass_direction, country_at_lon_lat, country_center,
-        country_index_at_lon_lat, country_meta, country_names, distance_km, distance_miles,
-        distance_nautical_miles, estimated_transit_hours, great_circle_arc, infer_continent,
-        initial_bearing_deg, iso2_to_flag, nearest_country, port_presets, resolve_country_info,
-        unproject_point,
+        COUNTRIES, ChoroplethScale, Continent, CountryGeometry, CountryInfo, CountryLabelConfig,
+        CountryMeta, GeoLocation, MapCamera, MapMarker, MapProjection, MapRegion, MapRoute,
+        MapTheme, MarkerStatus, PinnedCountryCallout, PlacedCallout, PlacedCountryLabel,
+        ProjectedCountry, ProjectedMarker, ProjectedPoint, ProjectedRoute, ProjectedWorldScene,
+        RouteMode, WorldMapConfig, build_world_map_scene_full, build_world_map_scene_with_config,
+        compass_direction, country_at_lon_lat, country_center, country_index_at_lon_lat,
+        country_meta, country_names, distance_km, distance_miles, distance_nautical_miles,
+        estimated_transit_hours, fit_bounds, great_circle_arc, infer_continent,
+        initial_bearing_deg, interpolate_camera, iso2_to_flag, nearest_country, port_presets,
+        resolve_country_info, unproject_point,
     };
 }
