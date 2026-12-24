@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crate::data::YAxisSide;
-use crate::math::{rect_path, rounded_bar_path};
+use crate::math::{WaterfallStepKind, rect_path, rounded_bar_path};
 
 use super::super::{
     HitBucket, Paint, SceneOp, TextAlign, TextKind, TooltipRow, format_opt, palette_color,
@@ -31,6 +31,151 @@ pub(super) fn render_bars(
     } else {
         zero_y
     };
+
+    if ctx.is_waterfall {
+        if let Some(s) = ctx.visible.first() {
+            let bar_w = (slot_w * 0.56).clamp(3.0, 38.0);
+            let total_col: Arc<str> = Arc::from(palette_color(&ctx.cfg.palette, 0));
+            let up_col: Arc<str> = Arc::from(Paint::CandleUp.as_svg().as_ref());
+            let down_col: Arc<str> = Arc::from(Paint::CandleDown.as_svg().as_ref());
+            let lbl_total: Arc<str> = Arc::from("Total");
+            let mut prev_right: Option<(f64, f64)> = None;
+
+            for (i, bucket) in hit_buckets.iter_mut().enumerate().take(ctx.n) {
+                let Some(&step) = ctx.waterfall_steps.get(i) else {
+                    continue;
+                };
+                let cx = ctx.x_at(i);
+                let x = cx - bar_w * 0.5;
+                if !step.end.is_finite() {
+                    prev_right = None;
+                    bucket.rows.push(TooltipRow {
+                        name: Arc::clone(&s.name),
+                        color: Arc::clone(&up_col),
+                        raw: f64::NAN,
+                        value: Some("—".to_string()),
+                        px: Some(cx),
+                        py: None,
+                        y_axis: s.y_axis,
+                    });
+                    continue;
+                }
+
+                let y_start = if ctx.is_log_y && step.start <= 0.0 {
+                    ctx.pad_t + ctx.plot_h
+                } else {
+                    ctx.y_at(step.start)
+                };
+                let y_end = if ctx.is_log_y && step.end <= 0.0 {
+                    ctx.pad_t + ctx.plot_h
+                } else {
+                    ctx.y_at(step.end)
+                };
+
+                // Bridge connector from previous bar's ending level to this bar's top/start level.
+                if let Some((px_right, py_level)) = prev_right
+                    && x > px_right + 0.5
+                {
+                    ops.push(SceneOp::Line {
+                        x1: px_right,
+                        y1: py_level,
+                        x2: x,
+                        y2: py_level,
+                        stroke: Paint::GridStrong,
+                        stroke_width: 1.0,
+                        dashed: true,
+                    });
+                }
+
+                let (paint, col_arc) = match step.kind {
+                    WaterfallStepKind::Increase => (Paint::CandleUp, Arc::clone(&up_col)),
+                    WaterfallStepKind::Decrease => (Paint::CandleDown, Arc::clone(&down_col)),
+                    WaterfallStepKind::Total => {
+                        (Paint::Color(Arc::clone(&total_col)), Arc::clone(&total_col))
+                    }
+                };
+
+                let top = y_start.min(y_end);
+                let bh = (y_start - y_end).abs().max(2.0);
+                let d = rounded_bar_path(x, top, bar_w, bh, 4.0);
+                if !d.is_empty() {
+                    ops.push(SceneOp::Path {
+                        d,
+                        fill: paint,
+                        fill_opacity: 0.94,
+                        stroke: Paint::None,
+                        stroke_width: 0.0,
+                    });
+                }
+
+                let val_txt = match step.kind {
+                    WaterfallStepKind::Total => format_opt(ctx.cfg.y_formatter.as_ref(), step.end),
+                    _ => format!(
+                        "{}{}",
+                        if step.delta > 0.0 { "+" } else { "" },
+                        format_opt(ctx.cfg.y_formatter.as_ref(), step.delta)
+                    ),
+                };
+
+                if ctx.cfg.show_labels && ctx.n <= 24 {
+                    let is_upward = match step.kind {
+                        WaterfallStepKind::Total => step.end >= 0.0,
+                        WaterfallStepKind::Increase => true,
+                        WaterfallStepKind::Decrease => false,
+                    };
+                    let ly = if is_upward {
+                        (top - 6.0).max(ctx.pad_t + 10.0)
+                    } else {
+                        (top + bh + 13.0).min(ctx.pad_t + ctx.plot_h - 4.0)
+                    };
+                    ops.push(SceneOp::Text {
+                        x: cx,
+                        y: ly,
+                        text: val_txt.clone(),
+                        align: TextAlign::Middle,
+                        kind: TextKind::Value,
+                    });
+                }
+
+                bucket.primary_value = Some(step.end);
+                match step.kind {
+                    WaterfallStepKind::Total => {
+                        bucket.rows.push(TooltipRow {
+                            name: Arc::clone(&lbl_total),
+                            color: col_arc,
+                            raw: step.end,
+                            value: Some(val_txt),
+                            px: Some(cx),
+                            py: Some(y_end),
+                            y_axis: s.y_axis,
+                        });
+                    }
+                    _ => {
+                        bucket.rows.push(TooltipRow {
+                            name: Arc::clone(&s.name),
+                            color: col_arc,
+                            raw: step.delta,
+                            value: Some(val_txt),
+                            px: Some(cx),
+                            py: Some(y_end),
+                            y_axis: s.y_axis,
+                        });
+                        bucket.rows.push(TooltipRow {
+                            name: Arc::clone(&lbl_total),
+                            color: Arc::clone(&total_col),
+                            raw: step.end,
+                            value: None,
+                            px: Some(cx),
+                            py: Some(y_end),
+                            y_axis: s.y_axis,
+                        });
+                    }
+                }
+                prev_right = Some((x + bar_w, y_end));
+            }
+        }
+        return;
+    }
 
     if ctx.is_diverging {
         if let Some(s) = ctx.visible.first() {

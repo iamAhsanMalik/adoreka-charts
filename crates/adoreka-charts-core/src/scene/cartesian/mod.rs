@@ -144,6 +144,7 @@ pub(crate) fn build_cartesian_scene<'a>(
         crate::data::ChartKind::Bar
             | crate::data::ChartKind::StackedBar
             | crate::data::ChartKind::DivergingBar
+            | crate::data::ChartKind::Waterfall
     );
     if is_bar {
         bars::render_bars(&ctx, &mut ops, &mut hit_buckets);
