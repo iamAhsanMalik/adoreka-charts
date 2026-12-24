@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 test.describe("WorldMap Headless Primitives (177 Natural Earth Countries)", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("button", { name: /Explore All 15 Charts/i }).click();
+    await page.getByRole("button", { name: /Explore All 16 Charts/i }).click();
     await expect(page.locator("[data-world-map]")).toBeVisible();
   });
 

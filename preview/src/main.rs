@@ -70,7 +70,7 @@ const TOP_NAV: &[TopNavItem] = &[
 
 const ANNOUNCEMENT: Announcement = Announcement {
     badge: Some("v0.1.0"),
-    text: "15 headless ChartKinds, 177-country 3D WorldMap, and 5M-point LTTB Canvas2D for Dioxus 0.8.",
+    text: "16 headless ChartKinds, 177-country 3D WorldMap, and 5M-point LTTB Canvas2D for Dioxus 0.8.",
     link_label: Some("Open 5M-Point Perf Lab →"),
     href: None,
     page_id: Some("perf-lab"),
@@ -236,7 +236,7 @@ fn page_title_for(page: &str) -> &'static str {
         "installation" => "Installation & Setup — Adoreka Charts",
         "theming" => "Theming & CSS Tokens — Adoreka Charts",
         "charts-area" => "Area & Stacked Area — Adoreka Charts",
-        "charts-bar" => "Bar & Diverging Bar — Adoreka Charts",
+        "charts-bar" => "Bar, Diverging & Waterfall — Adoreka Charts",
         "charts-radial" => "Pie, Donut & Radial — Adoreka Charts",
         "charts-line" => "Line, Scatter & Sparkline — Adoreka Charts",
         "charts-financial" => "Radar & Candlestick — Adoreka Charts",

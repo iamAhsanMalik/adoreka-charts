@@ -1,4 +1,4 @@
-//! Flagship, use-case-driven interactive demos for all 15 `ChartKind` variants.
+//! Flagship, use-case-driven interactive demos for all 16 `ChartKind` variants.
 //! Used inside `ChartCategoryView` (`preview/src/docs_views.rs`) so every chart category
 //! showcases real-world dashboard workflows, domain-appropriate datasets, and interactive controls.
 
@@ -25,7 +25,7 @@ fn BrushResetButton(mut range_label: Signal<Option<String>>) -> Element {
     }
 }
 
-/// Dispatcher rendering the flagship interactive demo for any of the 15 `ChartKind`s.
+/// Dispatcher rendering the flagship interactive demo for any of the 16 `ChartKind`s.
 #[component]
 pub fn FlagshipChartDemo(kind: ChartKind, show_values: bool, show_callouts: bool) -> Element {
     match kind {
@@ -1597,15 +1597,27 @@ fn SparklineFlagshipDemo() -> Element {
     }
 }
 
-/// 15. `Candlestick` — Financial OHLC Settlement & Volatility Explorer (20-day candles, Brush, S/R lines).
+/// 15. `Candlestick` — Financial OHLC / Candlestick Explorer (OHLC Bar, Volume pane, Heikin-Ashi, SMA/EMA/Bollinger, Brush, S/R lines).
 #[component]
 fn CandlestickFlagshipDemo(show_values: bool) -> Element {
     let mut preset = use_signal(|| "1M (20d)");
+    let mut style = use_signal(|| CandleStyle::Candlestick);
+    let mut use_ha = use_signal(|| false);
+    let mut show_volume = use_signal(|| true);
+    let mut show_sma = use_signal(|| true);
+    let mut show_ema = use_signal(|| false);
+    let mut show_bb = use_signal(|| false);
     let mut show_sr = use_signal(|| true);
     let mut brush_readout = use_signal(|| None::<String>);
     let mut selected = use_signal(|| None::<String>);
 
     let active = *preset.read();
+    let cur_style = *style.read();
+    let ha_on = *use_ha.read();
+    let vol_on = *show_volume.read();
+    let sma_on = *show_sma.read();
+    let ema_on = *show_ema.read();
+    let bb_on = *show_bb.read();
     let sr_on = *show_sr.read();
 
     let all_20 = vec![
@@ -1630,23 +1642,57 @@ fn CandlestickFlagshipDemo(show_values: bool) -> Element {
         Candle::new("D19", 125.9, 131.4, 124.8, 129.8),
         Candle::new("D20", 129.8, 134.0, 127.5, 132.4),
     ];
+    let all_20_vols = vec![
+        14_200.0, 18_500.0, 16_100.0, 12_800.0, 21_400.0, 24_900.0, 19_300.0, 15_600.0, 17_200.0,
+        20_800.0, 27_400.0, 23_100.0, 18_900.0, 16_400.0, 25_600.0, 29_200.0, 22_700.0, 19_800.0,
+        28_100.0, 31_500.0,
+    ];
 
-    let candles = match active {
-        "1W" => all_20[13..].to_vec(),
-        "Volatile" => vec![
-            Candle::new("V01", 112.0, 122.0, 106.0, 118.5),
-            Candle::new("V02", 118.5, 124.0, 104.5, 107.2),
-            Candle::new("V03", 107.2, 119.0, 102.0, 116.8),
-            Candle::new("V04", 116.8, 128.5, 114.0, 125.2),
-            Candle::new("V05", 125.2, 129.0, 110.5, 112.4),
-            Candle::new("V06", 112.4, 123.5, 109.0, 121.9),
-            Candle::new("V07", 121.9, 133.0, 118.5, 130.6),
-            Candle::new("V08", 130.6, 135.0, 116.0, 119.2),
-            Candle::new("V09", 119.2, 127.8, 115.4, 126.4),
-            Candle::new("V10", 126.4, 136.2, 122.0, 133.8),
-        ],
-        _ => all_20,
+    let (raw_candles, raw_vols) = match active {
+        "1W" => (all_20[13..].to_vec(), all_20_vols[13..].to_vec()),
+        "Volatile" => (
+            vec![
+                Candle::new("V01", 112.0, 122.0, 106.0, 118.5),
+                Candle::new("V02", 118.5, 124.0, 104.5, 107.2),
+                Candle::new("V03", 107.2, 119.0, 102.0, 116.8),
+                Candle::new("V04", 116.8, 128.5, 114.0, 125.2),
+                Candle::new("V05", 125.2, 129.0, 110.5, 112.4),
+                Candle::new("V06", 112.4, 123.5, 109.0, 121.9),
+                Candle::new("V07", 121.9, 133.0, 118.5, 130.6),
+                Candle::new("V08", 130.6, 135.0, 116.0, 119.2),
+                Candle::new("V09", 119.2, 127.8, 115.4, 126.4),
+                Candle::new("V10", 126.4, 136.2, 122.0, 133.8),
+            ],
+            vec![
+                22_000.0, 34_500.0, 28_900.0, 31_200.0, 39_400.0, 25_800.0, 36_100.0, 41_200.0,
+                29_600.0, 38_700.0,
+            ],
+        ),
+        _ => (all_20, all_20_vols),
     };
+
+    let candles = if ha_on {
+        heikin_ashi(&raw_candles)
+    } else {
+        raw_candles
+    };
+
+    let mut overlays = Vec::new();
+    if sma_on {
+        overlays.push(candle_sma(&candles, 5).with_color("#f59e0b"));
+    }
+    if ema_on {
+        overlays.push(candle_ema(&candles, 5).with_color("#38bdf8"));
+    }
+    if bb_on {
+        let period = if candles.len() >= 10 { 10 } else { 4 };
+        let [bb_up, bb_mid, bb_lo] = candle_bollinger_bands(&candles, period, 2.0);
+        overlays.push(bb_up.with_color("#a855f7"));
+        overlays.push(bb_mid.with_color("#c084fc"));
+        overlays.push(bb_lo.with_color("#a855f7"));
+    }
+
+    let volumes = if vol_on { raw_vols } else { Vec::new() };
 
     let ref_lines = if sr_on {
         vec![
@@ -1682,6 +1728,54 @@ fn CandlestickFlagshipDemo(show_values: bool) -> Element {
                     button {
                         r#type: "button",
                         class: "btn",
+                        "aria-pressed": if cur_style == CandleStyle::OhlcBar { "true" } else { "false" },
+                        onclick: move |_| {
+                            style.set(if cur_style == CandleStyle::Candlestick {
+                                CandleStyle::OhlcBar
+                            } else {
+                                CandleStyle::Candlestick
+                            });
+                        },
+                        "OHLC Bar"
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn",
+                        "aria-pressed": if ha_on { "true" } else { "false" },
+                        onclick: move |_| use_ha.set(!ha_on),
+                        "Heikin-Ashi"
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn",
+                        "aria-pressed": if vol_on { "true" } else { "false" },
+                        onclick: move |_| show_volume.set(!vol_on),
+                        "Volume Pane"
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn",
+                        "aria-pressed": if sma_on { "true" } else { "false" },
+                        onclick: move |_| show_sma.set(!sma_on),
+                        "SMA(5)"
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn",
+                        "aria-pressed": if ema_on { "true" } else { "false" },
+                        onclick: move |_| show_ema.set(!ema_on),
+                        "EMA(5)"
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn",
+                        "aria-pressed": if bb_on { "true" } else { "false" },
+                        onclick: move |_| show_bb.set(!bb_on),
+                        "Bollinger Bands"
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn",
                         "aria-pressed": if sr_on { "true" } else { "false" },
                         onclick: move |_| show_sr.set(!sr_on),
                         "Support / Resistance"
@@ -1692,12 +1786,16 @@ fn CandlestickFlagshipDemo(show_values: bool) -> Element {
                 } else if let Some(br) = brush_readout.read().clone() {
                     span { class: "chart-demo-kpi", "{br}" }
                 } else {
-                    span { class: "wm-demo-hint", "Drag horizontally to brush-zoom candles · Click to inspect" }
+                    span { class: "wm-demo-hint", "Toggle OHLC Bar, Heikin-Ashi, Volume pane & SMA/EMA/Bollinger overlays · Drag to brush-zoom" }
                 }
             }
             chart::Root {
                 kind: ChartKind::Candlestick,
+                candle_style: cur_style,
                 candles,
+                candle_volumes: volumes,
+                series: overlays,
+                height: 290.0,
                 brush_enabled: true,
                 show_values,
                 reference_lines: ref_lines,
@@ -1719,9 +1817,10 @@ fn CandlestickFlagshipDemo(show_values: bool) -> Element {
                 },
                 chart::Header {
                     chart::Title {
-                        description: Some("Daily OHLC settlement candles with brush zoom & support/resistance lines".to_string()),
+                        description: Some("Daily OHLC / Heikin-Ashi candles with synchronized lower volume pane, technical indicators & brush zoom".to_string()),
                         "Settlement OHLC — {active}"
                     }
+                    chart::Legend {}
                     BrushResetButton { range_label: brush_readout }
                 }
                 chart::Canvas {}

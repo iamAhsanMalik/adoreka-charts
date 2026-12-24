@@ -3,17 +3,17 @@ import { expect, test } from "@playwright/test";
 test.describe("Headless Chart Primitives", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/");
-    const exploreBtn = page.getByRole("button", { name: /Explore All 15 Charts/i });
+    const exploreBtn = page.getByRole("button", { name: /Explore All 16 Charts/i });
     await expect(exploreBtn).toBeVisible();
     await exploreBtn.click();
     await expect(page.locator("[data-chart]").first()).toBeVisible();
   });
 
-  test("renders all 15 showcase charts with SVG Scene IR and peak callouts", async ({
+  test("renders all 16 showcase charts with SVG Scene IR and peak callouts", async ({
     page,
   }) => {
     const charts = page.locator("[data-chart]");
-    await expect(charts).toHaveCount(15);
+    await expect(charts).toHaveCount(16);
 
     const areaChart = page.locator('[data-chart][data-kind="stacked-area"]');
     await expect(areaChart).toBeVisible();
@@ -21,6 +21,7 @@ test.describe("Headless Chart Primitives", () => {
     await expect(areaChart.locator("[data-chart-callout]")).toBeVisible();
 
     await expect(page.locator('[data-chart][data-kind="candlestick"]')).toBeVisible();
+    await expect(page.locator('[data-chart][data-kind="waterfall"]')).toBeVisible();
     await expect(page.locator('[data-chart][data-kind="radial-bar"]')).toBeVisible();
   });
 

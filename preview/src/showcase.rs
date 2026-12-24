@@ -1,4 +1,4 @@
-//! Full 15-ChartKind + WorldMap interactive showcase rendered on the default
+//! Full 16-ChartKind + WorldMap interactive showcase rendered on the default
 //! `Overview & Showcase` docs page (Playwright & axe-core checked).
 
 use adoreka_charts::prelude::*;
@@ -513,6 +513,26 @@ pub fn OverviewShowcase(
     let region_share_series = use_signal(sample_region_share);
     let cashflow_series = use_signal(sample_cashflow);
     let pos_candles = use_signal(sample_candles);
+    let pos_candle_volumes = use_signal(|| vec![14_200.0, 18_900.0, 16_400.0, 22_100.0, 26_800.0]);
+    let pos_candle_overlays = use_signal(|| {
+        let c = sample_candles();
+        vec![candle_sma(&c, 3).with_color("#f59e0b")]
+    });
+    let pos_waterfall_series = use_signal(|| {
+        vec![ChartSeries::new(
+            "P&L Delta",
+            vec![
+                DataPoint::new("Gross Rev", 100_000.0),
+                DataPoint::new("Discounts", -5_000.0),
+                DataPoint::new("Refunds", -2_000.0),
+                DataPoint::new("Gross Profit", 0.0),
+                DataPoint::new("OpEx", -20_000.0),
+                DataPoint::new("Tax", -8_000.0),
+                DataPoint::new("Net Result", 0.0),
+            ],
+        )]
+    });
+    let pos_waterfall_totals = use_signal(|| vec![3usize, 6usize]);
     let sla_radial = use_signal(|| {
         vec![ChartSeries::new(
             "POS Uptime",
@@ -665,7 +685,7 @@ pub fn OverviewShowcase(
                 DocsHero {
                     subtitle: "adoreka-charts · v0.1.0 · Dioxus 0.8",
                     title: "Headless Charting & 3D WorldMap Primitives",
-                    summary: "Pure-Rust SVG Scene IR core (adoreka-charts-core) paired with strictly headless compound Dioxus 0.8 primitives — zero document::eval, all 15 ChartKinds, SyncGroup, WCAG 2.1 AA keyboard navigation, and Flat / 3D Globe WorldMap.",
+                    summary: "Pure-Rust SVG Scene IR core (adoreka-charts-core) paired with strictly headless compound Dioxus 0.8 primitives — zero document::eval, all 16 ChartKinds, SyncGroup, WCAG 2.1 AA keyboard navigation, and Flat / 3D Globe WorldMap.",
                     command: "cargo add adoreka-charts --features full",
                     primary_label: "Get Started",
                     on_primary: move |_| on_navigate.call("installation"),
@@ -731,7 +751,7 @@ pub fn OverviewShowcase(
 
             section { id: "charts-showcase", class: "dx-doc-section",
                 div { class: "section-head-row",
-                    h2 { class: "dx-h2", "All 15 ChartKinds Showcase" }
+                    h2 { class: "dx-h2", "All 16 ChartKinds Showcase" }
                     span { class: "dx-role-pill", "SVG Scene IR · Headless" }
                 }
                 div {
@@ -746,7 +766,7 @@ pub fn OverviewShowcase(
                         "aria-controls": "charts-tabpanel",
                         "aria-selected": if suite == ChartSuite::All { "true" } else { "false" },
                         onclick: move |_| active_suite.set(ChartSuite::All),
-                        "All 15 ChartKinds"
+                        "All 16 ChartKinds"
                     }
                     button {
                         r#type: "button",
@@ -949,16 +969,45 @@ pub fn OverviewShowcase(
                             chart::Root {
                                 kind: ChartKind::Candlestick,
                                 candles: pos_candles,
+                                candle_volumes: pos_candle_volumes,
+                                series: pos_candle_overlays,
                                 show_values: vals_on,
                                 show_callouts: false,
                                 tooltip_mode: TooltipMode::Cursor,
                                 chart::Header {
                                     chart::Title {
-                                        description: Some("Adoreka POS daily settlement OHLC band across terminals".to_string()),
+                                        description: Some("Adoreka POS daily OHLC candles with synchronized volume pane & SMA(3) overlay".to_string()),
                                         "Adoreka POS Daily Settlement OHLC"
                                     }
+                                    chart::Legend {}
                                 }
                                 chart::Canvas { aria_label: Some("Adoreka POS Daily Settlement candlestick chart".to_string()) }
+                                chart::Tooltip {}
+                            }
+                        }
+
+                        if suite.includes(ChartSuite::Pos) {
+                            chart::Root {
+                                kind: ChartKind::Waterfall,
+                                series: pos_waterfall_series,
+                                waterfall_totals: pos_waterfall_totals,
+                                show_values: vals_on,
+                                show_callouts: false,
+                                tooltip_mode: TooltipMode::Cursor,
+                                y_formatter: Some(ValueFormatter::new(|v| {
+                                    if v.abs() >= 1_000.0 {
+                                        format!("${:.0}k", v / 1_000.0)
+                                    } else {
+                                        format!("${v:.0}")
+                                    }
+                                })),
+                                chart::Header {
+                                    chart::Title {
+                                        description: Some("Cumulative POS revenue-to-net-profit bridge with subtotal & total anchors".to_string()),
+                                        "Adoreka POS Quarterly P&L Waterfall"
+                                    }
+                                }
+                                chart::Canvas { aria_label: Some("Adoreka POS Quarterly P&L waterfall chart".to_string()) }
                                 chart::Tooltip {}
                             }
                         }
