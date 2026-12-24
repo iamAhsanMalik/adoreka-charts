@@ -11,7 +11,7 @@ use dx_docs_kit::prelude::{
 
 const LANDING_METRICS: &[MetricItem] = &[
     MetricItem {
-        value: "15",
+        value: "16",
         label: "ChartKinds",
         detail: Some("Area, Bar, Line, Pie, Radar, OHLC"),
     },
@@ -184,9 +184,9 @@ pub fn LandingView(on_navigate: EventHandler<&'static str>) -> Element {
         LandingHero {
             eyebrow: Some("Dioxus 0.8 · Pure-Rust Scene IR · Zero document::eval"),
             title: "High-frequency charts & 3D maps for Dioxus.",
-            description: "15 headless, WCAG 2.1 AA charting primitives and a 177-country 3D Orthographic WorldMap. Auto-switches from crisp SVG to HiDPI Canvas2D at 5M+ points with zero JS chart libraries.",
+            description: "16 headless, WCAG 2.1 AA charting primitives and a 177-country 3D Orthographic WorldMap. Auto-switches from crisp SVG to HiDPI Canvas2D at 5M+ points with zero JS chart libraries.",
             command: Some("cargo add adoreka-charts"),
-            primary_label: "Explore All 15 Charts →",
+            primary_label: "Explore All 16 Charts →",
             on_primary: move |_| on_navigate.call("overview"),
             secondary_label: Some("5M-Point Perf Lab"),
             on_secondary: Some(EventHandler::new(move |_| on_navigate.call("perf-lab"))),

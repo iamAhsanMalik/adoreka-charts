@@ -128,7 +128,7 @@ pub fn InstallationView() -> Element {
             }
             section { id: "install-crates", class: "dx-doc-section",
                 h2 { class: "dx-h2", "Crate Setup" }
-                p { class: "dx-p", "Add adoreka-charts to your Cargo.toml. Enable the full feature to include all 15 ChartKinds alongside Flat and 3D Globe WorldMap primitives." }
+                p { class: "dx-p", "Add adoreka-charts to your Cargo.toml. Enable the full feature to include all 16 ChartKinds alongside Flat and 3D Globe WorldMap primitives." }
                 CodeBlock { title: "Cargo.toml", code: CODE_INSTALL }
             }
             section { id: "feature-flags", class: "dx-doc-section",
@@ -136,9 +136,9 @@ pub fn InstallationView() -> Element {
                 PartsTable {
                     rows: &[
                         PartRow { name: "canvas (default)", role: "Renderer", desc: "Enables HiDPI HTML5 Canvas2D rendering on wasm32 (SVG always remains available on every target)." },
-                        PartRow { name: "cartesian (default)", role: "Charts", desc: "Enables Line, Area, StackedArea, Bar, StackedBar, HorizontalBar, DivergingBar, Scatter, and Sparkline." },
+                        PartRow { name: "cartesian (default)", role: "Charts", desc: "Enables Line, Area, StackedArea, Bar, StackedBar, HorizontalBar, DivergingBar, Waterfall (alias: waterfall), Scatter, and Sparkline." },
                         PartRow { name: "polar (default)", role: "Charts", desc: "Enables Pie, Donut, Radar, and RadialBar." },
-                        PartRow { name: "candlestick (default)", role: "Charts", desc: "Enables Candlestick OHLC charts with bucket aggregation and brush/zoom." },
+                        PartRow { name: "candlestick (default)", role: "Charts", desc: "Enables Candlestick & OHLC Bar (alias: ohlc) charts with lower volume pane, indicator overlays, bucket aggregation, and brush/zoom." },
                         PartRow { name: "world-map", role: "Geo", desc: "Enables world_map::Root, Canvas, CountryCard, Controls, Legend, and Tooltip." },
                         PartRow { name: "serde", role: "Data", desc: "Derives Serialize and Deserialize on core data and scene types." },
                         PartRow { name: "full", role: "Bundle", desc: "Activates all default features plus world-map and serde." },
@@ -225,8 +225,8 @@ pub fn ChartCategoryView(
             CODE_QUICKSTART,
         ),
         "charts-bar" => (
-            "Bar, Horizontal, Stacked & Diverging",
-            "Vertical, horizontal, stacked, and zero-baseline diverging bar charts with accessible value labels.",
+            "Bar, Stacked, Diverging & Waterfall",
+            "Vertical, horizontal, stacked, zero-baseline diverging, and cumulative P&L waterfall bridge charts with dashed connectors and subtotal/total anchors.",
             ChartKind::DivergingBar,
             CODE_BAR,
         ),
@@ -244,7 +244,7 @@ pub fn ChartCategoryView(
         ),
         _ => (
             "Radar & Candlestick",
-            "Multi-axis polar radar webs and financial OHLC candlesticks with CSS-token bullish/bearish theming.",
+            "Multi-axis polar radar webs and financial Candlestick / OHLC Bar charts with synchronized volume pane, Heikin-Ashi, and SMA/EMA/Bollinger indicator overlays.",
             ChartKind::Candlestick,
             CODE_FINANCIAL,
         ),
@@ -430,10 +430,10 @@ pub fn ApiChartView() -> Element {
             DocHeader {
                 eyebrow: "API REFERENCE",
                 title: "chart::* Reference",
-                lead: "Complete source-grounded reference for all 15 ChartKinds, compound anatomy, chart::Root props, and data attributes."
+                lead: "Complete source-grounded reference for all 16 ChartKinds, compound anatomy, chart::Root props, and data attributes."
             }
             section { id: "chart-kinds", class: "dx-doc-section",
-                h2 { class: "dx-h2", "All 15 ChartKinds" }
+                h2 { class: "dx-h2", "All 16 ChartKinds" }
                 PartsTable { rows: CHART_KINDS_TABLE }
             }
             section { id: "chart-parts", class: "dx-doc-section",
