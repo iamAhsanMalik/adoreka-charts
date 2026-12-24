@@ -1,5 +1,5 @@
 //! Headless, accessible **SVG + HTML5 Canvas2D** charting primitives and a **177-country**
-//! 3D Orthographic Globe & Flat `WorldMap` for Dioxus 0.8 (Web, Desktop, Mobile, SSR & Blitz).
+//! 3D Orthographic Globe & Flat `WorldMap` for Dioxus 0.8 (Web/WASM & SSR tested; pure SVG layer shared with Desktop, Mobile & Blitz).
 //!
 //! # Quick Start
 //!

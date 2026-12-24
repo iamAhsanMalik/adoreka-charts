@@ -1,8 +1,5 @@
-//! `chart::Canvas` — renders `Rc<SceneIr>` via isolated `SvgSceneLayer` (universal:
-//! Web/Desktop/Mobile/SSR/Blitz) or HiDPI HTML5 Canvas2D (`wasm32`), with `aria-labelledby` /
-//! `aria-describedby` links, `ViewBoxTransform` hit-testing, split hover signals, click-to-highlight
-//! selection, touch-friendly brush/zoom, optional SVG annotation `children`, and isolated
-//! `ChartA11yTable`.
+//! Interactive chart surface (`chart::Canvas`) supporting SVG and optional `wasm32` Canvas2D,
+//! pointer/keyboard hit-testing, brush zoom, and an isolated accessibility table.
 
 use std::rc::Rc;
 
@@ -15,6 +12,52 @@ use crate::chart::overlay::ChartHoverOverlay;
 use crate::chart::svg_layer::{SceneProp, SvgSceneLayer};
 use crate::viewbox::ViewBoxTransform;
 
+#[cfg(all(target_arch = "wasm32", feature = "canvas"))]
+type CanvasDrawKey = (
+    std::rc::Weak<adoreka_charts_core::SceneIr>,
+    bool,
+    u32,
+    Option<(i32, i32)>,
+    u16,
+);
+
+#[cfg(all(target_arch = "wasm32", feature = "canvas"))]
+fn draw_canvas_if_dirty(
+    canvas_id: &str,
+    scene: &Rc<adoreka_charts_core::SceneIr>,
+    dim_marks: bool,
+    theme_tick: u32,
+    client_sz: Option<(i32, i32)>,
+    draw_key: &std::cell::RefCell<Option<CanvasDrawKey>>,
+    cache: &std::cell::RefCell<crate::chart::canvas2d::Path2dCache>,
+) {
+    let weak = Rc::downgrade(scene);
+    let dpr_q = web_sys::window()
+        .map(|w| (w.device_pixel_ratio().clamp(1.0, 4.0) * 100.0).round() as u16)
+        .unwrap_or(100);
+    let already = draw_key.borrow().as_ref().is_some_and(|(w, d, t, sz, dq)| {
+        std::rc::Weak::ptr_eq(w, &weak)
+            && *d == dim_marks
+            && *t == theme_tick
+            && *sz == client_sz
+            && *dq == dpr_q
+    });
+    if already {
+        return;
+    }
+    let mut cache_mut = cache.borrow_mut();
+    if crate::chart::canvas2d::draw_scene_to_canvas2d(
+        canvas_id,
+        scene,
+        dim_marks,
+        theme_tick,
+        client_sz,
+        &mut cache_mut,
+    ) {
+        *draw_key.borrow_mut() = Some((weak, dim_marks, theme_tick, client_sz, dpr_q));
+    }
+}
+
 /// Headless chart surface supporting both pure SVG and HiDPI HTML5 Canvas2D (`wasm32`).
 #[component]
 pub fn Canvas(
@@ -26,20 +69,24 @@ pub fn Canvas(
 ) -> Element {
     let mut ctx = use_chart();
     let scene = Rc::clone(&ctx.scene.read());
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", any(feature = "canvas", feature = "world-map")))]
     let a11y_scene = {
         let mut a11y_sig = use_signal(|| Rc::clone(&scene));
         let last_a11y_ms = use_hook(|| Rc::new(std::cell::Cell::new(f64::NEG_INFINITY)));
-        let now = js_sys::Date::now();
-        if now - last_a11y_ms.get() >= 1000.0 {
-            last_a11y_ms.set(now);
-            if !Rc::ptr_eq(&*a11y_sig.peek(), &scene) {
-                a11y_sig.set(Rc::clone(&scene));
+        let last_a11y_eff = Rc::clone(&last_a11y_ms);
+        use_effect(move || {
+            let cur = Rc::clone(&ctx.scene.read());
+            let now = js_sys::Date::now();
+            if now - last_a11y_eff.get() >= 1000.0 {
+                last_a11y_eff.set(now);
+                if !Rc::ptr_eq(&*a11y_sig.peek(), &cur) {
+                    a11y_sig.set(cur);
+                }
             }
-        }
-        Rc::clone(&a11y_sig.peek())
+        });
+        Rc::clone(&a11y_sig.read())
     };
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(all(target_arch = "wasm32", any(feature = "canvas", feature = "world-map"))))]
     let a11y_scene = Rc::clone(&scene);
     let is_canvas = ctx.active_renderer() == "canvas";
     let has_selection = ctx.has_valid_selection();
@@ -57,17 +104,7 @@ pub fn Canvas(
         ))
     });
     #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
-    let last_draw = use_hook(|| {
-        Rc::new(std::cell::RefCell::new(
-            None::<(
-                std::rc::Weak<adoreka_charts_core::SceneIr>,
-                bool,
-                u32,
-                Option<(i32, i32)>,
-                u16,
-            )>,
-        ))
-    });
+    let last_draw = use_hook(|| Rc::new(std::cell::RefCell::new(None::<CanvasDrawKey>)));
     #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
     let theme_tick = use_signal(|| 0u32);
     #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
@@ -136,7 +173,6 @@ pub fn Canvas(
                     }
                 }
                 let sc = Rc::clone(&ctx.scene.read());
-                let weak = Rc::downgrade(&sc);
                 let client_sz = cached_client_sz.get().or_else(|| {
                     let sz = crate::chart::canvas2d::canvas_client_size(&cid_eff);
                     if sz.is_some() {
@@ -144,30 +180,7 @@ pub fn Canvas(
                     }
                     sz
                 });
-                let dpr_q = web_sys::window()
-                    .map(|w| (w.device_pixel_ratio().clamp(1.0, 4.0) * 100.0).round() as u16)
-                    .unwrap_or(100);
-                let already = draw_key.borrow().as_ref().is_some_and(|(w, d, t, sz, dq)| {
-                    std::rc::Weak::ptr_eq(w, &weak)
-                        && *d == dim_marks
-                        && *t == tick
-                        && *sz == client_sz
-                        && *dq == dpr_q
-                });
-                if already {
-                    return;
-                }
-                let mut cache_mut = cache.borrow_mut();
-                if crate::chart::canvas2d::draw_scene_to_canvas2d(
-                    &cid_eff,
-                    &sc,
-                    dim_marks,
-                    tick,
-                    client_sz,
-                    &mut cache_mut,
-                ) {
-                    *draw_key.borrow_mut() = Some((weak, dim_marks, tick, client_sz, dpr_q));
-                }
+                draw_canvas_if_dirty(&cid_eff, &sc, dim_marks, tick, client_sz, &draw_key, &cache);
             } else {
                 if let Some((obs, _cb)) = ro_holder.borrow_mut().take() {
                     obs.disconnect();
@@ -218,14 +231,9 @@ pub fn Canvas(
                 evt.prevent_default();
                 Some(buckets.len() - 1)
             }
-            Key::Named(NamedKey::Enter) => {
-                if let Some(idx) = cur_idx {
-                    evt.prevent_default();
-                    ctx.toggle_select_bucket(idx);
-                }
-                return;
-            }
-            Key::Character(ref s) if s == " " => {
+            k if matches!(k, Key::Named(NamedKey::Enter))
+                || matches!(k, Key::Character(ref s) if s == " ") =>
+            {
                 if let Some(idx) = cur_idx {
                     evt.prevent_default();
                     ctx.toggle_select_bucket(idx);
@@ -335,7 +343,7 @@ pub fn Canvas(
             let same_bucket =
                 (*ctx.hover_bucket.peek()).is_some_and(|h| !h.is_synced && h.bucket_idx == idx);
             if same_bucket {
-                // Only update pointer coordinates when moved >= 1px — never re-render ChartHoverOverlay or TooltipAnalyticsBody!
+                // Throttle pointer updates to >= 1px movement to avoid re-rendering overlays on sub-pixel jitter.
                 if *ctx.tooltip_mode.peek() == TooltipMode::Cursor {
                     let moved = (*ctx.hover_pointer.peek()).is_none_or(|(px, py)| {
                         (client.x - px).abs() >= 1.0 || (client.y - py).abs() >= 1.0
@@ -500,36 +508,18 @@ pub fn Canvas(
                             #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
                             {
                                 let sc = Rc::clone(&ctx.scene.peek());
-                                let weak = Rc::downgrade(&sc);
                                 let dim = ctx.has_valid_selection();
                                 let tick = *theme_tick.peek();
                                 let client_sz = crate::chart::canvas2d::canvas_client_size(&mount_cid);
-                                let dpr_q = web_sys::window()
-                                    .map(|w| (w.device_pixel_ratio().clamp(1.0, 4.0) * 100.0).round() as u16)
-                                    .unwrap_or(100);
-                                let already = mount_draw_key.borrow().as_ref().is_some_and(
-                                    |(w, d, t, sz, dq)| {
-                                        std::rc::Weak::ptr_eq(w, &weak)
-                                            && *d == dim
-                                            && *t == tick
-                                            && *sz == client_sz
-                                            && *dq == dpr_q
-                                    },
+                                draw_canvas_if_dirty(
+                                    &mount_cid,
+                                    &sc,
+                                    dim,
+                                    tick,
+                                    client_sz,
+                                    &mount_draw_key,
+                                    &mount_cache,
                                 );
-                                if !already {
-                                    let mut cache_mut = mount_cache.borrow_mut();
-                                    if crate::chart::canvas2d::draw_scene_to_canvas2d(
-                                        &mount_cid,
-                                        &sc,
-                                        dim,
-                                        tick,
-                                        client_sz,
-                                        &mut cache_mut,
-                                    ) {
-                                        *mount_draw_key.borrow_mut() =
-                                            Some((weak, dim, tick, client_sz, dpr_q));
-                                    }
-                                }
                             }
                         }
                     },

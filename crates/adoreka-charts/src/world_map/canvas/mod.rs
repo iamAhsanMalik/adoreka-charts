@@ -1,9 +1,5 @@
-//! `world_map::Canvas` rendering the 177-country Natural Earth globe/flat map with scoped
-//! `<defs>` gradient IDs, delegated `<svg>` hit-testing (zero per-country or per-marker boxed
-//! closures!), proportional markers with pulse rings, progressive zoom-aware country labels,
-//! weighted & animated great-circle routes, headless `on_context_menu` hook, Ctrl/Cmd-gated
-//! wheel zoom, keyboard navigation (+/-/Enter/Space/Escape), optional SVG annotation `children`,
-//! isolated `WorldMapSelectionOverlay`, and `WorldMapA11yTable`.
+//! Interactive 177-country Natural Earth globe/flat map surface (`world_map::Canvas`) using
+//! delegated SVG hit-testing, keyboard navigation, and an isolated accessibility summary table.
 
 mod hit_test;
 mod keyboard;
@@ -19,7 +15,7 @@ use dioxus::prelude::*;
 
 use crate::viewbox::ViewBoxTransform;
 
-use super::a11y::WorldMapA11yTable;
+use super::a11y::{WorldMapA11yTable, scene_has_a11y_table};
 use super::context::{
     CountryClickEvent, HoveredMapTarget, MapClickEvent, MapContextMenuEvent, MapContextTarget,
     MarkerClickEvent, use_world_map,
@@ -31,6 +27,29 @@ use keyboard::handle_map_keydown;
 use layers::{
     render_callouts, render_countries, render_country_labels, render_markers, render_routes,
 };
+
+async fn refresh_svg_rect(
+    data: &Rc<MountedData>,
+    mut svg_rect: Signal<Option<(f64, f64, f64, f64)>>,
+) {
+    if let Ok(rect) = data.get_client_rect().await {
+        let next = (
+            rect.origin.x,
+            rect.origin.y,
+            rect.size.width,
+            rect.size.height,
+        );
+        let changed = (*svg_rect.peek()).is_none_or(|p| {
+            (p.0 - next.0).abs() > 0.5
+                || (p.1 - next.1).abs() > 0.5
+                || (p.2 - next.2).abs() > 0.5
+                || (p.3 - next.3).abs() > 0.5
+        });
+        if changed {
+            svg_rect.set(Some(next));
+        }
+    }
+}
 
 /// Renders the memoized 177-country Natural Earth globe/flat map surface.
 #[component]
@@ -53,10 +72,7 @@ pub fn Canvas(
     let ocean_grad_url = format!("url(#{ocean_grad_id})");
     let atmo_grad_url = format!("url(#{atmo_grad_id})");
     let a11y_table_id = format!("dx-map-{sid}-a11y");
-    let has_a11y_table = !scene.callouts.is_empty()
-        || !scene.routes.is_empty()
-        || !scene.markers.is_empty()
-        || scene.countries.iter().any(|c| c.value.is_some());
+    let has_a11y_table = scene_has_a11y_table(&scene);
     let described_by = has_a11y_table.then(|| a11y_table_id.clone());
 
     let needs_anim_css =
@@ -76,7 +92,7 @@ pub fn Canvas(
     let mut did_drag = use_signal(|| false);
     let active_pin_idx = use_signal(|| None::<usize>);
     let mut active_overlay_key = use_signal(|| None::<String>);
-    let mut svg_rect = use_signal(|| None::<(f64, f64, f64, f64)>);
+    let svg_rect = use_signal(|| None::<(f64, f64, f64, f64)>);
     let wheel_rect_in_flight = use_hook(|| Rc::new(std::cell::Cell::new(false)));
     let mut mounted_svg = use_signal(|| None::<Rc<MountedData>>);
 
@@ -99,7 +115,7 @@ pub fn Canvas(
                 tabindex: "0",
                 role: "group",
                 "aria-roledescription": "interactive world map",
-                "aria-label": "Interactive 177-country geospatial world map. Drag to rotate, use + and - keys (or Ctrl+scroll) to zoom, click any country, marker, or ocean point to inspect, or use arrow keys.",
+                "aria-label": "Interactive 177-country geospatial world map. Drag or press Shift+arrow keys to rotate, use + and - keys (or Ctrl+scroll) to zoom, click or use arrow keys and Enter to inspect countries.",
                 "aria-describedby": described_by,
                 view_box: "{view_box}",
                 width: "{w}",
@@ -108,25 +124,11 @@ pub fn Canvas(
                 onmounted: move |evt| async move {
                     let data = evt.data();
                     mounted_svg.set(Some(data.clone()));
-                    if let Ok(rect) = data.get_client_rect().await {
-                        svg_rect.set(Some((
-                            rect.origin.x,
-                            rect.origin.y,
-                            rect.size.width,
-                            rect.size.height,
-                        )));
-                    }
+                    refresh_svg_rect(&data, svg_rect).await;
                 },
                 onpointerenter: move |_| async move {
-                    if let Some(data) = mounted_svg.peek().clone()
-                        && let Ok(rect) = data.get_client_rect().await
-                    {
-                        svg_rect.set(Some((
-                            rect.origin.x,
-                            rect.origin.y,
-                            rect.size.width,
-                            rect.size.height,
-                        )));
+                    if let Some(data) = mounted_svg.peek().clone() {
+                        refresh_svg_rect(&data, svg_rect).await;
                     }
                 },
                 onkeydown: move |evt| handle_map_keydown(evt, ctx, active_pin_idx),
@@ -140,26 +142,9 @@ pub fn Canvas(
                             wheel_rect_in_flight.set(true);
                             let in_flight = Rc::clone(&wheel_rect_in_flight);
                             let m_svg = mounted_svg;
-                            let mut rect_sig = svg_rect;
                             spawn(async move {
-                                if let Some(data) = m_svg.peek().clone()
-                                    && let Ok(rect) = data.get_client_rect().await
-                                {
-                                    let next = (
-                                        rect.origin.x,
-                                        rect.origin.y,
-                                        rect.size.width,
-                                        rect.size.height,
-                                    );
-                                    let changed = (*rect_sig.peek()).is_none_or(|p| {
-                                        (p.0 - next.0).abs() > 0.5
-                                            || (p.1 - next.1).abs() > 0.5
-                                            || (p.2 - next.2).abs() > 0.5
-                                            || (p.3 - next.3).abs() > 0.5
-                                    });
-                                    if changed {
-                                        rect_sig.set(Some(next));
-                                    }
+                                if let Some(data) = m_svg.peek().clone() {
+                                    refresh_svg_rect(&data, svg_rect).await;
                                 }
                                 in_flight.set(false);
                             });
@@ -368,15 +353,8 @@ pub fn Canvas(
                             did_drag.set(false);
                             return;
                         }
-                        if let Some(data) = mounted_svg.peek().clone()
-                            && let Ok(rect) = data.get_client_rect().await
-                        {
-                            svg_rect.set(Some((
-                                rect.origin.x,
-                                rect.origin.y,
-                                rect.size.width,
-                                rect.size.height,
-                            )));
+                        if let Some(data) = mounted_svg.peek().clone() {
+                            refresh_svg_rect(&data, svg_rect).await;
                         }
                         let tf =
                             ViewBoxTransform::from_rect(*svg_rect.peek(), click_sc.width, click_sc.height);
@@ -519,14 +497,14 @@ pub fn Canvas(
                     }
                 }
 
-                // 177 Natural Earth 1:110m countries — ZERO per-country closures, never re-diffs on click
+                // Base country geometry (delegated hit-testing on <svg>)
                 {countries_layer}
 
                 WorldMapSelectionOverlay { show_callout: show_selection_callout }
 
                 {routes_layer}
 
-                // Proportional markers / bubbles — ZERO per-marker closures (delegated hit-testing)
+                // Proportional markers (delegated hit-testing on <svg>)
                 {markers_layer}
 
                 // Zoom-aware progressive country labels with collision avoidance
