@@ -79,7 +79,9 @@ pub(crate) fn WorldMapSelectionOverlay(show_callout: bool) -> Element {
                 stroke_width: "1.4",
             }
             if let Some((iso2, px, py, bx, by, tx, ty, box_w, box_h, title, sub)) = callout_geom {
-                g { "data-world-map-selection-callout": "{iso2}",
+                g {
+                    "data-world-map-callout": "{iso2}",
+                    "data-world-map-selection-callout": "{iso2}",
                     line {
                         x1: "{px}",
                         y1: "{py}",
