@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 420" width="1120" height="420" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1120" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#09090b"/>
+      <stop offset="100%" stop-color="#11131d"/>
+    </linearGradient>
+    <linearGradient id="area1" x1="0" y1="120" x2="0" y2="335" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#6366f1" stop-opacity="0.02"/>
+    </linearGradient>
+    <linearGradient id="area2" x1="0" y1="160" x2="0" y2="335" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.40"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.02"/>
+    </linearGradient>
+    <radialGradient id="ocean" cx="42%" cy="38%" r="62%">
+      <stop offset="0%" stop-color="#153862"/>
+      <stop offset="70%" stop-color="#0b1d36"/>
+      <stop offset="100%" stop-color="#06101f"/>
+    </radialGradient>
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="8" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <rect width="1120" height="420" rx="18" fill="url(#bg)" stroke="#23232e" stroke-width="1.5"/>
+
+  <!-- Left Card: Stacked Area Chart -->
+  <rect x="24" y="24" width="660" height="372" rx="14" fill="#101015" stroke="#23232e" stroke-width="1"/>
+  <text x="48" y="56" fill="#fafafa" font-family="Inter,system-ui,-apple-system,sans-serif" font-size="16" font-weight="650">Storefront Ecosystem Growth</text>
+  <text x="48" y="76" fill="#9ca3af" font-family="Inter,system-ui,-apple-system,sans-serif" font-size="12">Pure-Rust SceneIr · SVG + HiDPI Canvas2D · LTTB 5M+ pts</text>
+
+  <!-- Legend pills -->
+  <rect x="442" y="42" width="110" height="24" rx="12" fill="#181820" stroke="#2c2c38"/>
+  <circle cx="456" cy="54" r="4" fill="#818cf8"/>
+  <text x="466" y="58" fill="#e4e4e7" font-family="Inter,system-ui,sans-serif" font-size="11" font-weight="500">1P Brand Stores</text>
+
+  <rect x="560" y="42" width="102" height="24" rx="12" fill="#181820" stroke="#2c2c38"/>
+  <circle cx="574" cy="54" r="4" fill="#38bdf8"/>
+  <text x="584" y="58" fill="#e4e4e7" font-family="Inter,system-ui,sans-serif" font-size="11" font-weight="500">3P Multi-Seller</text>
+
+  <!-- Gridlines -->
+  <g stroke="#272733" stroke-dasharray="4 4" stroke-width="1">
+    <line x1="78" y1="120" x2="656" y2="120"/>
+    <line x1="78" y1="174" x2="656" y2="174"/>
+    <line x1="78" y1="228" x2="656" y2="228"/>
+    <line x1="78" y1="282" x2="656" y2="282"/>
+    <line x1="78" y1="336" x2="656" y2="336" stroke-dasharray="none"/>
+  </g>
+
+  <!-- Y labels -->
+  <g fill="#71717a" font-family="Inter,system-ui,sans-serif" font-size="11" text-anchor="end">
+    <text x="68" y="124">$600k</text>
+    <text x="68" y="178">$450k</text>
+    <text x="68" y="232">$300k</text>
+    <text x="68" y="286">$150k</text>
+    <text x="68" y="340">$0</text>
+  </g>
+
+  <!-- Area 1 (top) -->
+  <path d="M 88 262 C 155 245, 200 225, 255 212 C 315 198, 375 204, 435 182 C 500 158, 565 134, 646 116 L 646 336 L 88 336 Z" fill="url(#area1)"/>
+  <path d="M 88 262 C 155 245, 200 225, 255 212 C 315 198, 375 204, 435 182 C 500 158, 565 134, 646 116" stroke="#818cf8" stroke-width="2.5" fill="none"/>
+
+  <!-- Area 2 (bottom) -->
+  <path d="M 88 294 C 155 284, 200 270, 255 258 C 315 248, 375 256, 435 236 C 500 218, 565 200, 646 184 L 646 336 L 88 336 Z" fill="url(#area2)"/>
+  <path d="M 88 294 C 155 284, 200 270, 255 258 C 315 248, 375 256, 435 236 C 500 218, 565 200, 646 184" stroke="#38bdf8" stroke-width="2.5" fill="none"/>
+
+  <!-- Crosshair + hover dots at May -->
+  <line x1="538" y1="112" x2="538" y2="336" stroke="#52525b" stroke-dasharray="3 3" stroke-width="1.2"/>
+  <circle cx="538" cy="144" r="5" fill="#818cf8" stroke="#09090b" stroke-width="2"/>
+  <circle cx="538" cy="206" r="5" fill="#38bdf8" stroke="#09090b" stroke-width="2"/>
+
+  <!-- Floating Tooltip -->
+  <rect x="348" y="108" width="176" height="96" rx="10" fill="#09090b" stroke="#383846" stroke-width="1"/>
+  <text x="362" y="129" fill="#fafafa" font-family="Inter,system-ui,sans-serif" font-size="12" font-weight="650">May</text>
+  <rect x="404" y="116" width="54" height="17" rx="8.5" fill="#312e81"/>
+  <text x="431" y="128" fill="#e0e7ff" font-family="Inter,system-ui,sans-serif" font-size="10" font-weight="600" text-anchor="middle">Peak #2</text>
+  <text x="512" y="129" fill="#4ade80" font-family="Inter,system-ui,sans-serif" font-size="11" font-weight="600" text-anchor="end">↑18.4%</text>
+  <line x1="362" y1="138" x2="510" y2="138" stroke="#23232c"/>
+  <circle cx="366" cy="154" r="3.5" fill="#818cf8"/>
+  <text x="376" y="158" fill="#d4d4d8" font-family="Inter,system-ui,sans-serif" font-size="11">1P Brands</text>
+  <text x="510" y="158" fill="#fafafa" font-family="Inter,system-ui,sans-serif" font-size="11" font-weight="600" text-anchor="end">$294.0k</text>
+  <circle cx="366" cy="174" r="3.5" fill="#38bdf8"/>
+  <text x="376" y="178" fill="#d4d4d8" font-family="Inter,system-ui,sans-serif" font-size="11">3P Sellers</text>
+  <text x="510" y="178" fill="#fafafa" font-family="Inter,system-ui,sans-serif" font-size="11" font-weight="600" text-anchor="end">$226.0k</text>
+  <line x1="362" y1="186" x2="510" y2="186" stroke="#23232c"/>
+  <text x="362" y="198" fill="#a1a1aa" font-family="Inter,system-ui,sans-serif" font-size="11">Total</text>
+  <text x="510" y="198" fill="#fafafa" font-family="Inter,system-ui,sans-serif" font-size="11" font-weight="700" text-anchor="end">$520.0k</text>
+
+  <!-- X labels -->
+  <g fill="#71717a" font-family="Inter,system-ui,sans-serif" font-size="11" text-anchor="middle">
+    <text x="88" y="358">Jan</text>
+    <text x="200" y="358">Feb</text>
+    <text x="312" y="358">Mar</text>
+    <text x="424" y="358">Apr</text>
+    <text x="538" y="358" fill="#fafafa" font-weight="600">May</text>
+    <text x="646" y="358">Jun</text>
+  </g>
+
+  <!-- Right Card: 3D Orthographic WorldMap -->
+  <rect x="704" y="24" width="392" height="372" rx="14" fill="#101015" stroke="#23232e" stroke-width="1"/>
+  <text x="728" y="56" fill="#fafafa" font-family="Inter,system-ui,sans-serif" font-size="16" font-weight="650">3D Orthographic WorldMap</text>
+  <text x="728" y="76" fill="#9ca3af" font-family="Inter,system-ui,sans-serif" font-size="12">177 Natural Earth Countries · AppleDark / AppleLight</text>
+
+  <!-- Globe Halo + Sphere -->
+  <circle cx="900" cy="236" r="126" fill="#38bdf8" fill-opacity="0.10" filter="url(#glow)"/>
+  <circle cx="900" cy="236" r="122" fill="url(#ocean)" stroke="#60a5fa" stroke-opacity="0.45" stroke-width="2"/>
+
+  <!-- Graticules -->
+  <g stroke="#60a5fa" stroke-opacity="0.16" stroke-width="0.9" fill="none">
+    <ellipse cx="900" cy="236" rx="122" ry="44"/>
+    <ellipse cx="900" cy="236" rx="122" ry="86"/>
+    <ellipse cx="900" cy="236" rx="56" ry="122"/>
+    <line x1="778" y1="236" x2="1022" y2="236"/>
+  </g>
+
+  <!-- Stylized Biome Continents -->
+  <path d="M 818 164 C 836 144, 874 140, 892 158 C 906 172, 898 196, 878 210 C 864 220, 846 218, 832 204 C 816 190, 808 176, 818 164 Z" fill="#23483b" stroke="#3b6e5c" stroke-width="1"/>
+  <path d="M 852 246 C 874 242, 896 258, 902 284 C 908 312, 890 342, 872 338 C 858 334, 850 304, 846 278 C 844 260, 844 248, 852 246 Z" fill="#214d3a" stroke="#3b755b" stroke-width="1"/>
+  <path d="M 926 168 C 954 156, 988 168, 1002 194 C 1012 214, 998 242, 974 246 C 950 250, 932 232, 924 208 C 918 190, 916 174, 926 168 Z" fill="#2b3d52" stroke="#476382" stroke-width="1"/>
+  <path d="M 946 238 C 974 236, 998 258, 994 288 C 990 314, 964 328, 948 314 C 934 300, 932 266, 946 238 Z" fill="#4f3e2b" stroke="#755c40" stroke-width="1"/>
+
+  <!-- Geodesic Route Arc -->
+  <path d="M 858 188 Q 920 142 972 204" stroke="#38bdf8" stroke-width="2" stroke-dasharray="5 4" fill="none"/>
+  <circle cx="858" cy="188" r="4.5" fill="#818cf8" stroke="#ffffff" stroke-width="1.5"/>
+  <circle cx="972" cy="204" r="4.5" fill="#38bdf8" stroke="#ffffff" stroke-width="1.5"/>
+
+  <!-- Mini Pinned Badge -->
+  <rect x="976" y="176" width="96" height="32" rx="8" fill="#09090b" fill-opacity="0.92" stroke="#38bdf8" stroke-width="1"/>
+  <text x="986" y="191" fill="#fafafa" font-family="Inter,system-ui,sans-serif" font-size="10.5" font-weight="650">MY · $248k</text>
+  <text x="986" y="203" fill="#4ade80" font-family="Inter,system-ui,sans-serif" font-size="9.5">+22.4% QoQ</text>
+</svg>
