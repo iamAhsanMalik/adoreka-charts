@@ -20,23 +20,25 @@
 <br />
 
 <a href="https://iamahsanmalik.github.io/adoreka-charts/#overview">
-  <img src="assets/readme/showcase-preview.svg" alt="Adoreka Charts — StackedArea with live cursor tooltip and 3D Orthographic WorldMap with geodesic route arc" width="100%" />
+  <img src="https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/showcase-preview.svg" alt="Adoreka Charts — StackedArea with live cursor tooltip and 3D Orthographic WorldMap with geodesic route arc" width="100%" />
 </a>
 
 </div>
 
 ---
 
-## Why Adoreka Charts?
+## Architecture & Features
 
-- **Zero `document::eval` & Cross-Platform:** Pure-Rust `SceneIr` (`adoreka-charts-core`) rendered via universal SVG across Web, Desktop, Mobile, SSR & Blitz, or HiDPI `web-sys` HTML5 Canvas2D on `wasm32` (`RendererMode::Auto` switches seamlessly at `canvas_threshold`, default `1,500` buckets) with automatic dark/light theme & DPR reactivity and full CSS `var(--*)`, `oklch()`, and `color-mix()` support.
-- **All 15 `ChartKind`s + Enterprise Axes:** Dual Y-axes (`secondary_series`), `Scale` (`Category`, `Linear`, `Log`, `Time`), `ScaleDomain`, touch-safe brush zoom (`brush_enabled`), custom `ValueFormatter` callbacks, `ReferenceLine` / `ReferenceBand` overlays, label-based joining (`join_by_label`), and pure-Rust PNG / SVG / RFC-4180 CSV export.
-- **177-Country `WorldMap` v3:** Natural Earth 1:110m geometry with static ISO-2/3 codes, Unicode flags, capitals, currencies, dial codes, UTC offsets, areas, and extensible `custom_metadata`; exact `rz = 0` 3D orthographic horizon clipping; great-circle SLERP routes; ocean-click `unproject_point`; `prefers-reduced-motion` guard; and Apple Maps–inspired themes (`AppleDark`, `AppleLight`, `Political`, `Atlas`, `Monochrome`) that auto-sync with your app's dark/light mode.
-- **Verified Performance:** See [`docs/performance/BENCHMARK_RESULTS.md`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/docs/performance/BENCHMARK_RESULTS.md) for Criterion (`1K`–`5M` points) and `dx bundle --web --release` measurements.
+- **Zero `document::eval` & Cross-Platform:** Pure-Rust `SceneIr` (`adoreka-charts-core`) rendered via universal SVG across Web, Desktop, Mobile, SSR & Blitz, or HiDPI `web-sys` HTML5 Canvas2D on `wasm32` (`RendererMode::Auto` switches automatically at `canvas_threshold`, default `1,500` buckets) with automatic dark/light theme & DPR reactivity and CSS `var(--*)`, `oklch()`, and `color-mix()` support.
+- **15 `ChartKind`s & Scales:** Dual Y-axes (`secondary_series`), `Scale` (`Category`, `Linear`, `Log`, `Time`), `ScaleDomain`, touch-safe brush zoom (`brush_enabled`), custom `ValueFormatter` callbacks, `ReferenceLine` / `ReferenceBand` overlays, label-based joining (`join_by_label`), and pure-Rust PNG / SVG / RFC-4180 CSV export.
+- **177-Country `WorldMap`:** Natural Earth 1:110m geometry with static ISO-2/3 codes, Unicode flags, capitals, currencies, dial codes, UTC offsets, areas, and extensible `custom_metadata`; exact `rz = 0` 3D orthographic horizon clipping; great-circle SLERP routes; proportional markers; progressive country labels; ocean-click `unproject_point`; `prefers-reduced-motion` guard; and built-in themes (`AppleDark`, `AppleLight`, `Political`, `Atlas`, `Monochrome`) that sync with your app's dark/light mode.
+- **Direct Columnar & Streaming Pipeline:** Pass `NumericSeries` (`chart::Root { numeric_series }`), `CategoricalSeries` (`chart::Root { categorical_series }`), or borrowed `NumericSeriesRef` / `CategoricalSeriesRef` (`build_chart_scene_data`) to avoid allocating per-point label `String`s on large datasets. Use `with_capacity`, `push_y`/`push_xy`, and `retain_latest` for rolling live telemetry.
+- **CSV Export Hardening:** `SceneIr::to_csv_string()` escapes per RFC-4180 and neutralizes spreadsheet formula injection (OWASP CWE-1236) by prefixing `'` on string cells beginning with `=`, `@`, `\t`, `\r`, or non-numeric `+`/`-` (including after leading whitespace).
+- **Benchmarks:** See [`docs/performance/BENCHMARK_RESULTS.md`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/docs/performance/BENCHMARK_RESULTS.md) for Criterion (`1K`–`5M` points) and `dx bundle --web --release` measurements.
 
 ## Interactive Chart Catalog (All 15 `ChartKind`s)
 
-Click any category to jump straight into the live interactive demo with code, props, and keyboard/touch inspection:
+Click any category to open the live interactive demo with code, props, and keyboard/touch inspection:
 
 | Category | Chart Kinds | Live Interactive Demo |
 |---|---|---|
@@ -45,8 +47,8 @@ Click any category to jump straight into the live interactive demo with code, pr
 | **Radial & Polar** | `Pie`, `Donut`, `Radar`, `RadialBar` | [Explore Radial Charts →](https://iamahsanmalik.github.io/adoreka-charts/#charts-radial) |
 | **Line, Scatter & KPI** | `Line`, `Scatter`, `Sparkline` | [Explore Line & Scatter →](https://iamahsanmalik.github.io/adoreka-charts/#charts-line) |
 | **Financial & OHLC** | `Candlestick` | [Explore Candlestick →](https://iamahsanmalik.github.io/adoreka-charts/#charts-financial) |
-| **Geospatial (177 Countries)** | `MapProjection::Globe` (3D) & `MapProjection::Flat` (2D) | [Explore WorldMap v3 →](https://iamahsanmalik.github.io/adoreka-charts/#world-map) |
-| **Enterprise & Stress Labs** | Dual Y-Axis, Log/Time Scales, Brush Zoom, PNG/CSV Export, 5M-pt LTTB | [Scales Lab](https://iamahsanmalik.github.io/adoreka-charts/#enterprise-lab) · [Perf Lab](https://iamahsanmalik.github.io/adoreka-charts/#perf-lab) |
+| **Geospatial (177 Countries)** | `MapProjection::Globe` (3D) & `MapProjection::Flat` (2D) | [Explore WorldMap →](https://iamahsanmalik.github.io/adoreka-charts/#world-map) |
+| **Scales, Export & Stress Labs** | Dual Y-Axis, Log/Time Scales, Brush Zoom, PNG/CSV Export, 5M-pt LTTB | [Scales Lab](https://iamahsanmalik.github.io/adoreka-charts/#enterprise-lab) · [Perf Lab](https://iamahsanmalik.github.io/adoreka-charts/#perf-lab) |
 
 ## Installation
 
@@ -137,13 +139,11 @@ fn GlobalMap() -> Element {
 
 - **MSRV:** Rust `1.96.1` (required by `dioxus = "=0.8.0-alpha.4"`; Edition 2024, verified in CI).
 - This workspace currently targets `dioxus = "=0.8.0-alpha.4"` until Dioxus 0.8 publishes a stable crates.io release.
-- See [`CHANGELOG.md`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/CHANGELOG.md) for release history and [`SECURITY.md`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/SECURITY.md) for vulnerability reporting.
+- See [`CHANGELOG.md`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/CHANGELOG.md) for release history, [`CONTRIBUTING.md`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/CONTRIBUTING.md) for development setup, and [`SECURITY.md`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/SECURITY.md) for vulnerability reporting.
 
 ## Limitations
 
-- **Native vs. WASM benchmarks:** Published Criterion figures in [`docs/performance/BENCHMARK_RESULTS.md`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/docs/performance/BENCHMARK_RESULTS.md) are measured on native x86_64 and exclude input `Vec<DataPoint>` construction. Browser WASM timings are typically slower; treat native numbers as engine upper bounds until browser tables are published.
+- **Native vs. WASM benchmarks:** Published Criterion figures in [`docs/performance/BENCHMARK_RESULTS.md`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/docs/performance/BENCHMARK_RESULTS.md) are measured on native x86_64 and exclude input `Vec<DataPoint>` construction. Browser WASM timings are typically slower; treat native numbers as engine upper bounds.
 - **Invalid numeric inputs:** Non-finite (`NaN`, `±Inf`) values are sanitized at scene construction time (omitted or clamped depending on chart kind) rather than panicking. See the `# Invalid-input contract` section in `adoreka-charts-core` crate docs for details.
-- **Pre-1.0 API & coarse feature flags:** Extensible public enums and config structs (`SceneConfig`, `WorldMapConfig`, `SceneWarning`, `JoinDuplicatePolicy`) are marked `#[non_exhaustive]` ahead of `0.1.0`. Use `SceneConfig::new(kind).with_*()` and `WorldMapConfig::default().with_*()` builders. Inspect `SceneIr::warnings` to detect `XScaleFallback` or `DuplicateJoinedLabel` diagnostics, and choose duplicate label resolution via `JoinDuplicatePolicy::{Last, First, Sum, Mean}`. Chart builders and backends are cfg-gated behind meaningful Cargo features (`canvas`, `cartesian`, `polar`, `candlestick`, `world-map`, `serde`, plus backwards-compatible aliases like `bar`/`line`/`pie`). Pure SVG rendering is always available across Web, Desktop, Mobile, SSR, and Blitz.
-- **CSV export security:** `SceneIr::to_csv_string()` escapes per RFC-4180 and neutralizes spreadsheet formula injection (OWASP CWE-1236) by prefixing `'` on string cells beginning with `=`, `@`, `\t`, `\r`, or non-numeric `+`/`-` (including after leading whitespace).
-- **Direct columnar & streaming pipeline:** Pass `NumericSeries` (`chart::Root { numeric_series }`), `CategoricalSeries` (`chart::Root { categorical_series }`), or borrowed `NumericSeriesRef` / `CategoricalSeriesRef` (`build_chart_scene_data`) to avoid allocating per-point label `String`s on large datasets. Use `with_capacity`, `push_y`/`push_xy`, and `retain_latest` for rolling live telemetry.
+- **Pre-1.0 API & coarse feature flags:** Extensible public enums and config structs (`SceneConfig`, `WorldMapConfig`, `SceneWarning`, `JoinDuplicatePolicy`) are marked `#[non_exhaustive]` ahead of `0.1.0`. Use `SceneConfig::new(kind).with_*()` and `WorldMapConfig::default().with_*()` builders. Inspect `SceneIr::warnings` to detect `XScaleFallback` or `DuplicateJoinedLabel` diagnostics, and choose duplicate label resolution via `JoinDuplicatePolicy::{Last, First, Sum, Mean}`. Chart builders and backends are cfg-gated behind Cargo features (`canvas`, `cartesian`, `polar`, `candlestick`, `world-map`, `serde`, plus aliases like `bar`/`line`/`pie`). Pure SVG rendering is always available across Web, Desktop, Mobile, SSR, and Blitz.
 - **Dioxus alpha pin:** Requires `dioxus = "=0.8.0-alpha.4"` and MSRV Rust `1.96.1`.

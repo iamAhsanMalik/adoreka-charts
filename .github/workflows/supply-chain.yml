@@ -25,7 +25,7 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2.9.3
         with:
-          key: msrv-1.96.1
+          shared-key: msrv-1.96.1
       - name: Check adoreka-charts-core (MSRV 1.96.1)
         run: cargo check -p adoreka-charts-core --all-features
       - name: Check adoreka-charts (MSRV 1.96.1)

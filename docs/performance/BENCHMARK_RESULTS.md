@@ -1,9 +1,9 @@
 # Adoreka Charts — Measured Benchmark Results
 
-All numbers below are **real, reproducible measurements** executed on branch `feat/v0.1.0-release-hardening` (base `d73ab7b`, Windows `x86_64`, Rust `1.99.0`, Criterion `0.5`, `--warm-up-time 1 --measurement-time 2 --sample-size 10`, `opt-level = 3` for `adoreka-charts-core`). Zero simulated or estimated values.
+All numbers below are historical baseline measurements recorded on native Windows `x86_64` at commit `d73ab7b` (pre-`0.1.0` hardening baseline, Rust `1.99.0` nightly/beta at measurement time; CI runs Rust `1.98.1` and MSRV `1.96.1`, Criterion `0.5`, `--warm-up-time 1 --measurement-time 2 --sample-size 10`, `opt-level = 3` for `adoreka-charts-core`).
 
 > [!NOTE]
-> These figures were measured on native Windows `x86_64` and reflect the `0.1.0` release hardening changes: lazy `TooltipRow` formatting, dense flat `join_by_label` matrix, `ProjectionFrame` per-frame precomputed trig, zero-alloc finite fast path in `build_area_band_path`, `push_f64_2` in `donut_arc_path`, and streaming XML SVG export. Compare **relative ratios** within the same run (e.g., `numeric_ref` vs `chart_series`, `globe` vs `flat`) because laptop CPU boost/thermal state can shift absolute wall-clock baselines across runs.
+> These figures were measured on native Windows `x86_64` and exclude input `Vec<DataPoint>` allocation. Compare **relative ratios** within the same run (e.g., `numeric_ref` vs `chart_series`, `globe` vs `flat`) because CPU boost/thermal state shifts absolute wall-clock baselines across machines. Re-run `cargo bench -p adoreka-charts-core --all-features` locally to measure your target hardware.
 
 ---
 
@@ -60,27 +60,14 @@ All numbers below are **real, reproducible measurements** executed on branch `fe
 ### Key Highlights
 - **Direct columnar `numeric_ref` vs `chart_series` (1M pts):** **3.57 ms vs 4.77 ms** median (**~25% faster** in scene compilation alone, plus zero per-point label `String` allocations during ingestion).
 - **Candlestick OHLC aggregation (100K candles → 200 bars + `source_spans`):** **382.61 µs** median.
-- **3D Globe vs Flat WorldMap (177 countries):** **361.99 µs vs 313.06 µs** median (only **1.16×** flat thanks to `ProjectionFrame` per-frame precomputed trig).
+- **3D Globe vs Flat WorldMap (177 countries):** **361.99 µs vs 313.06 µs** median (**1.16×** flat via `ProjectionFrame` per-frame precomputed trig).
 - **Normalized multi-series LTTB (2 series × 1M pts → 200):** **8.29 ms** median.
 - **`O(log N)` hit-testing & analytics at 100K pts:** **35.9 ns** / **31.6 ns** median.
 
 ---
 
-## 2. Preview WebAssembly & Asset Bundle Sizes (`dx bundle --web --release`)
+## 2. Preview WebAssembly Bundle Sizes (`dx bundle --web --release`)
 
-Profile: Workspace `opt-level = "z"`, `lto = "thin"`, `codegen-units = 1`, `strip = false` (required for Rust `1.99.0` / LLVM 23 so `wasm-bindgen` retains `__wasm_bindgen_unstable`), `panic = "abort"`, `[profile.release.package.adoreka-charts-core] opt-level = 3`.
+Live preview bundle sizes (raw and gzipped `.wasm`, `.js`, and `.css` assets) are computed and posted automatically on every pull request by `.github/workflows/playwright.yml`.
 
-| Asset | Raw (KB) | Gzip (KB) |
-|---|---:|---:|
-| `preview_bg.wasm` | **2,594.6** | **832.1** |
-| `preview.js` | **63.0** | **15.0** |
-| `linear-shell.css` | 34.8 | 5.7 |
-| `tailwind.css` | 24.7 | 4.9 |
-| `kit-bridge.css` | 23.1 | 4.4 |
-| `main.css` | 22.2 | 4.2 |
-| `preview.css` | 16.8 | 3.5 |
-| `dx-components-theme.css` | 6.4 | 1.6 |
-| `world_map_v2.css` | 2.8 | 1.0 |
-| `hero.css` | 2.6 | 0.9 |
-
-*(Note: `preview_bg.wasm` above reflects `strip = false` without an external `wasm-opt` pass; CI's Linux runner with `wasm-opt` produces smaller release artifacts. The small delta over the pre-hardening bundle reflects the new controlled-state props, `ResizeObserver` responsive mode, per-series/world-map accessible data tables, and delegated `country_index_at_lon_lat` hit-testing.)*
+Profile: Workspace `opt-level = "z"`, `lto = "thin"`, `codegen-units = 1`, `strip = false` (required so `wasm-bindgen` retains `__wasm_bindgen_unstable`), `panic = "abort"`, `[profile.release.package.adoreka-charts-core] opt-level = 3`.
