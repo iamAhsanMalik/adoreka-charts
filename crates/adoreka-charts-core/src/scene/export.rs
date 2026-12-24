@@ -341,28 +341,51 @@ pub fn to_csv_string(scene: &SceneIr) -> String {
     out.push_str("Category");
     let has_per_bucket_names =
         first.rows.len() == 1
+            && scene.hit_buckets.iter().all(|b| b.rows.len() <= 1)
             && scene.hit_buckets.iter().skip(1).any(|b| {
                 b.rows.first().map(|r| r.name.as_ref()) != Some(first.rows[0].name.as_ref())
             });
     if has_per_bucket_names {
-        out.push_str(",Value");
-    } else {
-        for r in &first.rows {
-            out.push(',');
-            push_csv_escaped(&mut out, &r.name);
+        out.push_str(",Value\n");
+        for b in &scene.hit_buckets {
+            push_csv_escaped(&mut out, &b.label);
+            if let Some(r) = b.rows.first() {
+                out.push(',');
+                if r.raw.is_finite() {
+                    let _ = write!(out, "{}", r.raw);
+                }
+            }
+            out.push('\n');
         }
-    }
-    out.push('\n');
-
-    for b in &scene.hit_buckets {
-        push_csv_escaped(&mut out, &b.label);
-        for r in &b.rows {
-            out.push(',');
-            if r.raw.is_finite() {
-                let _ = write!(out, "{}", r.raw);
+    } else {
+        let mut columns: Vec<&str> = Vec::new();
+        for b in &scene.hit_buckets {
+            for r in &b.rows {
+                let name = r.name.as_ref();
+                if !columns.contains(&name) {
+                    columns.push(name);
+                }
             }
         }
+        for col in &columns {
+            out.push(',');
+            push_csv_escaped(&mut out, col);
+        }
         out.push('\n');
+        for b in &scene.hit_buckets {
+            push_csv_escaped(&mut out, &b.label);
+            if !b.rows.is_empty() {
+                for col in &columns {
+                    out.push(',');
+                    if let Some(r) = b.rows.iter().find(|r| r.name.as_ref() == *col)
+                        && r.raw.is_finite()
+                    {
+                        let _ = write!(out, "{}", r.raw);
+                    }
+                }
+            }
+            out.push('\n');
+        }
     }
     out
 }

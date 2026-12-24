@@ -332,6 +332,55 @@ fn point_in_ring_bbox_area(lon: f64, lat: f64, ring: &[(f32, f32)]) -> Option<f6
     }
 }
 
+type CountryBbox = (f64, f64, f64, f64, bool);
+
+/// Cached per-country `(min_lon, max_lon, min_lat, max_lat, crosses_antimeridian)` bounding boxes
+/// enabling O(1) fast-rejection of ~98% of countries during pointer-move hover hit-testing.
+fn country_bboxes() -> &'static [CountryBbox] {
+    static BBOXES: std::sync::OnceLock<Vec<CountryBbox>> = std::sync::OnceLock::new();
+    BBOXES.get_or_init(|| {
+        COUNTRIES
+            .iter()
+            .map(|c| {
+                let mut min_lon = f64::INFINITY;
+                let mut max_lon = f64::NEG_INFINITY;
+                let mut min_lat = f64::INFINITY;
+                let mut max_lat = f64::NEG_INFINITY;
+                let mut crosses = false;
+                for ring in c.rings {
+                    let mut prev_lon: Option<f64> = None;
+                    for &(vlon, vlat) in *ring {
+                        let lon = vlon as f64;
+                        let lat = vlat as f64;
+                        if lon < min_lon {
+                            min_lon = lon;
+                        }
+                        if lon > max_lon {
+                            max_lon = lon;
+                        }
+                        if lat < min_lat {
+                            min_lat = lat;
+                        }
+                        if lat > max_lat {
+                            max_lat = lat;
+                        }
+                        if let Some(pl) = prev_lon
+                            && (lon - pl).abs() > 180.0
+                        {
+                            crosses = true;
+                        }
+                        prev_lon = Some(lon);
+                    }
+                }
+                if (max_lon - min_lon) > 180.0 {
+                    crosses = true;
+                }
+                (min_lon, max_lon, min_lat, max_lat, crosses)
+            })
+            .collect()
+    })
+}
+
 /// Returns the [`COUNTRIES`] index containing `(lon, lat)` via ray-casting point-in-polygon
 /// detection (smallest bounding-box ring wins for enclaves like Lesotho inside South Africa).
 /// Returns `None` over open water or for non-finite coordinates.
@@ -341,9 +390,17 @@ pub fn country_index_at_lon_lat(lon: f64, lat: f64) -> Option<usize> {
     }
     let lon = wrap_dlon(lon);
     let lat = lat.clamp(-90.0, 90.0);
+    let bboxes = country_bboxes();
 
     let mut best_inside: Option<(usize, f64)> = None;
     for (idx, c) in COUNTRIES.iter().enumerate() {
+        let (min_lon, max_lon, min_lat, max_lat, crosses) = bboxes[idx];
+        if lat < min_lat || lat > max_lat {
+            continue;
+        }
+        if !crosses && (lon < min_lon || lon > max_lon) {
+            continue;
+        }
         for ring in c.rings {
             if let Some(area) = point_in_ring_bbox_area(lon, lat, ring)
                 && best_inside.is_none_or(|(_, best_area)| area < best_area)
