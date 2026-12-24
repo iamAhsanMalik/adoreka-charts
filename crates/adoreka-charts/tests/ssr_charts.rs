@@ -509,3 +509,90 @@ fn ssr_emits_dedicated_sr_live_regions_and_avoids_double_percent_in_radial_legen
     assert!(html.contains("50%"));
     assert!(!html.contains("50%%"));
 }
+
+#[cfg(feature = "world-map")]
+#[component]
+fn WorldMapAdvancedFeaturesHarness() -> Element {
+    let mut values = std::collections::HashMap::new();
+    values.insert("United States".to_string(), 50_000.0);
+    values.insert("Malaysia".to_string(), 850.0);
+    values.insert("Germany".to_string(), 6_400.0);
+    values.insert("Japan".to_string(), 4_200.0);
+
+    let markers = vec![
+        MapMarker::new("sin", "Singapore Edge", 103.82, 1.35)
+            .with_value(12_400.0)
+            .with_status(MarkerStatus::Healthy)
+            .with_pulse(true),
+        MapMarker::new("fra", "Frankfurt Core", 8.68, 50.11)
+            .with_value(8_900.0)
+            .with_status(MarkerStatus::Degraded)
+            .with_pulse(false),
+        MapMarker::new("sfo", "San Francisco PoP", -122.42, 37.77)
+            .with_value(3_100.0)
+            .with_status(MarkerStatus::Outage)
+            .with_pulse(true),
+    ];
+
+    let routes = vec![
+        MapRoute::new(
+            "sin-fra",
+            GeoLocation::new("Singapore", 103.82, 1.35),
+            GeoLocation::new("Frankfurt", 8.68, 50.11),
+        )
+        .with_label("SIN → FRA Backbone")
+        .with_weight(850.0)
+        .with_animated(true),
+    ];
+
+    rsx! {
+        world_map::Root {
+            id: Some("adv-map".to_string()),
+            initial_projection: MapProjection::Flat,
+            country_values: values,
+            choropleth_scale: ChoroplethScale::Log,
+            show_country_labels: true,
+            markers,
+            routes,
+            on_context_menu: move |_evt: MapContextMenuEvent| {},
+            on_marker_click: move |_evt: MarkerClickEvent| {},
+            world_map::Controls {}
+            world_map::Canvas {}
+            world_map::Legend {}
+            world_map::Tooltip {}
+        }
+    }
+}
+
+#[cfg(feature = "world-map")]
+#[test]
+fn ssr_renders_world_map_markers_labels_weighted_animated_routes_and_log_legend() {
+    let mut dom = VirtualDom::new(WorldMapAdvancedFeaturesHarness);
+    dom.rebuild_in_place();
+    let html = dioxus_ssr::render(&dom);
+
+    // Markers + pulse ring + a11y table rows
+    assert!(html.contains("data-world-map-markers"));
+    assert!(html.contains("data-marker-id=\"sin\""));
+    assert!(html.contains("data-status=\"healthy\""));
+    assert!(html.contains("data-status=\"outage\""));
+    assert!(html.contains("data-part=\"marker-pulse\""));
+    assert!(html.contains("Singapore Edge"));
+    assert!(html.contains("Frankfurt Core"));
+
+    // Progressive country labels
+    assert!(html.contains("data-world-map-labels"));
+    assert!(html.contains("data-part=\"country-label\""));
+
+    // Weighted & animated route + prefers-reduced-motion CSS guard
+    assert!(html.contains("data-animated=\"true\""));
+    assert!(html.contains("prefers-reduced-motion:reduce"));
+
+    // Choropleth Log scale legend
+    assert!(html.contains("data-map-legend-scale=\"log\""));
+    assert!(html.contains("Scale (Log):"));
+
+    assert!(!html.contains("NaN"));
+    assert!(!html.contains("Infinity"));
+    assert!(!html.contains("inf\""));
+}
