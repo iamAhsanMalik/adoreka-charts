@@ -38,7 +38,7 @@ pub const NAV_ITEMS: &[NavEntry] = &[
         id: "overview",
         label: "Overview & Showcase",
         group: "Getting Started",
-        badge: Some("15+1"),
+        badge: Some("16+1"),
     },
     NavEntry {
         id: "installation",
@@ -60,9 +60,9 @@ pub const NAV_ITEMS: &[NavEntry] = &[
     },
     NavEntry {
         id: "charts-bar",
-        label: "Bar & Diverging Bar",
+        label: "Bar, Diverging & Waterfall",
         group: "Chart Primitives",
-        badge: Some("4"),
+        badge: Some("5"),
     },
     NavEntry {
         id: "charts-radial",
@@ -117,7 +117,7 @@ pub const NAV_ITEMS: &[NavEntry] = &[
 pub const SNAPSHOT_STATS: &[SnapshotStat] = &[
     SnapshotStat {
         label: "ChartKinds",
-        value: "15",
+        value: "16",
     },
     SnapshotStat {
         label: "WorldMap",
@@ -150,7 +150,7 @@ pub fn toc_for(id: &str) -> &'static [TocEntry] {
             },
             TocEntry {
                 id: "charts-showcase",
-                label: "All 15 ChartKinds",
+                label: "All 16 ChartKinds",
             },
             TocEntry {
                 id: "quick-api",
@@ -256,7 +256,7 @@ pub fn toc_for(id: &str) -> &'static [TocEntry] {
         "api-chart" => &[
             TocEntry {
                 id: "chart-kinds",
-                label: "All 15 ChartKinds",
+                label: "All 16 ChartKinds",
             },
             TocEntry {
                 id: "chart-parts",
@@ -413,7 +413,12 @@ pub const CHART_KINDS_TABLE: &[PartRow] = &[
     PartRow {
         name: "ChartKind::Candlestick",
         role: "Financial",
-        desc: "OHLC price wicks & bodies themed via --dx-chart-candle-up / --dx-chart-candle-down.",
+        desc: "OHLC candles or OHLC bars (CandleStyle::OhlcBar) with optional lower volume pane, Heikin-Ashi, and SMA/EMA/Bollinger overlays.",
+    },
+    PartRow {
+        name: "ChartKind::Waterfall",
+        role: "Financial",
+        desc: "Cumulative P&L / bridge chart with Increase/Decrease/Total semantics, dashed step connectors, and brush-safe running totals.",
     },
 ];
 
@@ -455,7 +460,7 @@ pub const CHART_ROOT_PROPS: &[PropRow] = &[
         name: "kind",
         ty: "ChartKind",
         default: "ChartKind::Bar",
-        desc: "Selects one of the 15 chart geometries (StackedArea, Bar, Donut, Candlestick, Radar, etc.).",
+        desc: "Selects one of the 16 chart geometries (StackedArea, Bar, Waterfall, Donut, Candlestick, Radar, etc.).",
     },
     PropRow {
         name: "series",
@@ -467,7 +472,25 @@ pub const CHART_ROOT_PROPS: &[PropRow] = &[
         name: "candles",
         ty: "ReadSignal<Vec<Candle>>",
         default: "vec![]",
-        desc: "OHLC dataset used when kind == ChartKind::Candlestick.",
+        desc: "OHLC dataset used when kind == ChartKind::Candlestick (supports Candle::is_valid / sanitized and heikin_ashi transform).",
+    },
+    PropRow {
+        name: "candle_style",
+        ty: "ReadSignal<CandleStyle>",
+        default: "CandleStyle::Candlestick",
+        desc: "Switches Candlestick rendering between filled candles and classic OHLC bars (CandleStyle::OhlcBar).",
+    },
+    PropRow {
+        name: "candle_volumes",
+        ty: "ReadSignal<Vec<f64>>",
+        default: "vec![]",
+        desc: "Optional per-candle volume series rendered in a synchronized ~22% lower pane (summed across OHLC aggregation buckets).",
+    },
+    PropRow {
+        name: "waterfall_totals",
+        ty: "ReadSignal<Vec<usize>>",
+        default: "vec![]",
+        desc: "Zero-based indices in ChartKind::Waterfall rendered as subtotal/total bars anchored at 0.0 up to the running balance.",
     },
     PropRow {
         name: "palette",
@@ -980,9 +1003,10 @@ adoreka-charts = { version = "0.1.0", features = ["full"] }
 # - default = ["canvas", "cartesian", "polar", "candlestick"]
 # - "canvas"    (HiDPI HTML5 Canvas2D backend on wasm32; SVG always available)
 # - "cartesian" / "polar" / "candlestick" (default chart families)
+# - "waterfall" (feature alias for cartesian) / "ohlc" (alias for candlestick)
 # - "world-map" (Flat & 3D Globe WorldMap primitives)
 # - "serde"     (Serialize/Deserialize on core data & scene structs)
-# - "full"      (all 15 ChartKinds + Canvas2D + WorldMap + serde)"##;
+# - "full"      (all 16 ChartKinds + Canvas2D + WorldMap + serde)"##;
 
 pub const CODE_QUICKSTART: &str = r##"use dioxus::prelude::*;
 use adoreka_charts::prelude::*;
@@ -1010,11 +1034,12 @@ fn RevenueChart() -> Element {
     }
 }"##;
 
-pub const CODE_BAR: &str = r##"chart::Root {
-    kind: ChartKind::DivergingBar,
-    series: cashflow_series,
+pub const CODE_BAR: &str = r##"// Waterfall P&L bridge (subtotal at index 3, net total at index 6)
+chart::Root {
+    kind: ChartKind::Waterfall,
+    series: pnl_delta_series,
+    waterfall_totals: vec![3, 6],
     show_values: true,
-    chart::Legend {}
     chart::Canvas {}
     chart::Tooltip {}
 }"##;
@@ -1030,11 +1055,19 @@ pub const CODE_RADIAL: &str = r##"chart::Root {
     chart::Tooltip {}
 }"##;
 
-pub const CODE_FINANCIAL: &str = r##"chart::Root {
+pub const CODE_FINANCIAL: &str = r##"let overlays = vec![
+    candle_sma(&candles, 5).with_color("#f59e0b"),
+    candle_ema(&candles, 5).with_color("#38bdf8"),
+];
+
+chart::Root {
     kind: ChartKind::Candlestick,
-    candles: pos_candles,
-    show_values: true,
-    show_grid: true,
+    candle_style: CandleStyle::OhlcBar, // or CandleStyle::Candlestick
+    candles: heikin_ashi(&candles),     // or raw candles
+    candle_volumes: volumes,            // synchronized lower volume pane
+    series: overlays,                   // toggleable indicator overlays
+    brush_enabled: true,
+    chart::Legend {}
     chart::Canvas {}
     chart::Tooltip {}
 }"##;
