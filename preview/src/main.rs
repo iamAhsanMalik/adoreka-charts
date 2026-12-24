@@ -211,10 +211,14 @@ fn write_hash_page_id(page_id: &str) {
         return;
     }
     if let Ok(history) = window.history() {
-        let base = window.location().pathname().unwrap_or_else(|_| "/".to_string());
+        let base = window
+            .location()
+            .pathname()
+            .unwrap_or_else(|_| "/".to_string());
         let search = window.location().search().unwrap_or_default();
         let next_url = format!("{base}{search}{target}");
-        let _ = history.push_state_with_url(&web_sys::wasm_bindgen::JsValue::NULL, "", Some(&next_url));
+        let _ =
+            history.push_state_with_url(&web_sys::wasm_bindgen::JsValue::NULL, "", Some(&next_url));
     } else {
         let _ = window.location().set_hash(&target);
     }
@@ -285,8 +289,10 @@ fn App() -> Element {
                 }
             });
             if let Some(win) = web_sys::window() {
-                let _ = win.add_event_listener_with_callback("hashchange", cb.as_ref().unchecked_ref());
-                let _ = win.add_event_listener_with_callback("popstate", cb.as_ref().unchecked_ref());
+                let _ =
+                    win.add_event_listener_with_callback("hashchange", cb.as_ref().unchecked_ref());
+                let _ =
+                    win.add_event_listener_with_callback("popstate", cb.as_ref().unchecked_ref());
             }
             std::rc::Rc::new(cb)
         });
