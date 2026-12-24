@@ -238,7 +238,7 @@ fn draw_scene_to_canvas_el(
                 || matches!(stroke, Paint::Color(c) if c.starts_with("var("))
         }
         _ => false,
-    });
+    }) || scene.gradients.iter().any(|g| g.color.starts_with("var("));
     let (theme, cached_paths): (
         &ResolvedTheme,
         Option<&std::collections::HashMap<usize, web_sys::Path2d>>,
@@ -258,7 +258,10 @@ fn draw_scene_to_canvas_el(
         } else {
             Some(&cache.paths)
         };
-        (cache.theme.as_ref().expect("just set"), paths_opt)
+        let resolved = cache
+            .theme
+            .get_or_insert_with(|| ResolvedTheme::from_style(computed.as_ref(), theme_tick));
+        (resolved, paths_opt)
     } else {
         computed = window.get_computed_style(style_el).ok().flatten();
         owned_theme = ResolvedTheme::from_style(computed.as_ref(), theme_tick);
@@ -310,7 +313,7 @@ fn draw_scene_to_canvas_el(
             );
             ctx.clip();
             clip_active = true;
-            // Canvas save/restore resets transform? No, clip only — state remains synced.
+            // Save before clipping; restore() below resets the clip and invalidates tracked paint state.
         } else if !need_clip && clip_active {
             ctx.restore();
             clip_active = false;
@@ -633,6 +636,7 @@ pub(crate) fn export_scene_rc_to_png_data_url(
 /// URL suitable for `<img>` preview or `<a download="chart.png">` downloads. Automatically
 /// resolves readable light/dark surfaces even when `--dx-chart-surface` is not defined on the
 /// root element. Returns `None` on non-wasm targets or when the `canvas` feature is disabled.
+#[must_use]
 pub fn export_scene_to_png_data_url(
     scene: &adoreka_charts_core::SceneIr,
     scale: f64,

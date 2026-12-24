@@ -145,6 +145,7 @@ fn teardown(bus: &mut ThemeBus) {
     if let (Some(id), Some(win)) = (bus.raf_id.take(), web_sys::window()) {
         let _ = win.cancel_animation_frame(id);
     }
+    bus.raf_cb = None;
     bus.raf_pending = false;
     bus.initialized = false;
 }

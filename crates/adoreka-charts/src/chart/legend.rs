@@ -213,7 +213,7 @@ pub fn Legend(
     if meta.is_empty() || (!show_single_series && meta.len() < 2) {
         return rsx! {};
     }
-    let hidden = ctx.hidden_series.read().clone();
+    let hidden = ctx.hidden_series.read();
 
     rsx! {
         div {
