@@ -246,7 +246,7 @@ pub fn EnterpriseLabView() -> Element {
     rsx! {
         article { class: "dx-doc-article",
             section { id: "ent-overview", class: "dx-component-header",
-                span { class: "dx-kicker", "ENTERPRISE SCALES, DUAL AXIS, BRUSH & EXPORT" }
+                span { class: "dx-kicker", "SCALES, DUAL AXIS, BRUSH & EXPORT" }
                 h1 { class: "dx-h1", "Scales, Dual Y-Axis, Brush Zoom & Export Lab" }
                 p { class: "dx-lead",
                     "Interactive browser showcase for logarithmic bars, dual Left/Right Y-axes, drag-to-zoom brush windows, monotonically sorted ISO-8601 Time X-axes, exact ScaleDomain::fixed clipping, diverging negative StackedBars, click-to-highlight, and pure-Rust SVG/CSV/PNG export."

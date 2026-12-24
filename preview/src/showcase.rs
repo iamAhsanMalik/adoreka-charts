@@ -1,5 +1,5 @@
 //! Full 15-ChartKind + WorldMap interactive showcase rendered on the default
-//! `Overview & Showcase` docs page (100% Playwright & WCAG 2.1 AA compatible).
+//! `Overview & Showcase` docs page (Playwright & axe-core checked).
 
 use adoreka_charts::prelude::*;
 use dioxus::prelude::*;

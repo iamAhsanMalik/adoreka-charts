@@ -410,10 +410,10 @@ pub fn PerfLabView() -> Element {
     rsx! {
         article { class: "dx-doc-article",
             section { id: "perf-overview", class: "dx-component-header",
-                span { class: "dx-kicker", "LIVE BROWSER PERFORMANCE LABORATORY" }
+                span { class: "dx-kicker", "BROWSER BENCHMARK LAB" }
                 h1 { class: "dx-h1", "Dioxus Charts Performance Lab" }
                 p { class: "dx-lead",
-                    "Real-time, client-side benchmark laboratory running pure-Rust adoreka-charts-core + SVG and HTML5 Canvas2D renderers in your browser — up to 5,000,000 points live. Zero simulated numbers."
+                    "Client-side benchmark running adoreka-charts-core + SVG and HTML5 Canvas2D renderers in WASM with synthetic datasets up to 5,000,000 points."
                 }
             }
 
