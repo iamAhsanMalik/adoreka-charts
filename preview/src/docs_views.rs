@@ -5,13 +5,12 @@ use adoreka_charts::prelude::*;
 use dioxus::prelude::*;
 use dx_docs_kit::prelude::{CodeBlock, PartRow, PartsTable, PreviewWindow, PropsTable};
 
+use crate::chart_demos::FlagshipChartDemo;
 use crate::docs_data::*;
-use crate::showcase::{
-    WorldMapControls, default_pinned_countries, sample_candles, sample_cashflow, sample_gmv,
-    sample_region_share, sample_velocity,
-};
+use crate::showcase::default_pinned_countries;
 use crate::world_map_demos::{
-    EdgeStatusMarkersDemo, RegionalPowerUserDemo, SaasChoroplethDemo, SupplyRoutesDemo,
+    CountrySearchCompareDemo, EdgeStatusMarkersDemo, RegionalPowerUserDemo, SaasChoroplethDemo,
+    SupplyRoutesDemo,
 };
 
 #[component]
@@ -217,11 +216,6 @@ pub fn ChartCategoryView(
     show_callouts: ReadSignal<bool>,
 ) -> Element {
     let mut reset_tick = use_signal(|| 0u32);
-    let gmv = use_signal(sample_gmv);
-    let cashflow = use_signal(sample_cashflow);
-    let region_share = use_signal(sample_region_share);
-    let velocity = use_signal(sample_velocity);
-    let candles = use_signal(sample_candles);
 
     let (title, lead, kind, code) = match page_id {
         "charts-area" => (
@@ -273,14 +267,12 @@ pub fn ChartCategoryView(
         _ => &[ChartKind::Candlestick, ChartKind::Radar],
     };
     let mut selected_kind = use_signal(|| kind);
-    let mut radial_semi = use_signal(|| true);
     let mut last_page = use_signal(|| page_id);
     if *last_page.peek() != page_id {
         last_page.set(page_id);
         selected_kind.set(kind);
     }
     let active_kind = *selected_kind.read();
-    let is_semi = *radial_semi.read();
 
     let vals_on = *show_values.read();
     let callouts_on = *show_callouts.read();
@@ -302,15 +294,6 @@ pub fn ChartCategoryView(
                             "{k.as_str()}"
                         }
                     }
-                    if active_kind == ChartKind::RadialBar {
-                        button {
-                            r#type: "button",
-                            class: "btn",
-                            "aria-pressed": if is_semi { "true" } else { "false" },
-                            onclick: move |_| radial_semi.set(!is_semi),
-                            if is_semi { "Arc: Semi (180°)" } else { "Arc: Full (360°)" }
-                        }
-                    }
                 }
                 PreviewWindow {
                     title: title,
@@ -321,96 +304,10 @@ pub fn ChartCategoryView(
                         reset_tick.set(next);
                     })),
                     div { key: "demo-{tick}-{active_kind.as_str()}", class: "doc-demo-stage",
-                        match active_kind {
-                            ChartKind::StackedArea | ChartKind::Area | ChartKind::StackedAreaExpanded => rsx! {
-                                chart::Root {
-                                    kind: active_kind,
-                                    series: gmv,
-                                    show_values: vals_on,
-                                    show_callouts: callouts_on,
-                                    chart::Legend {}
-                                    chart::Canvas {}
-                                    chart::Tooltip {}
-                                }
-                            },
-                            ChartKind::DivergingBar => rsx! {
-                                chart::Root {
-                                    kind: ChartKind::DivergingBar,
-                                    series: cashflow,
-                                    show_values: vals_on,
-                                    show_callouts: callouts_on,
-                                    chart::Legend {}
-                                    chart::Canvas {}
-                                    chart::Tooltip {}
-                                }
-                            },
-                            ChartKind::Bar | ChartKind::HorizontalBar | ChartKind::StackedBar => rsx! {
-                                chart::Root {
-                                    kind: active_kind,
-                                    series: gmv,
-                                    show_values: vals_on,
-                                    show_callouts: callouts_on,
-                                    chart::Legend {}
-                                    chart::Canvas {}
-                                    chart::Tooltip {}
-                                }
-                            },
-                            ChartKind::Donut | ChartKind::Pie => rsx! {
-                                chart::Root {
-                                    kind: active_kind,
-                                    series: region_share,
-                                    inner_radius: if active_kind == ChartKind::Donut { 0.62 } else { 0.0 },
-                                    center_label: "$1.86M".to_string(),
-                                    center_sublabel: "Total GMV".to_string(),
-                                    show_values: vals_on,
-                                    chart::Legend {}
-                                    chart::Canvas {}
-                                    chart::Tooltip {}
-                                }
-                            },
-                            ChartKind::RadialBar => rsx! {
-                                chart::Root {
-                                    kind: ChartKind::RadialBar,
-                                    series: region_share,
-                                    radial_semi: is_semi,
-                                    show_values: vals_on,
-                                    chart::Legend {}
-                                    chart::Canvas {}
-                                    chart::Tooltip {}
-                                }
-                            },
-                            ChartKind::Line | ChartKind::Scatter | ChartKind::Sparkline => rsx! {
-                                chart::Root {
-                                    kind: active_kind,
-                                    series: velocity,
-                                    show_values: vals_on,
-                                    show_callouts: callouts_on,
-                                    show_dots: true,
-                                    chart::Legend {}
-                                    chart::Canvas {}
-                                    chart::Tooltip {}
-                                }
-                            },
-                            ChartKind::Radar => rsx! {
-                                chart::Root {
-                                    kind: ChartKind::Radar,
-                                    series: velocity,
-                                    show_values: vals_on,
-                                    chart::Legend {}
-                                    chart::Canvas {}
-                                    chart::Tooltip {}
-                                }
-                            },
-                            _ => rsx! {
-                                chart::Root {
-                                    kind: ChartKind::Candlestick,
-                                    candles: candles,
-                                    brush_enabled: true,
-                                    show_values: vals_on,
-                                    chart::Canvas {}
-                                    chart::Tooltip {}
-                                }
-                            },
+                        FlagshipChartDemo {
+                            kind: active_kind,
+                            show_values: vals_on,
+                            show_callouts: callouts_on,
                         }
                     }
                 }
@@ -451,9 +348,10 @@ pub fn WorldMapDocView() -> Element {
                 lead: "Pure-Rust SVG world map supporting Equirectangular Flat and Orthographic 3D Globe projections, continent landmasses, country search focus, drag rotation, opt-in auto-rotate, and pinned callouts."
             }
             section { id: "worldmap-preview", class: "dx-doc-section",
-                h2 { class: "dx-h2", "Preview" }
+                h2 { class: "dx-h2", "Country Search, Fly-To & Multi-Country Compare" }
+                p { class: "dx-p", "Search any of the 177 bundled countries by name, ISO code, or capital to fly & zoom directly onto it, inspect its CountryCard, or compare up to 3 countries side-by-side with live geodesic distance and great-circle arcs." }
                 PreviewWindow {
-                    title: "WorldMap — Dioxus Charts",
+                    title: "WorldMap — Search, Fly-To & Compare",
                     code: CODE_WORLDMAP,
                     on_reset: Some(EventHandler::new(move |_| {
                         pinned.set(default_pinned_countries());
@@ -461,15 +359,7 @@ pub fn WorldMapDocView() -> Element {
                         reset_tick.set(next);
                     })),
                     div { key: "wm-{tick}",
-                        world_map::Root {
-                            initial_projection: MapProjection::Globe,
-                            show_country_on_hover: true,
-                            auto_rotate: false,
-                            pinned_callouts: pinned,
-                            WorldMapControls { pinned: pinned }
-                            world_map::Canvas {}
-                            world_map::Tooltip {}
-                        }
+                        CountrySearchCompareDemo {}
                     }
                 }
             }

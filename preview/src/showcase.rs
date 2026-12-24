@@ -6,13 +6,15 @@ use dioxus::prelude::*;
 
 use crate::docs_data::*;
 use crate::world_map_demos::{
-    EdgeStatusMarkersDemo, RegionalPowerUserDemo, SaasChoroplethDemo, SupplyRoutesDemo,
+    CountrySearchCompareDemo, EdgeStatusMarkersDemo, RegionalPowerUserDemo, SaasChoroplethDemo,
+    SupplyRoutesDemo,
 };
 use dx_docs_kit::prelude::{DocsHero, PartsTable, PreviewWindow, PropsTable};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WorldMapScenario {
     PinnedMarkets,
+    SearchCompare,
     SaasChoropleth,
     EdgeStatus,
     SupplyRoutes,
@@ -685,6 +687,7 @@ pub fn OverviewShowcase(
                       div { class: "wm-demo-toolbar", role: "tablist", "aria-label": "WorldMap dashboard scenarios",
                         for (scen, label, tid) in [
                             (WorldMapScenario::PinnedMarkets, "Pinned Markets", "wm-tab-pinned"),
+                            (WorldMapScenario::SearchCompare, "Search & Compare", "wm-tab-search-compare"),
                             (WorldMapScenario::SaasChoropleth, "SaaS Choropleth", "wm-tab-choropleth"),
                             (WorldMapScenario::EdgeStatus, "Edge Status Markers", "wm-tab-markers"),
                             (WorldMapScenario::SupplyRoutes, "Supply Chain Routes", "wm-tab-routes"),
@@ -715,6 +718,7 @@ pub fn OverviewShowcase(
                                     world_map::Tooltip {}
                                 }
                             },
+                            WorldMapScenario::SearchCompare => rsx! { CountrySearchCompareDemo {} },
                             WorldMapScenario::SaasChoropleth => rsx! { SaasChoroplethDemo {} },
                             WorldMapScenario::EdgeStatus => rsx! { EdgeStatusMarkersDemo {} },
                             WorldMapScenario::SupplyRoutes => rsx! { SupplyRoutesDemo {} },
@@ -1032,6 +1036,7 @@ pub fn OverviewShowcase(
                                         description: Some("Hourly completed checkout volume across live terminals".to_string()),
                                         "Adoreka POS Checkout Throughput"
                                     }
+                                    chart::Legend {}
                                 }
                                 chart::Canvas { aria_label: Some("Adoreka POS Checkout Throughput area chart".to_string()) }
                                 chart::Tooltip {}

@@ -560,19 +560,19 @@ pub const CHART_ROOT_PROPS: &[PropRow] = &[
         desc: "Zero-allocation typed numeric series input for high-throughput 100K–5M point LTTB downsampling and live streaming.",
     },
     PropRow {
-        name: "secondary_series",
+        name: "ChartSeries::with_y_axis(YAxisSide::Right)",
         ty: "ReadSignal<Vec<ChartSeries>>",
         default: "vec![]",
         desc: "Optional right-hand Dual Y-Axis series scaled independently from primary series.",
     },
     PropRow {
-        name: "y_axis_scale / x_axis_scale",
+        name: "y_scale / x_scale",
         ty: "AxisScale",
         default: "AxisScale::Linear",
         desc: "Supports Linear, Logarithmic (base-10), and Time/Calendar axis scales with automatic tick formatting.",
     },
     PropRow {
-        name: "brush_enabled / on_brush_change",
+        name: "brush_enabled / on_brush",
         ty: "bool / Option<EventHandler<ChartBrushEvent>>",
         default: "false / None",
         desc: "Enables touch-safe horizontal drag-to-zoom subrange selection with double-click or chart.reset_zoom() reset.",
@@ -680,7 +680,7 @@ pub const WORLD_MAP_ROOT_PROPS: &[PropRow] = &[
         name: "country_values",
         ty: "ReadSignal<HashMap<String, f64>>",
         default: "HashMap::new()",
-        desc: "Choropleth data map keyed by ISO-A2/A3 country code for quantitative heatmap shading.",
+        desc: "Choropleth data map keyed by Natural Earth country name (with case-insensitive alias lookup).",
     },
     PropRow {
         name: "custom_metadata",
@@ -800,7 +800,7 @@ pub const WORLD_MAP_METHODS: &[PropRow] = &[
         name: "map.zoom_by(factor)",
         ty: "fn(&mut self, f64)",
         default: "—",
-        desc: "Multiplies camera zoom clamped safely to [0.6, 4.0].",
+        desc: "Multiplies camera zoom clamped safely to [0.6, 5.0].",
     },
     PropRow {
         name: "map.fly_to(camera) / map.fly_to_region(region)",

@@ -150,11 +150,15 @@ html[data-theme="light"] .dx-app-shell {
 }
 
 .btn:focus-visible,
-[data-chart-canvas]:focus-visible,
-[data-world-map-canvas]:focus-visible,
 [data-chart-legend-item]:focus-visible {
   outline: 2px solid var(--dx-accent-text);
   outline-offset: 2px;
+}
+
+[data-chart-canvas]:focus-visible,
+[data-world-map-canvas]:focus-visible {
+  outline: 2px solid var(--dx-accent-text);
+  outline-offset: -2px;
 }
 
 .btn[aria-pressed="true"],
@@ -173,6 +177,7 @@ html[data-theme="light"] .dx-app-shell {
 }
 
 /* Full-width span for odd trailing card (Sparkline) in 2-column chart grid */
+.grid-2 > [data-chart]:last-child:nth-child(odd),
 .grid-2 > .card:last-child:nth-child(odd) {
   grid-column: 1 / -1;
 }
@@ -245,6 +250,12 @@ html[data-theme="light"] .dx-app-shell {
   min-width: 0;
 }
 
+[data-world-map] {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 [data-chart-header] {
   display: flex;
   flex-wrap: wrap;
@@ -270,7 +281,7 @@ html[data-theme="light"] .dx-app-shell {
 [data-chart-legend] {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px 6px;
 }
 
 [data-chart-legend-item] {
@@ -466,7 +477,8 @@ html[data-theme="light"] .dx-app-shell {
   border-radius: 8px;
   padding: 6px 10px;
   font-size: 0.8125rem;
-  min-width: 280px;
+  width: min(320px, 100%);
+  min-width: 0;
 }
 
 .map-search-input::placeholder {
@@ -482,7 +494,7 @@ html[data-theme="light"] .dx-app-shell {
 .country-pills {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px 6px;
   margin-bottom: 10px;
 }
 
