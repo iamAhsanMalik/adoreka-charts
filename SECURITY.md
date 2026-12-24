@@ -5,7 +5,7 @@
 If you discover a security vulnerability in `adoreka-charts-core` or `adoreka-charts`, please do **not** open a public issue.
 
 Instead, report it privately via GitHub Security Advisories:
-- https://github.com/iamAhsanMalik/dioxus-charts/security/advisories/new
+- https://github.com/iamAhsanMalik/adoreka-charts/security/advisories/new
 
 Please include:
 1. A clear description of the issue and affected crate/version.

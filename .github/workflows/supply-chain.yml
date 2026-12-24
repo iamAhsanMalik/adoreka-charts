@@ -50,15 +50,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Check for baseline release tag
+      - name: Check for baseline published release tag
         id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          TAG=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+          TAG=$(gh release list --repo "${{ github.repository }}" --exclude-drafts --limit 1 --json tagName -q '.[0].tagName // empty' 2>/dev/null || true)
           echo "baseline=$TAG" >> "$GITHUB_OUTPUT"
           if [ -z "$TAG" ]; then
-            echo "No v* release tag found yet — skipping baseline SemVer comparison."
+            echo "No published GitHub Release found yet — skipping baseline SemVer comparison."
           else
-            echo "Checking SemVer compatibility against $TAG"
+            echo "Checking SemVer compatibility against published release $TAG"
           fi
       - name: Install Rust toolchain
         if: steps.tag.outputs.baseline != ''
