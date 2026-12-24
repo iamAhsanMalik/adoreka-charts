@@ -262,7 +262,7 @@ fn ssr_renders_dual_y_axis_and_brush_hooks() {
 
 #[cfg(feature = "world-map")]
 #[test]
-fn ssr_renders_world_map_v3_headless_parts() {
+fn ssr_renders_world_map_headless_parts() {
     let mut dom = VirtualDom::new(WorldMapHarness);
     dom.rebuild_in_place();
     let html = dioxus_ssr::render(&dom);

@@ -35,7 +35,7 @@ pub(crate) fn WorldMapA11yTable(scene: Rc<ProjectedWorldScene>, table_id: String
         table {
             id: "{table_id}",
             "data-world-map-a11y-table": "",
-            style: "position:absolute;left:0;top:0;display:block;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap;border:0;",
+            style: crate::SR_ONLY_STYLE,
             caption { "World map markets, routes, markers, and country metrics" }
             thead {
                 tr {
