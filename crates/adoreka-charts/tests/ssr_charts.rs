@@ -185,6 +185,7 @@ fn ssr_renders_all_15_chart_kinds_without_nan() {
         ChartKind::RadialBar,
         ChartKind::Sparkline,
         ChartKind::Candlestick,
+        ChartKind::Waterfall,
     ];
 
     for kind in kinds {
@@ -595,4 +596,40 @@ fn ssr_renders_world_map_markers_labels_weighted_animated_routes_and_log_legend(
     assert!(!html.contains("NaN"));
     assert!(!html.contains("Infinity"));
     assert!(!html.contains("inf\""));
+}
+
+#[test]
+fn ssr_candlestick_with_ohlc_style_volumes_and_sma_overlay_renders_legend_without_nan() {
+    #[component]
+    fn FinancialHarness() -> Element {
+        let candles = vec![
+            Candle::new("D1", 100.0, 108.0, 96.0, 105.0),
+            Candle::new("D2", 105.0, 112.0, 101.0, 109.0),
+            Candle::new("D3", 109.0, 115.0, 104.0, 107.0),
+            Candle::new("D4", 107.0, 118.0, 106.0, 116.0),
+        ];
+        let volumes = vec![1200.0, 1850.0, 1400.0, 2300.0];
+        let overlays = vec![candle_sma(&candles, 2)];
+        rsx! {
+            chart::Root {
+                kind: ChartKind::Candlestick,
+                candle_style: CandleStyle::OhlcBar,
+                candles,
+                candle_volumes: volumes,
+                series: overlays,
+                chart::Legend {}
+                chart::Canvas {}
+            }
+        }
+    }
+
+    let mut dom = VirtualDom::new(FinancialHarness);
+    dom.rebuild_in_place();
+    let html = dioxus_ssr::render(&dom);
+    assert!(html.contains("data-kind=\"candlestick\""));
+    assert!(
+        html.contains("SMA(2)"),
+        "overlay legend should render SMA(2)"
+    );
+    assert!(!html.contains("NaN"));
 }

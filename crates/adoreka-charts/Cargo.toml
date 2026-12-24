@@ -30,6 +30,8 @@ sparkline = ["cartesian"]
 pie = ["polar"]
 radar = ["polar"]
 radial = ["polar"]
+waterfall = ["cartesian"]
+ohlc = ["candlestick"]
 
 [dependencies]
 dioxus = { workspace = true, features = ["html", "hooks", "signals", "macro"] }
