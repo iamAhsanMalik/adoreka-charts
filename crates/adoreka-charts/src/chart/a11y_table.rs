@@ -2,15 +2,14 @@
 //! Uses one column per series, lazy `SceneIr::format_row_value`, and an explicit truncation
 //! notice when datasets exceed 64 rows.
 
-use std::rc::Rc;
-
-use adoreka_charts_core::SceneIr;
 use dioxus::prelude::*;
+
+use crate::chart::svg_layer::SceneProp;
 
 const MAX_A11Y_ROWS: usize = 64;
 
 #[component]
-pub(crate) fn ChartA11yTable(scene: Rc<SceneIr>, table_id: String, caption: String) -> Element {
+pub(crate) fn ChartA11yTable(scene: SceneProp, table_id: String, caption: String) -> Element {
     if scene.hit_buckets.is_empty() {
         return rsx! {};
     }

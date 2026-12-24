@@ -12,7 +12,7 @@ use dioxus::prelude::*;
 use crate::chart::a11y_table::ChartA11yTable;
 use crate::chart::context::{HoverState, use_chart};
 use crate::chart::overlay::ChartHoverOverlay;
-use crate::chart::svg_layer::SvgSceneLayer;
+use crate::chart::svg_layer::{SceneProp, SvgSceneLayer};
 use crate::viewbox::ViewBoxTransform;
 
 /// Headless chart surface supporting both pure SVG and HiDPI HTML5 Canvas2D (`wasm32`).
@@ -49,6 +49,7 @@ pub fn Canvas(
                 bool,
                 u32,
                 Option<(i32, i32)>,
+                u16,
             )>,
         ))
     });
@@ -111,11 +112,15 @@ pub fn Canvas(
                 let sc = Rc::clone(&ctx.scene.read());
                 let weak = Rc::downgrade(&sc);
                 let client_sz = crate::chart::canvas2d::canvas_client_size(&cid_eff);
-                let already = draw_key.borrow().as_ref().is_some_and(|(w, d, t, sz)| {
+                let dpr_q = web_sys::window()
+                    .map(|w| (w.device_pixel_ratio().clamp(1.0, 4.0) * 100.0).round() as u16)
+                    .unwrap_or(100);
+                let already = draw_key.borrow().as_ref().is_some_and(|(w, d, t, sz, dq)| {
                     std::rc::Weak::ptr_eq(w, &weak)
                         && *d == dim_marks
                         && *t == tick
                         && *sz == client_sz
+                        && *dq == dpr_q
                 });
                 if already {
                     return;
@@ -126,9 +131,10 @@ pub fn Canvas(
                     &sc,
                     dim_marks,
                     tick,
+                    client_sz,
                     &mut cache_mut,
                 ) {
-                    *draw_key.borrow_mut() = Some((weak, dim_marks, tick, client_sz));
+                    *draw_key.borrow_mut() = Some((weak, dim_marks, tick, client_sz, dpr_q));
                 }
             } else {
                 if let Some((obs, _cb)) = ro_holder.borrow_mut().take() {
@@ -282,7 +288,11 @@ pub fn Canvas(
             let clamped_vx = vx.clamp(sc.plot_box.x, sc.plot_box.x + sc.plot_box.w);
             if (clamped_vx - start_vx).abs() > 6.0 {
                 did_brush_drag.set(true);
-                ctx.brush_preview.set(Some((start_vx, clamped_vx)));
+                let changed = (*ctx.brush_preview.peek())
+                    .is_none_or(|(_, prev_x)| (clamped_vx - prev_x).abs() >= 1.0);
+                if changed {
+                    ctx.brush_preview.set(Some((start_vx, clamped_vx)));
+                }
             }
             return;
         }
@@ -292,9 +302,14 @@ pub fn Canvas(
             let same_bucket =
                 (*ctx.hover_bucket.peek()).is_some_and(|h| !h.is_synced && h.bucket_idx == idx);
             if same_bucket {
-                // Only update pointer coordinates — never re-render ChartHoverOverlay!
+                // Only update pointer coordinates when moved >= 1px — never re-render ChartHoverOverlay or TooltipAnalyticsBody!
                 if *ctx.tooltip_mode.peek() == TooltipMode::Cursor {
-                    ctx.hover_pointer.set(Some((client.x, client.y)));
+                    let moved = (*ctx.hover_pointer.peek()).is_none_or(|(px, py)| {
+                        (client.x - px).abs() >= 1.0 || (client.y - py).abs() >= 1.0
+                    });
+                    if moved {
+                        ctx.hover_pointer.set(Some((client.x, client.y)));
+                    }
                 }
                 return;
             }
@@ -456,12 +471,16 @@ pub fn Canvas(
                                 let dim = ctx.has_valid_selection();
                                 let tick = *theme_tick.peek();
                                 let client_sz = crate::chart::canvas2d::canvas_client_size(&mount_cid);
+                                let dpr_q = web_sys::window()
+                                    .map(|w| (w.device_pixel_ratio().clamp(1.0, 4.0) * 100.0).round() as u16)
+                                    .unwrap_or(100);
                                 let already = mount_draw_key.borrow().as_ref().is_some_and(
-                                    |(w, d, t, sz)| {
+                                    |(w, d, t, sz, dq)| {
                                         std::rc::Weak::ptr_eq(w, &weak)
                                             && *d == dim
                                             && *t == tick
                                             && *sz == client_sz
+                                            && *dq == dpr_q
                                     },
                                 );
                                 if !already {
@@ -471,10 +490,11 @@ pub fn Canvas(
                                         &sc,
                                         dim,
                                         tick,
+                                        client_sz,
                                         &mut cache_mut,
                                     ) {
                                         *mount_draw_key.borrow_mut() =
-                                            Some((weak, dim, tick, client_sz));
+                                            Some((weak, dim, tick, client_sz, dpr_q));
                                     }
                                 }
                             }
@@ -539,7 +559,7 @@ pub fn Canvas(
                     onkeydown: on_key_down,
 
                     SvgSceneLayer {
-                        scene: Rc::clone(&scene),
+                        scene: SceneProp(Rc::clone(&scene)),
                         sid,
                         has_selection,
                     }
@@ -551,7 +571,7 @@ pub fn Canvas(
             }
 
             ChartA11yTable {
-                scene,
+                scene: SceneProp(scene),
                 table_id,
                 caption: resolved_label,
             }
