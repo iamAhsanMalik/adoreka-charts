@@ -27,10 +27,12 @@ pub use meta::{
     infer_continent, iso2_to_flag, port_presets, resolve_country_info,
 };
 pub use projection::{
-    MapCamera, MapProjection, ProjectedPoint, append_projected_ring, project_point,
-    project_polyline_path, unproject_point,
+    MapCamera, MapProjection, MapRegion, ProjectedPoint, append_projected_ring, fit_bounds,
+    interpolate_camera, project_point, project_polyline_path, unproject_point,
 };
 pub use scene::{
-    PinnedCountryCallout, PlacedCallout, ProjectedCountry, ProjectedRoute, ProjectedWorldScene,
-    WorldMapConfig, build_world_map_scene, build_world_map_scene_with_config, layout_callouts,
+    ChoroplethScale, CountryLabelConfig, MapMarker, MarkerStatus, PinnedCountryCallout,
+    PlacedCallout, PlacedCountryLabel, ProjectedCountry, ProjectedMarker, ProjectedRoute,
+    ProjectedWorldScene, WorldMapConfig, build_world_map_scene, build_world_map_scene_full,
+    build_world_map_scene_with_config, layout_callouts,
 };
