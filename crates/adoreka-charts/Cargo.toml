@@ -1,6 +1,6 @@
 [package]
 name = "adoreka-charts"
-description = "Headless, accessible SVG & HTML5 Canvas2D charts and 3D WorldMap compound primitives for Dioxus 0.8."
+description = "Dioxus 0.8 headless charting library — 16 accessible SVG & HTML5 Canvas2D chart types, financial indicators, and 177-country 3D WorldMap."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -64,3 +64,4 @@ dioxus-ssr.workspace = true
 
 [package.metadata.docs.rs]
 all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

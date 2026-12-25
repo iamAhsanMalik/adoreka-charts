@@ -157,6 +157,16 @@ const FOOTER_COLUMNS: &[FooterColumn] = &[
                 page_id: None,
             },
             FooterLink {
+                label: "docs.rs (API Docs) ↗",
+                href: Some("https://docs.rs/adoreka-charts"),
+                page_id: None,
+            },
+            FooterLink {
+                label: "llms.txt (AI Index) ↗",
+                href: Some("https://iamahsanmalik.github.io/adoreka-charts/llms.txt"),
+                page_id: None,
+            },
+            FooterLink {
                 label: "dioxus-ui ↗",
                 href: Some("https://iamahsanmalik.github.io/dioxus-ui/"),
                 page_id: None,

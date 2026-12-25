@@ -14,8 +14,8 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/iamAhsanMalik/adoreka-charts"
 homepage = "https://iamahsanmalik.github.io/adoreka-charts"
 readme = "README.md"
-keywords = ["dioxus", "charts", "headless", "world-map", "svg"]
-categories = ["gui", "visualization", "wasm"]
+keywords = ["dioxus", "charts", "data-visualization", "world-map", "svg"]
+categories = ["gui", "visualization", "wasm", "web-programming", "graphics"]
 
 [workspace.dependencies]
 dioxus = { version = "=0.8.0-alpha.4", default-features = false }
