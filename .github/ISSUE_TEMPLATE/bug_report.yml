@@ -1,0 +1,39 @@
+name: Bug Report
+description: Report a bug in adoreka-charts-core, adoreka-charts, or the preview docs site.
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: crate
+    attributes:
+      label: Affected Crate / Area
+      options:
+        - adoreka-charts-core
+        - adoreka-charts (Dioxus adapter)
+        - WorldMap (Flat / 3D Globe)
+        - Preview / Docs / Data Studio
+        - Build / CI / Feature Flags
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Rust toolchain, target (`wasm32-unknown-unknown` / native), Dioxus version, and browser/OS.
+      placeholder: "rustc 1.98.1, wasm32-unknown-unknown, Dioxus 0.8.0-alpha.4, Chrome 134 on macOS"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal Reproduction
+      description: Smallest Rust snippet, dataset, or steps to reproduce.
+      render: rust
+    validations:
+      required: true

@@ -1,0 +1,26 @@
+name: Feature Request
+description: Propose a new chart capability, WorldMap enhancement, or headless primitive API.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: Describe the real-world visualization need this solves.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Headless API
+      description: Sketch how this fits `adoreka-charts-core` (framework-agnostic IR) and/or `adoreka-charts` (`chart::*` / `world_map::*`).
+      render: rust
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Any workarounds or alternative designs you evaluated.
+    validations:
+      required: false

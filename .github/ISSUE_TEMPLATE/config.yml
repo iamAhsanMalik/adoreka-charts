@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Live Docs & Interactive Showcase
+    url: https://iamahsanmalik.github.io/adoreka-charts/
+    about: Browse all 16 ChartKinds, 3D WorldMap, Data Studio, and API reference.
+  - name: Security Policy
+    url: https://github.com/iamAhsanMalik/adoreka-charts/blob/main/SECURITY.md
+    about: Report a security vulnerability privately.
