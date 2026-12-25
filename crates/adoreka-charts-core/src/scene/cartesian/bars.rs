@@ -137,7 +137,13 @@ pub(super) fn render_bars(
                     });
                 }
 
-                bucket.primary_value = Some(step.end);
+                bucket.primary_value = match step.kind {
+                    // Total/subtotal bars summarize prior deltas; mark NaN so `finalize_stats`
+                    // excludes them from sum/average/rank/share without double-counting, while
+                    // keeping the running balance in `bucket.rows[0].raw`.
+                    WaterfallStepKind::Total => Some(f64::NAN),
+                    WaterfallStepKind::Increase | WaterfallStepKind::Decrease => Some(step.delta),
+                };
                 match step.kind {
                     WaterfallStepKind::Total => {
                         bucket.rows.push(TooltipRow {

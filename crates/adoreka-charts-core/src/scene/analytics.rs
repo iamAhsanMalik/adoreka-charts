@@ -306,7 +306,7 @@ pub fn compute_tooltip_analytics(scene: &SceneIr, bucket: &HitBucket) -> Tooltip
     TooltipAnalytics {
         cur_total,
         rank,
-        count,
+        count: finite_count,
         prev_pct,
         vs_avg_pct,
         share_of_all,
