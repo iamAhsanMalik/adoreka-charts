@@ -93,7 +93,7 @@ jobs:
           if [ -n "$PR_NUMBER" ]; then
             gh pr comment "$PR_NUMBER" --body-file bundle-sizes.md || true
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: preview-web-dist
           path: dist-preview
@@ -146,7 +146,7 @@ jobs:
         env:
           PLAYWRIGHT_STATIC_DIR: ${{ github.workspace }}/dist-preview
         run: cd ./playwright && npx playwright test --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: playwright-report-${{ matrix.shardIndex }}
