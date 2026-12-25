@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 260" width="420" height="260" role="img" aria-label="Pie">
+  <defs>
+    <clipPath id="pie-clip">
+      <rect x="0" y="0" width="420" height="260" rx="12"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#pie-clip)">
+    <rect x="0.5" y="0.5" width="419" height="259" rx="12" fill="#0d1017" stroke="#1f2533" stroke-width="1"/>
+    <text x="16" y="27" fill="#f1f5f9" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="13" font-weight="600">Pie</text>
+    <rect x="298.4" y="12" width="105.6" height="20" rx="6" fill="#161b26" stroke="#283044" stroke-width="1"/>
+    <text x="351.2" y="25.5" fill="#94a3b8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" text-anchor="middle">ChartKind::Pie</text>
+    <svg x="14" y="44" width="392" height="204" viewBox="0 0 392 204" overflow="visible">
+      <path d="M196.00 102.00 L196.00 24.00 A78.00 78.00 0 0 1 249.39 158.86 Z" fill="#38bdf8" fill-opacity="1.00" stroke="#0d1017" stroke-width="2.00"/><path d="M196.00 102.00 L249.39 158.86 A78.00 78.00 0 0 1 132.90 147.85 Z" fill="#818cf8" fill-opacity="1.00" stroke="#0d1017" stroke-width="2.00"/><path d="M196.00 102.00 L132.90 147.85 A78.00 78.00 0 0 1 130.14 60.21 Z" fill="#34d399" fill-opacity="1.00" stroke="#0d1017" stroke-width="2.00"/><path d="M196.00 102.00 L130.14 60.21 A78.00 78.00 0 0 1 196.00 24.00 Z" fill="#f59e0b" fill-opacity="1.00" stroke="#0d1017" stroke-width="2.00"/>
+    </svg>
+  </g>
+</svg>

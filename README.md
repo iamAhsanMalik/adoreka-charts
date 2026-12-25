@@ -2,16 +2,18 @@
 
 # Adoreka Charts
 
-**Headless, accessible SVG + HTML5 Canvas2D charting primitives & a 177-country 3D Orthographic Globe / Flat `WorldMap` for Dioxus `0.8.0-alpha.4`**
+**Pure-Rust SVG & HTML5 Canvas2D charting engine and 177-country 3D Globe / Flat `WorldMap` for Dioxus `0.8`**
 
 [![Crates.io](https://img.shields.io/crates/v/adoreka-charts.svg)](https://crates.io/crates/adoreka-charts)
 [![Docs.rs](https://docs.rs/adoreka-charts/badge.svg)](https://docs.rs/adoreka-charts)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![Rust CI](https://github.com/iamAhsanMalik/adoreka-charts/actions/workflows/main.yml/badge.svg)](https://github.com/iamAhsanMalik/adoreka-charts/actions/workflows/main.yml)
 [![Playwright Tests](https://github.com/iamAhsanMalik/adoreka-charts/actions/workflows/playwright.yml/badge.svg)](https://github.com/iamAhsanMalik/adoreka-charts/actions/workflows/playwright.yml)
 [![Web Build](https://github.com/iamAhsanMalik/adoreka-charts/actions/workflows/web.yml/badge.svg)](https://github.com/iamAhsanMalik/adoreka-charts/actions/workflows/web.yml)
-[![Criterion Benchmarks](https://github.com/iamAhsanMalik/adoreka-charts/actions/workflows/benchmarks.yml/badge.svg)](https://github.com/iamAhsanMalik/adoreka-charts/actions/workflows/benchmarks.yml)
+[![Benchmarks](https://github.com/iamAhsanMalik/adoreka-charts/actions/workflows/benchmarks.yml/badge.svg)](https://github.com/iamAhsanMalik/adoreka-charts/actions/workflows/benchmarks.yml)
 
 [Live Showcase](https://iamahsanmalik.github.io/adoreka-charts/#overview) &nbsp;·&nbsp;
+[Chart Gallery](#chart-gallery) &nbsp;·&nbsp;
 [3D WorldMap](https://iamahsanmalik.github.io/adoreka-charts/#world-map) &nbsp;·&nbsp;
 [Scales & Export Lab](https://iamahsanmalik.github.io/adoreka-charts/#enterprise-lab) &nbsp;·&nbsp;
 [5M-Point Perf Lab](https://iamahsanmalik.github.io/adoreka-charts/#perf-lab) &nbsp;·&nbsp;
@@ -20,57 +22,86 @@
 <br />
 
 <a href="https://iamahsanmalik.github.io/adoreka-charts/#overview">
-  <img src="https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/showcase-preview.svg" alt="Adoreka Charts — StackedArea with live cursor tooltip and 3D Orthographic WorldMap with geodesic route arc" width="100%" />
+  <img src="https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/showcase-preview.svg" alt="Adoreka Charts — StackedArea with live tooltip and 3D Orthographic WorldMap with geodesic routes" width="100%" />
 </a>
 
 </div>
 
----
+## Highlights
 
-## Architecture & Features
+- **Pure-Rust `SceneIr` Core:** Zero `document::eval`, zero JS charting dependencies, and deterministic SVG output across Web, SSR, and native Rust.
+- **Adaptive SVG + Canvas2D:** Renders crisp SVG for small charts and automatically switches to HiDPI `web-sys` Canvas2D above `canvas_threshold` (default `1,500` buckets) on `wasm32`.
+- **16 Chart Kinds + Financial Primitives:** Area, Line, Scatter, Sparkline, Bar, Stacked/Horizontal/Diverging Bar, Waterfall bridge, Pie, Donut, RadialBar, Radar, and Candlestick / OHLC Bar with lower volume pane and pure-Rust indicators (`sma`, `ema`, `bollinger_bands`, `heikin_ashi`).
+- **177-Country `WorldMap`:** Natural Earth 1:110m geometry with 3D Orthographic Globe and 2D Flat projections, exact horizon clipping, SLERP geodesic routes, proportional markers, choropleth legends, and built-in themes.
+- **Scales, Brush Zoom & Export:** Category, Linear, Log, and Time scales, dual Y-axes, reference lines/bands, LTTB downsampling, columnar streaming buffers, and SVG / PNG / RFC-4180 CSV export.
 
-- **Zero `document::eval` & Portable SVG Core:** Pure-Rust `SceneIr` (`adoreka-charts-core`) rendered via universal SVG (Web/WASM and SSR runtime-tested in CI; Desktop, Mobile, and Blitz share the pure SVG layer without dedicated runtime CI yet) or HiDPI `web-sys` HTML5 Canvas2D on `wasm32` (`RendererMode::Auto` switches automatically at `canvas_threshold`, default `1,500` buckets) with automatic dark/light theme & DPR reactivity and CSS `var(--*)`, `oklch()`, and `color-mix()` support.
-- **15 `ChartKind`s & Scales:** Dual Y-axes (`secondary_series`), `Scale` (`Category`, `Linear`, `Log`, `Time`), `ScaleDomain`, touch-safe brush zoom (`brush_enabled`), custom `ValueFormatter` callbacks, `ReferenceLine` / `ReferenceBand` overlays, label-based joining (`join_by_label`), and pure-Rust PNG / SVG / RFC-4180 CSV export.
-- **177-Country `WorldMap`:** Natural Earth 1:110m geometry with static ISO-2/3 codes, Unicode flags, capitals, currencies, dial codes, UTC offsets, areas, and extensible `custom_metadata`; exact `rz = 0` 3D orthographic horizon clipping; great-circle SLERP routes; proportional markers; progressive country labels; ocean-click `unproject_point`; `prefers-reduced-motion` guard; and built-in themes (`AppleDark`, `AppleLight`, `Political`, `Atlas`, `Monochrome`) that sync with your app's dark/light mode.
-- **Direct Columnar & Streaming Pipeline:** Pass `NumericSeries` (`chart::Root { numeric_series }`), `CategoricalSeries` (`chart::Root { categorical_series }`), or borrowed `NumericSeriesRef` / `CategoricalSeriesRef` (`build_chart_scene_data`) to avoid allocating per-point label `String`s on large datasets. Use `with_capacity`, `push_y`/`push_xy`, and `retain_latest` for rolling live telemetry.
-- **CSV Export Hardening:** `SceneIr::to_csv_string()` escapes per RFC-4180 and neutralizes spreadsheet formula injection (OWASP CWE-1236) by prefixing `'` on string cells beginning with `=`, `@`, `\t`, `\r`, or non-numeric `+`/`-` (including after leading whitespace).
-- **Benchmarks:** See [`docs/performance/BENCHMARK_RESULTS.md`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/docs/performance/BENCHMARK_RESULTS.md) for Criterion (`1K`–`5M` points) and `dx bundle --web --release` measurements.
+## Chart Gallery
 
-## Interactive Chart Catalog (All 15 `ChartKind`s)
+Every preview below is generated directly by `adoreka-charts-core`. Click any chart to open its live interactive demo.
 
-Click any category to open the live interactive demo with code, props, and keyboard/touch inspection:
+### Area, Line & Scatter
 
-| Category | Chart Kinds | Live Interactive Demo |
+| | | |
 |---|---|---|
-| **Area & Trend** | `Area`, `StackedArea`, `StackedAreaExpanded` | [Explore Area Charts →](https://iamahsanmalik.github.io/adoreka-charts/#charts-area) |
-| **Bars & Ranking** | `Bar`, `StackedBar`, `HorizontalBar`, `DivergingBar` | [Explore Bar Charts →](https://iamahsanmalik.github.io/adoreka-charts/#charts-bar) |
-| **Radial & Polar** | `Pie`, `Donut`, `Radar`, `RadialBar` | [Explore Radial Charts →](https://iamahsanmalik.github.io/adoreka-charts/#charts-radial) |
-| **Line, Scatter & KPI** | `Line`, `Scatter`, `Sparkline` | [Explore Line & Scatter →](https://iamahsanmalik.github.io/adoreka-charts/#charts-line) |
-| **Financial & OHLC** | `Candlestick` | [Explore Candlestick →](https://iamahsanmalik.github.io/adoreka-charts/#charts-financial) |
-| **Geospatial (177 Countries)** | `MapProjection::Globe` (3D) & `MapProjection::Flat` (2D) | [Explore WorldMap →](https://iamahsanmalik.github.io/adoreka-charts/#world-map) |
-| **Scales, Export & Stress Labs** | Dual Y-Axis, Log/Time Scales, Brush Zoom, PNG/CSV Export, 5M-pt LTTB | [Scales Lab](https://iamahsanmalik.github.io/adoreka-charts/#enterprise-lab) · [Perf Lab](https://iamahsanmalik.github.io/adoreka-charts/#perf-lab) |
+| [![Area](https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/charts/area.svg)](https://iamahsanmalik.github.io/adoreka-charts/#charts-area) | [![Stacked Area](https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/charts/stacked-area.svg)](https://iamahsanmalik.github.io/adoreka-charts/#charts-area) | [![100% Stacked Area](https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/charts/stacked-area-expanded.svg)](https://iamahsanmalik.github.io/adoreka-charts/#charts-area) |
+| [![Line](https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/charts/line.svg)](https://iamahsanmalik.github.io/adoreka-charts/#charts-line) | [![Scatter](https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/charts/scatter.svg)](https://iamahsanmalik.github.io/adoreka-charts/#charts-line) | [![Sparkline](https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/charts/sparkline.svg)](https://iamahsanmalik.github.io/adoreka-charts/#charts-line) |
+
+### Bars
+
+| | |
+|---|---|
+| [![Bar](https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/charts/bar.svg)](https://iamahsanmalik.github.io/adoreka-charts/#charts-bar) | [![Stacked Bar](https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/charts/stacked-bar.svg)](https://iamahsanmalik.github.io/adoreka-charts/#charts-bar) |
+| [![Horizontal Bar](https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/charts/horizontal-bar.svg)](https://iamahsanmalik.github.io/adoreka-charts/#charts-bar) | [![Diverging Bar](https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/charts/diverging-bar.svg)](https://iamahsanmalik.github.io/adoreka-charts/#charts-bar) |
+
+### Radial & Polar
+
+| | |
+|---|---|
+| [![Pie](https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/charts/pie.svg)](https://iamahsanmalik.github.io/adoreka-charts/#charts-radial) | [![Donut](https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/charts/donut.svg)](https://iamahsanmalik.github.io/adoreka-charts/#charts-radial) |
+| [![Radial Bar](https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/charts/radial-bar.svg)](https://iamahsanmalik.github.io/adoreka-charts/#charts-radial) | [![Radar](https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/charts/radar.svg)](https://iamahsanmalik.github.io/adoreka-charts/#charts-financial) |
+
+### Financial & Bridge
+
+| | | |
+|---|---|---|
+| [![Waterfall Bridge](https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/charts/waterfall.svg)](https://iamahsanmalik.github.io/adoreka-charts/#charts-bar) | [![Candlestick + Volume & SMA](https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/charts/candlestick.svg)](https://iamahsanmalik.github.io/adoreka-charts/#charts-financial) | [![OHLC Bar + Volume & EMA](https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/charts/ohlc-bar.svg)](https://iamahsanmalik.github.io/adoreka-charts/#charts-financial) |
+
+### Geospatial `WorldMap` (177 Countries)
+
+| | |
+|---|---|
+| [![WorldMap 3D Globe](https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/charts/world-map-globe.svg)](https://iamahsanmalik.github.io/adoreka-charts/#world-map) | [![WorldMap 2D Flat](https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/charts/world-map-flat.svg)](https://iamahsanmalik.github.io/adoreka-charts/#world-map) |
 
 ## Installation
 
-Add `adoreka-charts` (or the pure-Rust `adoreka-charts-core` engine) to your `Cargo.toml`:
+Add `adoreka-charts` to your `Cargo.toml`:
 
 ```toml
 [dependencies]
 dioxus = { version = "=0.8.0-alpha.4", features = ["web"] }
 adoreka-charts = { version = "0.1.0", features = ["full"] }
-# Or use the zero-UI pure-Rust engine directly:
+
+# Or use the framework-agnostic pure-Rust engine directly:
 # adoreka-charts-core = { version = "0.1.0", features = ["full"] }
 ```
 
-This repository's root [`Cargo.toml`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/Cargo.toml) pins unreleased Dioxus 0.8 git revisions via `[patch.crates-io]`; external consumers should wait for Dioxus 0.8 stable or mirror that `[patch.crates-io]` block.
+> **Dioxus 0.8 Alpha Notice:** This workspace currently targets `dioxus = "=0.8.0-alpha.4"` (see the `[patch.crates-io]` block in the root [`Cargo.toml`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/Cargo.toml)) and will move to Dioxus `0.8` stable once released.
 
-> **Dioxus 0.8 Pre-Release Notice:** `adoreka-charts` currently targets `dioxus = "=0.8.0-alpha.4"` (prerelease) and will track Dioxus `0.8` stable as soon as it ships.
->
-> **Relationship to `dioxus-ui`:** `dioxus-ui` provides general-purpose UI primitives, while `adoreka-charts` (`adoreka-charts-core` + `adoreka-charts`) is a dedicated, framework-independent visualization engine for large datasets, advanced scales, SVG/PNG/CSV export, and 177-country geospatial `WorldMap` dashboards.
+### Feature Flags
+
+| Feature | Default | Included |
+|---|---|---|
+| `cartesian` | Yes | Area, Line, Scatter, Sparkline, Bar, Stacked/Horizontal/Diverging Bar, Waterfall |
+| `polar` | Yes | Pie, Donut, RadialBar, Radar |
+| `candlestick` | Yes | Candlestick, `CandleStyle::OhlcBar`, volume pane, `sma`/`ema`/`bollinger_bands`/`heikin_ashi` |
+| `canvas` | Yes (`adoreka-charts`) | HiDPI `web-sys` HTML5 Canvas2D backend on `wasm32` |
+| `world-map` | No (`full`) | 177-country Natural Earth 3D Globe & Flat `WorldMap` engine |
+| `serde` | No (`full`) | `Serialize` / `Deserialize` derives for data & scene types |
+| `full` | No | Enables all chart families, `canvas`, `world-map`, and `serde` |
 
 ## Quick Start
 
-### Headless Chart (`chart::*`)
+### Basic Chart
 
 ```rust
 use dioxus::prelude::*;
@@ -90,9 +121,9 @@ fn RevenueChart() -> Element {
     rsx! {
         chart::Root {
             kind: ChartKind::Area,
-            renderer: RendererMode::Auto, // SVG below 1,500 pts, HiDPI Canvas2D above on wasm32
+            renderer: RendererMode::Auto,
             series,
-            y_formatter: Some(ValueFormatter::new(|v| format!("${v:.0}"))),
+            y_formatter: Some(ValueFormatter::new(|v| format!("${v:.0}k"))),
             reference_lines: vec![ReferenceLine::new(200.0).with_label("Target")],
             chart::Header {
                 chart::Title { "Monthly Recurring Revenue" }
@@ -105,7 +136,41 @@ fn RevenueChart() -> Element {
 }
 ```
 
-### Headless WorldMap (`world_map::*`)
+### Financial: Waterfall & Candlestick
+
+```rust
+use dioxus::prelude::*;
+use adoreka_charts::prelude::*;
+
+#[component]
+fn ProfitBridge() -> Element {
+    let series = vec![ChartSeries::new(
+        "P&L",
+        vec![
+            DataPoint::new("Revenue", 100_000.0),
+            DataPoint::new("Discounts", -5_000.0),
+            DataPoint::new("OpEx", -20_000.0),
+            DataPoint::new("Tax", -10_000.0),
+            DataPoint::new("Net", 0.0),
+        ],
+    )];
+
+    rsx! {
+        chart::Root {
+            kind: ChartKind::Waterfall,
+            series,
+            waterfall_totals: vec![4], // Index 4 renders as cumulative Total bar
+            y_formatter: Some(ValueFormatter::new(|v| format!("${v:.0}"))),
+            chart::Canvas {}
+            chart::Tooltip {}
+        }
+    }
+}
+```
+
+For OHLC markets, pass `candles: Vec<Candle>`, optional `candle_volumes: Vec<f64>` for a synchronized lower volume pane, `candle_style: CandleStyle::OhlcBar` (or `Candlestick`), and indicator overlays via `candle_sma(&candles, 14)`, `candle_ema(&candles, 20)`, `candle_bollinger_bands(&candles, 20, 2.0)`, or `heikin_ashi(&candles)`.
+
+### 3D Globe & Flat `WorldMap`
 
 ```rust
 use dioxus::prelude::*;
@@ -116,7 +181,6 @@ fn GlobalMap() -> Element {
     rsx! {
         world_map::Root {
             initial_projection: MapProjection::Globe,
-            // Auto-syncs AppleDark / AppleLight with <html data-theme>
             world_map::Controls {}
             world_map::Canvas {}
             world_map::CountryCard { placement: InspectorPlacement::TopRight }
@@ -129,21 +193,36 @@ fn GlobalMap() -> Element {
 
 ## Workspace Crates
 
-| Crate | Responsibility |
+| Crate | Purpose |
 |---|---|
-| `crates/adoreka-charts-core` | Pure-Rust data models, `Scale` (`Category`/`Linear`/`Log`/`Time`), `ReferenceLine`/`ReferenceBand`, `ValueFormatter`, SVG/CSV export, LTTB downsampling, Fritsch–Butland splines, `SceneIr` + `SceneStats`, and 177-country `world_map` engine. |
-| `crates/adoreka-charts` | Headless Dioxus 0.8 compound components (`chart::*`, `world_map::*`), SVG + `web-sys` Canvas2D renderer, `SyncGroup`, ARIA live regions, and `data-*` styling hooks. |
-| `preview` | Interactive documentation site and live browser **Performance Laboratory** (up to 5M points, SVG vs Canvas2D toggle, JSON/CSV export). |
+| [`adoreka-charts-core`](https://github.com/iamAhsanMalik/adoreka-charts/tree/main/crates/adoreka-charts-core) | Pure-Rust `SceneIr`, scales, LTTB downsampling, monotone splines, financial math, SVG/CSV export, and 177-country `world_map` engine. |
+| [`adoreka-charts`](https://github.com/iamAhsanMalik/adoreka-charts/tree/main/crates/adoreka-charts) | Headless Dioxus `0.8` compound components (`chart::*`, `world_map::*`), SVG + Canvas2D renderers, `SyncGroup`, and ARIA live regions. |
+| [`preview`](https://github.com/iamAhsanMalik/adoreka-charts/tree/main/preview) | Live documentation site, interactive chart playground, and 5M-point browser performance lab. |
 
-## Release Note (Alpha) & MSRV
+## Benchmarks
 
-- **MSRV:** Rust `1.96.1` (required by `dioxus = "=0.8.0-alpha.4"`; Edition 2024, verified in CI).
-- This workspace currently targets `dioxus = "=0.8.0-alpha.4"` until Dioxus 0.8 publishes a stable crates.io release.
-- See [`CHANGELOG.md`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/CHANGELOG.md) for release history, [`CONTRIBUTING.md`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/CONTRIBUTING.md) for development setup, and [`SECURITY.md`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/SECURITY.md) for vulnerability reporting.
+- Criterion benchmarks (`1K`–`5M` points) and release WASM bundle sizes live in [`docs/performance/BENCHMARK_RESULTS.md`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/docs/performance/BENCHMARK_RESULTS.md).
+- Native x86_64 Criterion numbers represent engine upper bounds; browser WASM execution is slower, so use `NumericSeries` / `CategoricalSeries` columnar buffers and `RendererMode::Auto` for large datasets.
 
-## Limitations
+## Compatibility & Notes
 
-- **Native vs. WASM benchmarks:** Published Criterion figures in [`docs/performance/BENCHMARK_RESULTS.md`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/docs/performance/BENCHMARK_RESULTS.md) are measured on native x86_64 and exclude input `Vec<DataPoint>` construction. Browser WASM timings are typically slower; treat native numbers as engine upper bounds.
-- **Invalid numeric inputs:** Non-finite (`NaN`, `±Inf`) values are sanitized at scene construction time (omitted or clamped depending on chart kind) rather than panicking. See the `# Invalid-input contract` section in `adoreka-charts-core` crate docs for details.
-- **Pre-1.0 API & coarse feature flags:** Extensible public enums and config structs (`SceneConfig`, `WorldMapConfig`, `SceneWarning`, `JoinDuplicatePolicy`) are marked `#[non_exhaustive]` ahead of `0.1.0`. Use `SceneConfig::new(kind).with_*()` and `WorldMapConfig::default().with_*()` builders. Inspect `SceneIr::warnings` to detect `XScaleFallback` or `DuplicateJoinedLabel` diagnostics, and choose duplicate label resolution via `JoinDuplicatePolicy::{Last, First, Sum, Mean}`. Chart builders and backends are cfg-gated behind Cargo features (`canvas`, `cartesian`, `polar`, `candlestick`, `world-map`, `serde`, plus aliases like `bar`/`line`/`pie`). Pure SVG rendering has no browser-specific dependencies (Web/WASM and SSR are runtime-tested in CI; Desktop, Mobile, and Blitz are not yet runtime-tested in CI).
-- **Dioxus alpha pin:** Requires `dioxus = "=0.8.0-alpha.4"` and MSRV Rust `1.96.1`.
+- **MSRV:** Rust `1.96.1` (Edition `2024`, verified in CI).
+- **Non-finite values:** `NaN` and `±Inf` never panic — line/area paths split on `NaN` gaps, bar/polar builders sanitize to `0.0`, and columnar constructors return `Result<_, ColumnarError>`.
+- **CSV hardening:** `SceneIr::to_csv_string()` follows RFC-4180 and neutralizes spreadsheet formula injection (OWASP CWE-1236).
+- **Pre-1.0 stability:** Public config structs and extensible enums (`SceneConfig`, `WorldMapConfig`, `SceneWarning`, `JoinDuplicatePolicy`) are `#[non_exhaustive]`; use their `.with_*()` builders.
+- **Platform CI:** Web/WASM and SSR are tested in CI; Desktop, Mobile, and Blitz share the pure SVG layer.
+
+## Contributing & Security
+
+- Release history: [`CHANGELOG.md`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/CHANGELOG.md)
+- Local setup & guidelines: [`CONTRIBUTING.md`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/CONTRIBUTING.md)
+- Vulnerability reporting: [`SECURITY.md`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/SECURITY.md)
+
+## License
+
+Dual-licensed under either of:
+
+- **MIT License** ([`LICENSE-MIT`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/LICENSE-MIT))
+- **Apache License, Version 2.0** ([`LICENSE-APACHE`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/LICENSE-APACHE))
+
+at your option.

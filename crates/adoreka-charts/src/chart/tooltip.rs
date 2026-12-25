@@ -34,7 +34,7 @@ fn TooltipAnalyticsBody(
         if !hide_label {
             div { "data-tooltip-header": "",
                 span { "data-tooltip-label": "", "{bucket.label}" }
-                if meta.count > 2 {
+                if meta.count > 2 && meta.cur_total.is_finite() {
                     span {
                         "data-tooltip-rank": if meta.rank == 1 { "peak" } else { "normal" },
                         if meta.rank == 1 { "Peak #1" } else { "#{meta.rank}/{meta.count}" }
@@ -67,7 +67,7 @@ fn TooltipAnalyticsBody(
             }
         }
 
-        if show_total && bucket.rows.len() > 1 {
+        if show_total && bucket.rows.len() > 1 && meta.cur_total.is_finite() {
             div { "data-tooltip-footer": "",
                 span { "{total_label}" }
                 strong { "{scene.format_value(meta.cur_total)}" }
