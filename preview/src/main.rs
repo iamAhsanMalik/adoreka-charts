@@ -2,6 +2,8 @@
 //! powered directly by the shared `dx-docs-kit` crate.
 
 mod chart_demos;
+mod chart_snippets;
+mod data_studio;
 mod docs_data;
 mod docs_views;
 mod enterprise_lab;
@@ -15,6 +17,7 @@ use dx_docs_kit::prelude::{
     Announcement, DocsFooter, DocsShell, FooterColumn, FooterLink, RailPromo, ShellMode, TopNavItem,
 };
 
+use crate::data_studio::{DATA_STUDIO_TOC, DataStudioView};
 use crate::docs_data::{NAV_GROUPS, NAV_ITEMS, SNAPSHOT_STATS, toc_for};
 use crate::docs_views::{
     AccessibilityView, ApiChartView, ApiSyncView, ApiWorldMapView, ChartCategoryView,
@@ -124,6 +127,11 @@ const FOOTER_COLUMNS: &[FooterColumn] = &[
                 page_id: Some("enterprise-lab"),
             },
             FooterLink {
+                label: "Data Studio (CSV / JSON)",
+                href: None,
+                page_id: Some("data-studio"),
+            },
+            FooterLink {
                 label: "5M-Point Performance Lab",
                 href: None,
                 page_id: Some("perf-lab"),
@@ -175,6 +183,7 @@ fn resolve_page_id(raw: &str) -> Option<&'static str> {
         "charts-line" => Some("charts-line"),
         "charts-financial" => Some("charts-financial"),
         "world-map" => Some("world-map"),
+        "data-studio" => Some("data-studio"),
         "enterprise-lab" => Some("enterprise-lab"),
         "perf-lab" => Some("perf-lab"),
         "api-chart" => Some("api-chart"),
@@ -241,6 +250,7 @@ fn page_title_for(page: &str) -> &'static str {
         "charts-line" => "Line, Scatter & Sparkline — Adoreka Charts",
         "charts-financial" => "Radar & Candlestick — Adoreka Charts",
         "world-map" => "3D WorldMap — Adoreka Charts",
+        "data-studio" => "Data Studio (CSV / TSV / JSON) — Adoreka Charts",
         "enterprise-lab" => "Scales, Brush Zoom & Export Lab — Adoreka Charts",
         "perf-lab" => "5M-Point Performance Lab — Adoreka Charts",
         "api-chart" => "chart::* API Reference — Adoreka Charts",
@@ -311,6 +321,7 @@ fn App() -> Element {
     };
     let toc = match page_id {
         "home" => &[],
+        "data-studio" => DATA_STUDIO_TOC,
         "perf-lab" => PERF_LAB_TOC,
         "enterprise-lab" => ENTERPRISE_LAB_TOC,
         _ => toc_for(page_id),
@@ -339,6 +350,14 @@ fn App() -> Element {
             toc_items: toc,
             snapshot_stats: SNAPSHOT_STATS,
             header_extra: Some(rsx! {
+                button {
+                    r#type: "button",
+                    class: "kit-pill-btn",
+                    "data-testid": "open-data-studio",
+                    "aria-pressed": if page_id == "data-studio" { "true" } else { "false" },
+                    onclick: move |_| active_id.set("data-studio"),
+                    "Data Studio"
+                }
                 button {
                     r#type: "button",
                     class: "kit-pill-btn",
@@ -380,6 +399,7 @@ fn App() -> Element {
                         on_navigate: move |id| active_id.set(id),
                     }
                 },
+                "data-studio" => rsx! { DataStudioView {} },
                 "enterprise-lab" => rsx! { EnterpriseLabView {} },
                 "perf-lab" => rsx! { PerfLabView {} },
                 "installation" => rsx! { InstallationView {} },

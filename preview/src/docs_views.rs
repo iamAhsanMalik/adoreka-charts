@@ -6,6 +6,7 @@ use dioxus::prelude::*;
 use dx_docs_kit::prelude::{CodeBlock, PartRow, PartsTable, PreviewWindow, PropsTable};
 
 use crate::chart_demos::FlagshipChartDemo;
+use crate::chart_snippets::code_for_chart_kind;
 use crate::docs_data::*;
 use crate::showcase::default_pinned_countries;
 use crate::world_map_demos::{
@@ -217,36 +218,31 @@ pub fn ChartCategoryView(
 ) -> Element {
     let mut reset_tick = use_signal(|| 0u32);
 
-    let (title, lead, kind, code) = match page_id {
+    let (title, lead, kind) = match page_id {
         "charts-area" => (
             "Area & Stacked Area",
             "Monotone or linear cumulative trends with automatic peak callouts, NaN gap splitting, and 100% expanded channel mix.",
             ChartKind::StackedArea,
-            CODE_QUICKSTART,
         ),
         "charts-bar" => (
             "Bar, Stacked, Diverging & Waterfall",
             "Vertical, horizontal, stacked, zero-baseline diverging, and cumulative P&L waterfall bridge charts with dashed connectors and subtotal/total anchors.",
             ChartKind::DivergingBar,
-            CODE_BAR,
         ),
         "charts-radial" => (
             "Pie, Donut & RadialBar",
             "Proportional slices and semi-circle KPI gauges with point-level chart::Legend toggles.",
             ChartKind::Donut,
-            CODE_RADIAL,
         ),
         "charts-line" => (
             "Line, Scatter & Sparkline",
             "Multi-series trend lines with NaN gap splitting, category-indexed scatter plots, and compact KPI sparklines.",
             ChartKind::Line,
-            CODE_SYNCGROUP,
         ),
         _ => (
             "Radar & Candlestick",
             "Multi-axis polar radar webs and financial Candlestick / OHLC Bar charts with synchronized volume pane, Heikin-Ashi, and SMA/EMA/Bollinger indicator overlays.",
             ChartKind::Candlestick,
-            CODE_FINANCIAL,
         ),
     };
 
@@ -300,7 +296,7 @@ pub fn ChartCategoryView(
                 }
                 PreviewWindow {
                     title: title,
-                    code: code,
+                    code: code_for_chart_kind(active_kind),
                     on_reset: Some(EventHandler::new(move |_| {
                         selected_kind.set(kind);
                         let next = *reset_tick.read() + 1;
