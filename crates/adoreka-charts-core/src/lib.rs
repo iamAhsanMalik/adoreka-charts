@@ -1,5 +1,12 @@
-//! Pure-Rust geometry, SVG Scene IR, LTTB downsampling, curve synthesis with NaN gap
-//! splitting, O(log N) binary-search hit-testing, and 3D geospatial math for `adoreka-charts`.
+//! **Adoreka Charts Core** — framework-agnostic, pure-Rust charting engine powering
+//! [`adoreka-charts`](https://crates.io/crates/adoreka-charts) for **Dioxus 0.8**, WebAssembly,
+//! SSR, and native Rust backends.
+//!
+//! Provides deterministic SVG [`SceneIr`] compilation for 16 chart kinds, Category/Linear/Log/Time
+//! scales, multi-series LTTB downsampling, Fritsch–Butland monotone splines with `NaN` gap
+//! splitting, financial indicators (`sma`, `ema`, `bollinger_bands`, `heikin_ashi`), `O(log N)`
+//! binary-search hit-testing, standalone SVG & RFC-4180 CSV export, and a 177-country 3D
+//! Orthographic Globe & 2D Flat `WorldMap` engine (`world-map` feature).
 //!
 //! Zero Dioxus / DOM dependencies — pure-Rust core tested on Native, WASM, and SSR.
 //!

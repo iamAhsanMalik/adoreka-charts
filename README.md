@@ -1,11 +1,13 @@
 <div align="center">
 
-# Adoreka Charts
+# Adoreka Charts — Headless Charting Library for Dioxus
 
-**Pure-Rust SVG & HTML5 Canvas2D charting engine and 177-country 3D Globe / Flat `WorldMap` for Dioxus `0.8`**
+**Pure-Rust SVG & HTML5 Canvas2D charts, financial indicators, and a 177-country 3D Globe / Flat `WorldMap` built natively for Dioxus `0.8`**
 
 [![Crates.io](https://img.shields.io/crates/v/adoreka-charts.svg)](https://crates.io/crates/adoreka-charts)
+[![Crates.io Downloads](https://img.shields.io/crates/d/adoreka-charts.svg)](https://crates.io/crates/adoreka-charts)
 [![Docs.rs](https://docs.rs/adoreka-charts/badge.svg)](https://docs.rs/adoreka-charts)
+[![MSRV](https://img.shields.io/badge/rustc-1.96.1+-orange.svg)](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/Cargo.toml)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![Rust CI](https://github.com/iamAhsanMalik/adoreka-charts/actions/workflows/main.yml/badge.svg)](https://github.com/iamAhsanMalik/adoreka-charts/actions/workflows/main.yml)
 [![Playwright Tests](https://github.com/iamAhsanMalik/adoreka-charts/actions/workflows/playwright.yml/badge.svg)](https://github.com/iamAhsanMalik/adoreka-charts/actions/workflows/playwright.yml)
@@ -17,27 +19,34 @@
 [3D WorldMap](https://iamahsanmalik.github.io/adoreka-charts/#world-map) &nbsp;·&nbsp;
 [Scales & Export Lab](https://iamahsanmalik.github.io/adoreka-charts/#enterprise-lab) &nbsp;·&nbsp;
 [5M-Point Perf Lab](https://iamahsanmalik.github.io/adoreka-charts/#perf-lab) &nbsp;·&nbsp;
-[API Reference](https://iamahsanmalik.github.io/adoreka-charts/#api-chart)
+[API Reference](https://docs.rs/adoreka-charts) &nbsp;·&nbsp;
+[llms.txt](https://iamahsanmalik.github.io/adoreka-charts/llms.txt)
 
 <br />
 
 <a href="https://iamahsanmalik.github.io/adoreka-charts/#overview">
-  <img src="https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/showcase-preview.svg" alt="Adoreka Charts — StackedArea with live tooltip and 3D Orthographic WorldMap with geodesic routes" width="100%" />
+  <img src="https://raw.githubusercontent.com/iamAhsanMalik/adoreka-charts/main/assets/readme/showcase-preview.svg" alt="Adoreka Charts for Dioxus — StackedArea with live tooltip and 3D Orthographic WorldMap with geodesic routes" width="100%" />
 </a>
 
 </div>
 
-## Highlights
+## Why Adoreka Charts for Dioxus?
 
-- **Pure-Rust `SceneIr` Core:** Zero `document::eval`, zero JS charting dependencies, and deterministic SVG output across Web, SSR, and native Rust.
-- **Adaptive SVG + Canvas2D:** Renders crisp SVG for small charts and automatically switches to HiDPI `web-sys` Canvas2D above `canvas_threshold` (default `1,500` buckets) on `wasm32`.
-- **16 Chart Kinds + Financial Primitives:** Area, Line, Scatter, Sparkline, Bar, Stacked/Horizontal/Diverging Bar, Waterfall bridge, Pie, Donut, RadialBar, Radar, and Candlestick / OHLC Bar with lower volume pane and pure-Rust indicators (`sma`, `ema`, `bollinger_bands`, `heikin_ashi`).
-- **177-Country `WorldMap`:** Natural Earth 1:110m geometry with 3D Orthographic Globe and 2D Flat projections, exact horizon clipping, SLERP geodesic routes, proportional markers, choropleth legends, and built-in themes.
-- **Scales, Brush Zoom & Export:** Category, Linear, Log, and Time scales, dual Y-axes, reference lines/bands, LTTB downsampling, columnar streaming buffers, and SVG / PNG / RFC-4180 CSV export.
+**Adoreka Charts** (`adoreka-charts` + `adoreka-charts-core`) is a production-grade, headless data visualization library designed specifically for **Dioxus 0.8** applications (Web/WASM, SSR, Desktop, Mobile, and Blitz) with zero JavaScript runtime wrappers.
+
+| Capability | What You Get in Dioxus |
+|---|---|
+| **Zero JS & Zero `document::eval`** | 100% pure-Rust `SceneIr` geometry and Dioxus compound components (`chart::Root`, `chart::Canvas`, `chart::Tooltip`, `world_map::Root`). No Chart.js, ECharts, or D3 bridges. |
+| **Adaptive SVG + HiDPI Canvas2D** | Crisp vector SVG for small/medium charts with automatic `web-sys` Canvas2D handoff above `canvas_threshold` (default `1,500` buckets) and multi-series LTTB downsampling up to **5M+ points**. |
+| **16 Chart Kinds + Finance** | Area, Stacked/100% Area, Line, Scatter, Sparkline, Bar, Stacked/Horizontal/Diverging Bar, Waterfall bridge, Pie, Donut, RadialBar, Radar, and Candlestick / OHLC Bar with lower volume pane & `sma`, `ema`, `bollinger_bands`, `heikin_ashi`. |
+| **177-Country 3D `WorldMap`** | Bundled Natural Earth 1:110m geometry, 3D Orthographic Globe & 2D Flat Equirectangular projections, exact horizon clipping, SLERP geodesic routes, proportional markers, choropleth scales, and region `fly_to`. |
+| **Headless & Design-System Ready** | Composable `chart::*` and `world_map::*` slots with CSS custom properties — works cleanly with Tailwind CSS, custom design systems, and `dioxus-ui`. |
+| **WCAG 2.1 AA Accessible** | Keyboard arrow/Escape navigation, dedicated `sr-only` ARIA live announcements, `ChartA11yTable` / `WorldMapA11yTable`, and automated Axe-core CI verification. |
+| **Enterprise Scales & Export** | Category, Linear, Log, and Time scales, dual Y-axes, reference lines/bands, brush zoom, `SyncGroup` hover sync, and SVG / HiDPI PNG / RFC-4180 CSV export (OWASP CWE-1236 hardened). |
 
 ## Chart Gallery
 
-Every preview below is generated directly by `adoreka-charts-core`. Click any chart to open its live interactive demo.
+Every preview below is generated directly by `adoreka-charts-core`. Click any chart to open its live interactive Dioxus demo.
 
 ### Area, Line & Scatter
 
@@ -74,7 +83,13 @@ Every preview below is generated directly by `adoreka-charts-core`. Click any ch
 
 ## Installation
 
-Add `adoreka-charts` to your `Cargo.toml`:
+Install with `cargo add`:
+
+```bash
+cargo add adoreka-charts --features full
+```
+
+Or add `adoreka-charts` to your `Cargo.toml`:
 
 ```toml
 [dependencies]
@@ -85,7 +100,7 @@ adoreka-charts = { version = "0.1.0", features = ["full"] }
 # adoreka-charts-core = { version = "0.1.0", features = ["full"] }
 ```
 
-> **Dioxus 0.8 Alpha Notice:** This workspace currently targets `dioxus = "=0.8.0-alpha.4"` (see the `[patch.crates-io]` block in the root [`Cargo.toml`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/Cargo.toml)) and will move to Dioxus `0.8` stable once released.
+> **Dioxus 0.8 Compatibility:** `v0.1.0` targets `dioxus = "=0.8.0-alpha.4"` on crates.io and will ship a matching update as soon as Dioxus `0.8` stable lands.
 
 ### Feature Flags
 
@@ -101,7 +116,7 @@ adoreka-charts = { version = "0.1.0", features = ["full"] }
 
 ## Quick Start
 
-### Basic Chart
+### Basic Dioxus Chart
 
 ```rust
 use dioxus::prelude::*;
@@ -195,9 +210,16 @@ fn GlobalMap() -> Element {
 
 | Crate | Purpose |
 |---|---|
-| [`adoreka-charts-core`](https://github.com/iamAhsanMalik/adoreka-charts/tree/main/crates/adoreka-charts-core) | Pure-Rust `SceneIr`, scales, LTTB downsampling, monotone splines, financial math, SVG/CSV export, and 177-country `world_map` engine. |
-| [`adoreka-charts`](https://github.com/iamAhsanMalik/adoreka-charts/tree/main/crates/adoreka-charts) | Headless Dioxus `0.8` compound components (`chart::*`, `world_map::*`), SVG + Canvas2D renderers, `SyncGroup`, and ARIA live regions. |
-| [`preview`](https://github.com/iamAhsanMalik/adoreka-charts/tree/main/preview) | Live documentation site, interactive chart playground, and 5M-point browser performance lab. |
+| [`adoreka-charts-core`](https://crates.io/crates/adoreka-charts-core) | Pure-Rust `SceneIr`, scales, LTTB downsampling, monotone splines, financial math, SVG/CSV export, and 177-country `world_map` engine. |
+| [`adoreka-charts`](https://crates.io/crates/adoreka-charts) | Headless Dioxus `0.8` compound components (`chart::*`, `world_map::*`), SVG + Canvas2D renderers, `SyncGroup`, and ARIA live regions. |
+| [`preview`](https://github.com/iamAhsanMalik/adoreka-charts/tree/main/preview) | Live documentation site, interactive chart playground, Data Studio, and 5M-point browser performance lab. |
+
+## AI Assistants & LLM Documentation (`llms.txt`)
+
+Building with Cursor, Claude, ChatGPT, Copilot, or Gemini? Point your AI coding assistant at our machine-readable API & architecture index:
+
+- **Live `llms.txt`:** [`https://iamahsanmalik.github.io/adoreka-charts/llms.txt`](https://iamahsanmalik.github.io/adoreka-charts/llms.txt)
+- **Repository copy:** [`llms.txt`](https://github.com/iamAhsanMalik/adoreka-charts/blob/main/llms.txt)
 
 ## Benchmarks
 

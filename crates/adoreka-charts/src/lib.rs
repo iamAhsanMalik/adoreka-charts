@@ -1,5 +1,32 @@
-//! Headless, accessible **SVG + HTML5 Canvas2D** charting primitives and a **177-country**
-//! 3D Orthographic Globe & Flat `WorldMap` for Dioxus 0.8 (Web/WASM & SSR tested; pure SVG layer shared with Desktop, Mobile & Blitz).
+//! **Adoreka Charts** is a headless, accessible **SVG + HTML5 Canvas2D** charting library and
+//! **177-country 3D Orthographic Globe & 2D Flat `WorldMap`** built natively for **Dioxus 0.8**.
+//!
+//! Designed for zero-dependency Rust web apps (Web/WASM & SSR tested; pure SVG layer shared with
+//! Desktop, Mobile, and Blitz) with **zero `document::eval`**, **zero JavaScript charting libraries**,
+//! and full compatibility with Tailwind CSS and `dioxus-ui`.
+//!
+//! # Key Capabilities
+//!
+//! - **16 Chart Kinds:** `Area`, `StackedArea`, `StackedAreaExpanded`, `Bar`, `StackedBar`,
+//!   `HorizontalBar`, `DivergingBar`, `Waterfall`, `Line`, `Scatter`, `Sparkline`, `Pie`, `Donut`,
+//!   `RadialBar`, `Radar`, and `Candlestick` (`CandleStyle::OhlcBar` + lower volume pane +
+//!   pure-Rust `sma`, `ema`, `bollinger_bands`, and `heikin_ashi` indicators).
+//! - **Adaptive SVG + Canvas2D:** Renders crisp SVG for small/medium datasets and automatically
+//!   switches to HiDPI `web-sys` HTML5 Canvas2D above `canvas_threshold` (default `1,500` buckets)
+//!   on `wasm32`, scaling smoothly to 5M+ points with LTTB downsampling.
+//! - **177-Country `WorldMap` (`world-map` feature):** Bundled Natural Earth 1:110m geometry,
+//!   3D Orthographic Globe and 2D Flat Equirectangular projections, SLERP geodesic routes,
+//!   proportional markers, choropleth scales, and region `fly_to` presets.
+//! - **Enterprise Interactions & Export:** Category/Linear/Log/Time scales, dual Y-axes,
+//!   reference lines/bands, brush zoom, `SyncGroup` cross-chart hover sync, WCAG 2.1 AA keyboard
+//!   navigation & ARIA live regions, plus SVG, HiDPI PNG, and RFC-4180 CSV export.
+//!
+//! # Feature Flags
+//!
+//! - `default`: `canvas`, `cartesian`, `polar`, `candlestick`
+//! - `full`: enables `default`, `world-map`, and `serde`
+//! - `world-map`: 177-country 3D Globe & Flat `WorldMap` compound components (`world_map::*`)
+//! - `serde`: `Serialize` / `Deserialize` derives on data and scene types
 //!
 //! # Quick Start
 //!
