@@ -20,7 +20,7 @@ use dx_docs_kit::prelude::TocEntry;
 
 use self::codegen::{SnippetOptions, generate_rsx_snippet};
 use self::infer::{
-    BuiltChartData, StudioMapping, StudioVisualMode, build_chart_data, profile_columns,
+    BuiltChartData, ColumnKind, StudioMapping, StudioVisualMode, build_chart_data, profile_columns,
     suggest_mapping,
 };
 use self::parser::{MAX_STUDIO_ROWS, parse_table, parse_table_with_options};
@@ -426,7 +426,11 @@ pub fn DataStudioView() -> Element {
                                 let next = evt.value();
                                 png_data_url.set(None);
                                 upload_error.set(None);
-                                active_sample.set(None);
+                                if active_sample.read().is_some() {
+                                    active_sample.set(None);
+                                    source_name.set("Custom Data".to_string());
+                                    chart_title.set("Custom Data".to_string());
+                                }
                                 if let Ok(table) =
                                     parse_table_with_options(&next, *has_header.read())
                                 {
@@ -797,29 +801,41 @@ pub fn DataStudioView() -> Element {
                                     div { class: "perf-control-group",
                                         span { class: "perf-control-label", "Y Series Columns (toggle)" }
                                         div { class: "perf-control-options",
-                                            for col in cur_profiles.iter().filter(|c| c.index != cur_mapping.x_col) {
-                                                {
-                                                    let col_idx = col.index;
-                                                    let active = cur_mapping.y_cols.contains(&col_idx);
-                                                    rsx! {
-                                                        button {
-                                                            key: "{col_idx}",
-                                                            r#type: "button",
-                                                            class: "btn",
-                                                            "aria-pressed": if active { "true" } else { "false" },
-                                                            onclick: move |_| {
-                                                                png_data_url.set(None);
-                                                                let mut next = mapping.read().clone();
-                                                                if let Some(pos) = next.y_cols.iter().position(|&i| i == col_idx) {
-                                                                    if next.y_cols.len() > 1 {
-                                                                        next.y_cols.remove(pos);
-                                                                    }
-                                                                } else {
-                                                                    next.y_cols.push(col_idx);
+                                            {
+                                                let has_numeric_y = cur_profiles.iter().any(|c| {
+                                                    c.index != cur_mapping.x_col
+                                                        && c.kind == ColumnKind::Numeric
+                                                });
+                                                rsx! {
+                                                    for col in cur_profiles.iter().filter(|c| {
+                                                        c.index != cur_mapping.x_col
+                                                            && (!has_numeric_y
+                                                                || c.kind == ColumnKind::Numeric)
+                                                    }) {
+                                                        {
+                                                            let col_idx = col.index;
+                                                            let active = cur_mapping.y_cols.contains(&col_idx);
+                                                            rsx! {
+                                                                button {
+                                                                    key: "{col_idx}",
+                                                                    r#type: "button",
+                                                                    class: "btn",
+                                                                    "aria-pressed": if active { "true" } else { "false" },
+                                                                    onclick: move |_| {
+                                                                        png_data_url.set(None);
+                                                                        let mut next = mapping.read().clone();
+                                                                        if let Some(pos) = next.y_cols.iter().position(|&i| i == col_idx) {
+                                                                            if next.y_cols.len() > 1 {
+                                                                                next.y_cols.remove(pos);
+                                                                            }
+                                                                        } else {
+                                                                            next.y_cols.push(col_idx);
+                                                                        }
+                                                                        mapping.set(next);
+                                                                    },
+                                                                    "{col.name}"
                                                                 }
-                                                                mapping.set(next);
-                                                            },
-                                                            "{col.name}"
+                                                            }
                                                         }
                                                     }
                                                 }
