@@ -106,14 +106,22 @@ test.describe("Click-to-Highlight, WorldMap Callouts & Scales/Export Lab", () =>
     await expect(page.getByTestId("enterprise-export-output")).toContainText(
       '<svg xmlns="http://www.w3.org/2000/svg"'
     );
-    await page.getByTestId("enterprise-export-csv").click();
-    await expect(page.getByTestId("enterprise-export-output")).toContainText(
-      "Category,Regional Revenue (MYR)"
-    );
+    await expect(async () => {
+      const btn = page.getByTestId("enterprise-export-csv");
+      await btn.scrollIntoViewIfNeeded();
+      await btn.click();
+      await expect(page.getByTestId("enterprise-export-output")).toContainText(
+        "Category,Regional Revenue (MYR)",
+        { timeout: 3000 }
+      );
+    }).toPass({ timeout: 15000 });
     await page.getByTestId("enterprise-export-png").click();
     const pngImg = page.getByTestId("enterprise-png-preview");
     await expect(pngImg).toBeVisible();
     await expect(pngImg).toHaveAttribute("src", /^data:image\/png;base64,/);
+
+    // Capture previous dark PNG src so we wait for the async light PNG re-render (avoids WebKit race)
+    const darkPngSrc = (await pngImg.getAttribute("src")) ?? "";
 
     // Switch to light theme without --dx-chart-surface and verify PNG picks a bright background
     await page.evaluate(() => {
@@ -127,12 +135,18 @@ test.describe("Click-to-Highlight, WorldMap Callouts & Scales/Export Lab", () =>
         el.style.color = "rgb(15, 23, 42)";
       });
     });
-    await page.getByTestId("enterprise-export-png").click();
+    const exportPngBtn = page.getByTestId("enterprise-export-png");
+    await exportPngBtn.scrollIntoViewIfNeeded();
+    await exportPngBtn.click();
+    await expect(pngImg).not.toHaveAttribute("src", darkPngSrc);
     const cornerLuma = await pngImg.evaluate(async (img: HTMLImageElement) => {
-      if (!img.complete) {
+      if (!img.complete || img.naturalWidth === 0) {
         await new Promise((resolve) => {
           img.onload = resolve;
         });
+      }
+      if (typeof img.decode === "function") {
+        await img.decode().catch(() => {});
       }
       const c = document.createElement("canvas");
       c.width = img.naturalWidth;
