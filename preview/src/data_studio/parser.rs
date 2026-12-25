@@ -1,4 +1,4 @@
-//! Pure-Rust, zero-dependency, panic-free CSV, TSV, and JSON table parser
+//! Pure-Rust, zero-dependency, panic-free CSV, TSV, pipe-CSV, and JSON table parser
 //! for the client-side `Data Studio` playground.
 
 use std::collections::BTreeMap;
@@ -14,6 +14,7 @@ pub enum DataFormat {
     Csv,
     Tsv,
     SemicolonCsv,
+    PipeCsv,
     Json,
 }
 
@@ -23,12 +24,13 @@ impl DataFormat {
             Self::Csv => "CSV",
             Self::Tsv => "TSV",
             Self::SemicolonCsv => "CSV (;)",
+            Self::PipeCsv => "CSV (|)",
             Self::Json => "JSON",
         }
     }
 }
 
-/// Tabular dataset produced from CSV, TSV, or JSON input.
+/// Tabular dataset produced from CSV, TSV, pipe-CSV, or JSON input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataTable {
     pub format: DataFormat,
@@ -45,6 +47,37 @@ impl DataTable {
     pub fn col_count(&self) -> usize {
         self.headers.len()
     }
+
+    /// Serializes this table back into RFC-4180 UTF-8 CSV for download.
+    pub fn to_csv_string(&self) -> String {
+        let mut out = String::new();
+        write_csv_row(&mut out, &self.headers);
+        for row in &self.rows {
+            write_csv_row(&mut out, row);
+        }
+        out
+    }
+}
+
+fn write_csv_row(out: &mut String, cells: &[String]) {
+    for (idx, cell) in cells.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        if cell.contains([',', '"', '\n', '\r']) {
+            out.push('"');
+            for ch in cell.chars() {
+                if ch == '"' {
+                    out.push('"');
+                }
+                out.push(ch);
+            }
+            out.push('"');
+        } else {
+            out.push_str(cell);
+        }
+    }
+    out.push('\n');
 }
 
 /// Structured parse error with human-readable message.
@@ -69,8 +102,16 @@ impl fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
-/// Auto-detects JSON vs delimited text (CSV / TSV / semicolon CSV) and parses into a [`DataTable`].
+/// Auto-detects JSON vs delimited text (CSV / TSV / semicolon / pipe CSV) and parses
+/// into a [`DataTable`], treating the first row as column headers.
 pub fn parse_table(raw: &str) -> Result<DataTable, ParseError> {
+    parse_table_with_options(raw, true)
+}
+
+/// Auto-detects JSON vs delimited text and parses into a [`DataTable`].
+/// When `has_header` is `false` on delimited text, synthetic headers (`Column 1`, ...)
+/// are generated and the first row is preserved as data.
+pub fn parse_table_with_options(raw: &str, has_header: bool) -> Result<DataTable, ParseError> {
     let input = raw.strip_prefix('\u{feff}').unwrap_or(raw).trim();
     if input.is_empty() {
         return Err(ParseError::new(
@@ -81,12 +122,12 @@ pub fn parse_table(raw: &str) -> Result<DataTable, ParseError> {
     if input.starts_with('[') || input.starts_with('{') {
         parse_json_table(input)
     } else {
-        parse_delimited_table(input)
+        parse_delimited_table(input, has_header)
     }
 }
 
 // ---------------------------------------------------------------------------
-// Delimited (RFC-4180 CSV / TSV / semicolon CSV)
+// Delimited (RFC-4180 CSV / TSV / semicolon / pipe CSV)
 // ---------------------------------------------------------------------------
 
 fn detect_delimiter(input: &str) -> (u8, DataFormat) {
@@ -95,6 +136,7 @@ fn detect_delimiter(input: &str) -> (u8, DataFormat) {
     let mut commas = 0usize;
     let mut tabs = 0usize;
     let mut semis = 0usize;
+    let mut pipes = 0usize;
 
     for &b in first_line.as_bytes() {
         match b {
@@ -102,17 +144,23 @@ fn detect_delimiter(input: &str) -> (u8, DataFormat) {
             b',' if !in_quotes => commas += 1,
             b'\t' if !in_quotes => tabs += 1,
             b';' if !in_quotes => semis += 1,
+            b'|' if !in_quotes => pipes += 1,
             _ => {}
         }
     }
 
-    if tabs >= commas && tabs >= semis && tabs > 0 {
-        (b'\t', DataFormat::Tsv)
-    } else if semis > commas && semis > 0 {
-        (b';', DataFormat::SemicolonCsv)
-    } else {
-        (b',', DataFormat::Csv)
-    }
+    let candidates = [
+        (tabs, b'\t', DataFormat::Tsv),
+        (semis, b';', DataFormat::SemicolonCsv),
+        (pipes, b'|', DataFormat::PipeCsv),
+        (commas, b',', DataFormat::Csv),
+    ];
+
+    candidates
+        .into_iter()
+        .filter(|(count, _, _)| *count > 0)
+        .max_by_key(|(count, _, _)| *count)
+        .map_or((b',', DataFormat::Csv), |(_, delim, fmt)| (delim, fmt))
 }
 
 fn parse_delimited_records(input: &str, delim: u8) -> Result<(Vec<Vec<String>>, bool), ParseError> {
@@ -206,31 +254,42 @@ fn parse_delimited_records(input: &str, delim: u8) -> Result<(Vec<Vec<String>>, 
     Ok((records, truncated))
 }
 
-fn parse_delimited_table(input: &str) -> Result<DataTable, ParseError> {
+fn parse_delimited_table(input: &str, has_header: bool) -> Result<DataTable, ParseError> {
     let (delim, format) = detect_delimiter(input);
     let (mut records, truncated) = parse_delimited_records(input, delim)?;
     if records.is_empty() {
         return Err(ParseError::new("No rows found in delimited input."));
     }
 
-    let raw_headers = records.remove(0);
-    let col_count = raw_headers
-        .len()
-        .max(records.iter().map(Vec::len).max().unwrap_or(0));
-    if col_count == 0 {
-        return Err(ParseError::new("No columns detected in header row."));
-    }
-
-    let headers: Vec<String> = (0..col_count)
-        .map(|idx| {
-            raw_headers
-                .get(idx)
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("Column {}", idx + 1))
-        })
-        .collect();
+    let (headers, col_count) = if has_header {
+        let raw_headers = records.remove(0);
+        let col_count = raw_headers
+            .len()
+            .max(records.iter().map(Vec::len).max().unwrap_or(0));
+        if col_count == 0 {
+            return Err(ParseError::new("No columns detected in header row."));
+        }
+        let headers = (0..col_count)
+            .map(|idx| {
+                raw_headers
+                    .get(idx)
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("Column {}", idx + 1))
+            })
+            .collect();
+        (headers, col_count)
+    } else {
+        let col_count = records.iter().map(Vec::len).max().unwrap_or(0);
+        if col_count == 0 {
+            return Err(ParseError::new("No columns detected in input."));
+        }
+        let headers = (0..col_count)
+            .map(|idx| format!("Column {}", idx + 1))
+            .collect();
+        (headers, col_count)
+    };
 
     if records.is_empty() {
         return Err(ParseError::new(
@@ -677,7 +736,7 @@ mod tests {
     }
 
     #[test]
-    fn detects_tsv_and_semicolon_csv() {
+    fn detects_tsv_semicolon_and_pipe_csv() {
         let tsv = "Quarter\tMRR\tChurn\nQ1\t100\t5\nQ2\t140\t4\n";
         let t = parse_table(tsv).expect("valid tsv");
         assert_eq!(t.format, DataFormat::Tsv);
@@ -688,6 +747,21 @@ mod tests {
         let s = parse_table(semi).expect("valid semicolon csv");
         assert_eq!(s.format, DataFormat::SemicolonCsv);
         assert_eq!(s.rows[0], vec!["KL", "32", "78"]);
+
+        let pipe = "Region|Users|ARR\nAPAC|1200|48000\nEMEA|950|39000\n";
+        let p = parse_table(pipe).expect("valid pipe csv");
+        assert_eq!(p.format, DataFormat::PipeCsv);
+        assert_eq!(p.headers, vec!["Region", "Users", "ARR"]);
+        assert_eq!(p.rows[1], vec!["EMEA", "950", "39000"]);
+    }
+
+    #[test]
+    fn supports_headerless_csv_with_synthetic_column_names() {
+        let csv = "Jan,100\nFeb,140\nMar,185\n";
+        let table = parse_table_with_options(csv, false).expect("headerless csv");
+        assert_eq!(table.headers, vec!["Column 1", "Column 2"]);
+        assert_eq!(table.row_count(), 3);
+        assert_eq!(table.rows[0], vec!["Jan", "100"]);
     }
 
     #[test]

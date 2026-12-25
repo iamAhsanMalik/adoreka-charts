@@ -347,7 +347,13 @@ pub fn compute_peak_callout(scene: &SceneIr) -> Option<PeakCallout> {
 
     let color = best
         .rows
-        .first()
+        .iter()
+        .filter(|r| r.py.is_some_and(f64::is_finite))
+        .min_by(|a, b| {
+            a.py.unwrap_or(f64::INFINITY)
+                .total_cmp(&b.py.unwrap_or(f64::INFINITY))
+        })
+        .or_else(|| best.rows.first())
         .map(|r| r.color.to_string())
         .unwrap_or_else(|| "#6366f1".into());
     let short_lbl: String = best.label.chars().take(14).collect();
@@ -377,14 +383,34 @@ pub fn compute_peak_callout(scene: &SceneIr) -> Option<PeakCallout> {
                 ax - box_w - 44.0
             })
             .clamp(8.0, (scene.width - box_w - 8.0).max(8.0));
-            let ty = (ay - 38.0).clamp(4.0, (scene.height - 30.0).max(4.0));
+            let ty = if ay < 42.0 && scene.height > 80.0 {
+                // Place callout below top-edge peaks so the leader line stays clear of
+                // value labels rendered directly above the peak dot.
+                (ay + 14.0).clamp(4.0, (scene.height - 30.0).max(4.0))
+            } else {
+                (ay - 38.0).clamp(4.0, (scene.height - 30.0).max(4.0))
+            };
+            // Connect to the nearest horizontal edge of the callout box so the dashed
+            // leader line never crosses over the callout label text.
+            let ex = if ax < tx {
+                tx
+            } else if ax > tx + box_w {
+                tx + box_w
+            } else {
+                ax
+            };
+            let ey = if ax >= tx && ax <= tx + box_w {
+                if ay < ty { ty } else { ty + 22.0 }
+            } else {
+                ty + 11.0
+            };
             Some(PeakCallout {
                 ax,
                 ay,
                 kx: None,
                 ky: None,
-                ex: if on_right { tx } else { tx + box_w },
-                ey: ty + 11.0,
+                ex,
+                ey,
                 tx,
                 ty,
                 box_w,
@@ -553,5 +579,71 @@ mod tests {
         assert_eq!(hit_test_scene_index(&scene, 150.0, 60.0), Some(0));
         // Below center in empty lower half of semi-circle returns None.
         assert_eq!(hit_test_scene_index(&scene, 150.0, 180.0), None);
+    }
+
+    #[test]
+    fn unstacked_multi_series_peak_reports_max_series_not_sum_while_stacked_sums() {
+        use crate::data::{ChartKind, ChartSeries, DataPoint};
+        use crate::scene::{SceneConfig, build_chart_scene};
+        use std::collections::BTreeSet;
+
+        let series = vec![
+            ChartSeries::new(
+                "Profit",
+                vec![DataPoint::new("KL", 450.0), DataPoint::new("JB", 210.0)],
+            )
+            .with_color("#10b981"),
+            ChartSeries::new(
+                "Sales",
+                vec![DataPoint::new("KL", 1200.0), DataPoint::new("JB", 760.0)],
+            )
+            .with_color("#6366f1"),
+        ];
+
+        for kind in [ChartKind::Area, ChartKind::Bar, ChartKind::Line] {
+            let scene = build_chart_scene(&series, &[], &BTreeSet::new(), &SceneConfig::new(kind));
+            let peak = compute_peak_callout(&scene).expect("unstacked peak callout");
+            assert!(
+                peak.text.contains("1.2k") || peak.text.contains("1200"),
+                "{kind:?} peak should report max single series (1200), got {}",
+                peak.text
+            );
+            assert!(
+                !peak.text.contains("1.6k") && !peak.text.contains("1650"),
+                "{kind:?} peak must not sum independent series, got {}",
+                peak.text
+            );
+            assert_eq!(
+                peak.color, "#6366f1",
+                "{kind:?} peak color should match tallest series"
+            );
+            // Leader line endpoint must never cross inside the callout box.
+            assert!(
+                peak.ex <= peak.tx + 1e-6
+                    || peak.ex >= peak.tx + peak.box_w - 1e-6
+                    || (peak.ey <= peak.ty + 1e-6 || peak.ey >= peak.ty + 22.0 - 1e-6),
+                "leader endpoint ({}, {}) crossed inside box ({}, {}, w={})",
+                peak.ex,
+                peak.ey,
+                peak.tx,
+                peak.ty,
+                peak.box_w
+            );
+        }
+
+        let stacked = build_chart_scene(
+            &series,
+            &[],
+            &BTreeSet::new(),
+            &SceneConfig::new(ChartKind::StackedBar),
+        );
+        let stacked_peak = compute_peak_callout(&stacked).expect("stacked peak callout");
+        assert!(
+            stacked_peak.text.contains("1.6k")
+                || stacked_peak.text.contains("1.7k")
+                || stacked_peak.text.contains("1650"),
+            "StackedBar peak should report stacked sum (1650), got {}",
+            stacked_peak.text
+        );
     }
 }

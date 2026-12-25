@@ -26,6 +26,42 @@ Month,MRR,Expansion,OpEx
 2026-08,249000,52000,98000",
     },
     StudioSample {
+        id: "world-arr-csv",
+        label: "WorldMap ARR (CSV)",
+        hint: "Auto-maps Country / ISO2 codes onto 177-country Choropleth WorldMap",
+        content: "\
+Country,ARR_USD,Customers
+US,52400,410
+DE,8400,92
+GB,7100,84
+JP,4900,58
+SG,2850,41
+IN,2100,67
+AU,1950,35
+MY,1450,48
+UAE,1250,24
+BR,980,31
+ID,680,29
+PK,420,26
+CA,4100,52
+FR,3600,44",
+    },
+    StudioSample {
+        id: "geo-markers-csv",
+        label: "WorldMap Markers (CSV)",
+        hint: "Auto-maps Lat/Lon coordinates and status onto proportional MapMarkers",
+        content: "\
+Node,Lat,Lon,Requests,Status
+Kuala Lumpur,3.14,101.69,11200,Healthy
+Singapore,1.35,103.82,14800,Healthy
+Tokyo,35.68,139.69,12400,Healthy
+Frankfurt,50.11,8.68,13900,Healthy
+London,51.51,-0.13,10600,Degraded
+Virginia,39.04,-77.49,18200,Healthy
+Sao Paulo,-23.55,-46.63,4900,Outage
+Sydney,-33.87,151.21,6700,Healthy",
+    },
+    StudioSample {
         id: "ohlc-csv",
         label: "OHLC Candles (CSV)",
         hint: "Auto-maps Open/High/Low/Close to Candlestick",

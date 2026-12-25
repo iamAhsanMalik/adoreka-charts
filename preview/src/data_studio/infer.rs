@@ -1,13 +1,22 @@
-//! Automatic column type inference, smart chart-type suggestion, and
+//! Automatic column type inference, smart chart & WorldMap suggestion, and
 //! mapping from parsed [`DataTable`] into `adoreka-charts` data models.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use adoreka_charts::prelude::{
-    Candle, CandleStyle, ChartKind, ChartSeries, DEFAULT_PALETTE, DataPoint, parse_timestamp_ms,
+    Candle, CandleStyle, ChartKind, ChartSeries, DEFAULT_PALETTE, DataPoint, MapMarker,
+    MarkerStatus, country_meta, country_names, parse_timestamp_ms,
 };
 
 use super::parser::DataTable;
+
+/// Visualization family active in Data Studio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StudioVisualMode {
+    Chart,
+    WorldMapChoropleth,
+    WorldMapMarkers,
+}
 
 /// Semantic type inferred for a table column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,9 +48,10 @@ pub struct ColumnProfile {
     pub max: Option<f64>,
 }
 
-/// Active column-to-chart mapping inside Data Studio.
+/// Active column-to-chart or column-to-WorldMap mapping inside Data Studio.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StudioMapping {
+    pub mode: StudioVisualMode,
     pub kind: ChartKind,
     pub candle_style: CandleStyle,
     pub x_col: usize,
@@ -51,17 +61,28 @@ pub struct StudioMapping {
     pub low_col: usize,
     pub close_col: usize,
     pub total_col: Option<usize>,
+    // WorldMap fields
+    pub country_col: usize,
+    pub value_col: usize,
+    pub lat_col: usize,
+    pub lon_col: usize,
+    pub label_col: usize,
+    pub status_col: Option<usize>,
 }
 
-/// Compiled chart inputs ready to pass into `chart::Root`.
-#[derive(Debug, Clone, PartialEq)]
+/// Compiled chart & WorldMap inputs ready to pass into `chart::Root` or `world_map::Root`.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct BuiltChartData {
     pub series: Vec<ChartSeries>,
     pub candles: Vec<Candle>,
     pub waterfall_totals: Vec<usize>,
+    pub country_values: HashMap<String, f64>,
+    pub matched_countries: usize,
+    pub unmatched_countries: usize,
+    pub markers: Vec<MapMarker>,
 }
 
-/// Parses a human-formatted numeric cell (`"$1,250.50"`, `"42%"`, `"-18.2"`).
+/// Parses a human-formatted numeric cell (`"$1,250.50"`, `"€1.250,50"`, `"42,5%"`, `"-18.2"`).
 /// Returns `None` for empty, non-numeric, or non-finite values.
 pub fn parse_numeric_cell(raw: &str) -> Option<f64> {
     let trimmed = raw.trim();
@@ -78,13 +99,82 @@ pub fn parse_numeric_cell(raw: &str) -> Option<f64> {
         return None;
     }
 
-    let no_commas = if cleaned.contains(',') {
-        cleaned.replace(',', "")
-    } else {
-        cleaned.to_string()
+    let normalized = match (cleaned.rfind('.'), cleaned.rfind(',')) {
+        (Some(dot_pos), Some(comma_pos)) if comma_pos > dot_pos => {
+            // European format: "1.250,50" -> "1250.50"
+            cleaned.replace('.', "").replace(',', ".")
+        }
+        (Some(_), Some(_)) => {
+            // US/UK format: "1,250.50" -> "1250.50"
+            cleaned.replace(',', "")
+        }
+        (None, Some(comma_pos)) => {
+            let comma_count = cleaned.bytes().filter(|&b| b == b',').count();
+            let after_len = cleaned.len().saturating_sub(comma_pos + 1);
+            if comma_count == 1 && (after_len == 1 || after_len == 2) {
+                // European decimal comma: "12,5" or "42,50" -> "12.5" / "42.50"
+                cleaned.replace(',', ".")
+            } else {
+                // Thousands separator: "1,250" or "1,250,000"
+                cleaned.replace(',', "")
+            }
+        }
+        _ => cleaned.to_string(),
     };
 
-    no_commas.parse::<f64>().ok().filter(|v| v.is_finite())
+    normalized.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// Resolves a country name, ISO-2 code (`"MY"`, `"US"`), ISO-3 code (`"MYS"`, `"USA"`),
+/// or common shorthand alias (`"UK"`, `"UAE"`, `"United States"`) into a canonical
+/// Natural Earth country name supported by `world_map::Root`.
+pub fn resolve_canonical_country(raw: &str) -> Option<&'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let names = country_names();
+
+    // 1. Direct case-insensitive canonical name match.
+    if let Some(&canonical) = names.iter().find(|n| n.eq_ignore_ascii_case(trimmed)) {
+        return Some(canonical);
+    }
+
+    // 2. ISO-2 or ISO-3 code match via bundled country metadata.
+    if trimmed.len() == 2 || trimmed.len() == 3 {
+        for &name in &names {
+            if let Some(meta) = country_meta(name)
+                && (meta.iso2.eq_ignore_ascii_case(trimmed)
+                    || meta.iso3.eq_ignore_ascii_case(trimmed))
+            {
+                return Some(name);
+            }
+        }
+    }
+
+    // 3. Common real-world aliases.
+    let lower = trimmed.to_ascii_lowercase();
+    let alias = match lower.as_str() {
+        "us" | "usa" | "u.s." | "u.s.a." | "united states" => Some("United States of America"),
+        "uk" | "u.k." | "great britain" | "britain" | "england" => Some("United Kingdom"),
+        "uae" | "u.a.e." => Some("United Arab Emirates"),
+        "czech republic" => Some("Czechia"),
+        "korea" | "republic of korea" | "s. korea" => Some("South Korea"),
+        "viet nam" => Some("Vietnam"),
+        "russian federation" => Some("Russia"),
+        "turkiye" | "türkiye" => Some("Turkey"),
+        "iran, islamic republic of" => Some("Iran"),
+        "holland" => Some("Netherlands"),
+        _ => None,
+    };
+
+    alias.and_then(|target| {
+        names
+            .iter()
+            .copied()
+            .find(|n| n.eq_ignore_ascii_case(target))
+    })
 }
 
 /// Infers semantic types and summary statistics for every column in `table`.
@@ -164,8 +254,52 @@ fn find_col_by_alias(
         .map(|p| p.index)
 }
 
-/// Suggests an optimal initial [`StudioMapping`] based on column names and types.
-pub fn suggest_mapping(_table: &DataTable, profiles: &[ColumnProfile]) -> StudioMapping {
+fn detect_country_column(table: &DataTable, profiles: &[ColumnProfile]) -> Option<usize> {
+    // Check explicit country/ISO column names first.
+    if let Some(idx) = find_col_by_alias(
+        profiles,
+        &[
+            "country",
+            "nation",
+            "iso",
+            "iso2",
+            "iso3",
+            "country_code",
+            "country_name",
+        ],
+        false,
+    ) {
+        return Some(idx);
+    }
+
+    // Fallback: inspect category columns and check if >= 50% of sampled values resolve to countries.
+    let sample_rows = table.rows.len().min(60);
+    if sample_rows < 2 {
+        return None;
+    }
+
+    for prof in profiles.iter().filter(|p| p.kind == ColumnKind::Category) {
+        let mut checked = 0usize;
+        let mut matched = 0usize;
+        for row in table.rows.iter().take(sample_rows) {
+            let cell = row.get(prof.index).map(String::as_str).unwrap_or("").trim();
+            if cell.is_empty() {
+                continue;
+            }
+            checked += 1;
+            if resolve_canonical_country(cell).is_some() {
+                matched += 1;
+            }
+        }
+        if checked >= 2 && matched * 2 >= checked {
+            return Some(prof.index);
+        }
+    }
+    None
+}
+
+/// Suggests an optimal initial [`StudioMapping`] based on column names, types, and geo signals.
+pub fn suggest_mapping(table: &DataTable, profiles: &[ColumnProfile]) -> StudioMapping {
     let x_col = profiles
         .iter()
         .find(|p| p.kind == ColumnKind::DateTime)
@@ -196,6 +330,44 @@ pub fn suggest_mapping(_table: &DataTable, profiles: &[ColumnProfile]) -> Studio
         false,
     );
 
+    // Geo / WorldMap column detection
+    let lat_opt = find_col_by_alias(profiles, &["lat", "latitude"], true).filter(|&idx| {
+        profiles.get(idx).is_some_and(|p| {
+            p.min.is_some_and(|m| (-90.0..=90.0).contains(&m))
+                && p.max.is_some_and(|m| (-90.0..=90.0).contains(&m))
+        })
+    });
+    let lon_opt =
+        find_col_by_alias(profiles, &["lon", "lng", "long", "longitude"], true).filter(|&idx| {
+            profiles.get(idx).is_some_and(|p| {
+                p.min.is_some_and(|m| (-180.0..=180.0).contains(&m))
+                    && p.max.is_some_and(|m| (-180.0..=180.0).contains(&m))
+            })
+        });
+    let country_opt = detect_country_column(table, profiles);
+    let status_col = find_col_by_alias(profiles, &["status", "health", "state"], false);
+
+    let lat_col = lat_opt.unwrap_or(fallback_num);
+    let lon_col = lon_opt.unwrap_or_else(|| numeric_cols.get(1).copied().unwrap_or(fallback_num));
+    let country_col = country_opt.unwrap_or(x_col);
+    let label_col = profiles
+        .iter()
+        .find(|p| p.kind == ColumnKind::Category && Some(p.index) != status_col)
+        .map_or(x_col, |p| p.index);
+
+    let value_col = profiles
+        .iter()
+        .find(|p| {
+            p.kind == ColumnKind::Numeric
+                && p.index != lat_col
+                && p.index != lon_col
+                && p.index != country_col
+        })
+        .map_or(fallback_num, |p| p.index);
+
+    let is_geo_markers = lat_opt.is_some() && lon_opt.is_some();
+    let is_geo_choropleth = !is_geo_markers && country_opt.is_some() && !numeric_cols.is_empty();
+
     let is_ohlc =
         open_opt.is_some() && high_opt.is_some() && low_opt.is_some() && close_opt.is_some();
 
@@ -214,6 +386,14 @@ pub fn suggest_mapping(_table: &DataTable, profiles: &[ColumnProfile]) -> Studio
                         || lower.contains("bridge")
                         || lower.contains("waterfall")
                 })));
+
+    let mode = if is_geo_markers {
+        StudioVisualMode::WorldMapMarkers
+    } else if is_geo_choropleth {
+        StudioVisualMode::WorldMapChoropleth
+    } else {
+        StudioVisualMode::Chart
+    };
 
     let kind = if is_ohlc {
         ChartKind::Candlestick
@@ -235,6 +415,7 @@ pub fn suggest_mapping(_table: &DataTable, profiles: &[ColumnProfile]) -> Studio
     };
 
     StudioMapping {
+        mode,
         kind,
         candle_style: CandleStyle::Candlestick,
         x_col,
@@ -244,6 +425,12 @@ pub fn suggest_mapping(_table: &DataTable, profiles: &[ColumnProfile]) -> Studio
         low_col,
         close_col,
         total_col,
+        country_col,
+        value_col,
+        lat_col,
+        lon_col,
+        label_col,
+        status_col,
     }
 }
 
@@ -252,14 +439,103 @@ fn is_total_marker(cell: &str) -> bool {
     matches!(lower.as_str(), "total" | "subtotal" | "true" | "yes" | "1")
 }
 
-/// Materializes `adoreka-charts` series/candles/waterfall-totals from `table` and `mapping`.
+fn parse_marker_status(raw: &str) -> Option<MarkerStatus> {
+    let lower = raw.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "healthy" | "ok" | "up" | "active" | "online" => Some(MarkerStatus::Healthy),
+        "degraded" | "warn" | "warning" | "slow" => Some(MarkerStatus::Degraded),
+        "outage" | "down" | "error" | "critical" | "offline" => Some(MarkerStatus::Outage),
+        _ => None,
+    }
+}
+
+/// Materializes `adoreka-charts` series, candles, waterfall totals, or WorldMap inputs
+/// from `table` and `mapping`.
 pub fn build_chart_data(table: &DataTable, mapping: &StudioMapping) -> BuiltChartData {
     if table.rows.is_empty() || table.headers.is_empty() {
-        return BuiltChartData {
-            series: Vec::new(),
-            candles: Vec::new(),
-            waterfall_totals: Vec::new(),
-        };
+        return BuiltChartData::default();
+    }
+
+    match mapping.mode {
+        StudioVisualMode::WorldMapChoropleth => {
+            let mut country_values: HashMap<String, f64> = HashMap::new();
+            let mut matched = 0usize;
+            let mut unmatched = 0usize;
+
+            for row in &table.rows {
+                let raw_country = row
+                    .get(mapping.country_col)
+                    .map(String::as_str)
+                    .unwrap_or("");
+                let Some(val) = row
+                    .get(mapping.value_col)
+                    .and_then(|s| parse_numeric_cell(s))
+                else {
+                    continue;
+                };
+                if let Some(canonical) = resolve_canonical_country(raw_country) {
+                    *country_values.entry(canonical.to_string()).or_insert(0.0) += val;
+                    matched += 1;
+                } else if !raw_country.trim().is_empty() {
+                    unmatched += 1;
+                }
+            }
+
+            return BuiltChartData {
+                country_values,
+                matched_countries: matched,
+                unmatched_countries: unmatched,
+                ..BuiltChartData::default()
+            };
+        }
+        StudioVisualMode::WorldMapMarkers => {
+            let mut markers = Vec::with_capacity(table.rows.len().min(500));
+            for (idx, row) in table.rows.iter().take(500).enumerate() {
+                let Some(lat) = row
+                    .get(mapping.lat_col)
+                    .and_then(|s| parse_numeric_cell(s))
+                    .filter(|v| (-90.0..=90.0).contains(v))
+                else {
+                    continue;
+                };
+                let Some(lon) = row
+                    .get(mapping.lon_col)
+                    .and_then(|s| parse_numeric_cell(s))
+                    .filter(|v| (-180.0..=180.0).contains(v))
+                else {
+                    continue;
+                };
+                let label = row
+                    .get(mapping.label_col)
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("Point #{}", idx + 1));
+                let mut marker = MapMarker::new(format!("pt-{idx}"), label, lon, lat);
+                if mapping.value_col != mapping.lat_col
+                    && mapping.value_col != mapping.lon_col
+                    && let Some(val) = row
+                        .get(mapping.value_col)
+                        .and_then(|s| parse_numeric_cell(s))
+                {
+                    marker = marker.with_value(val);
+                }
+                if let Some(status_idx) = mapping.status_col
+                    && let Some(status) = row.get(status_idx).and_then(|s| parse_marker_status(s))
+                {
+                    let should_pulse =
+                        matches!(status, MarkerStatus::Degraded | MarkerStatus::Outage);
+                    marker = marker.with_status(status).with_pulse(should_pulse);
+                }
+                markers.push(marker);
+            }
+
+            return BuiltChartData {
+                markers,
+                ..BuiltChartData::default()
+            };
+        }
+        StudioVisualMode::Chart => {}
     }
 
     if mapping.kind == ChartKind::Candlestick {
@@ -295,9 +571,8 @@ pub fn build_chart_data(table: &DataTable, mapping: &StudioMapping) -> BuiltChar
             candles.push(Candle::new(label, open, high, low, close));
         }
         return BuiltChartData {
-            series: Vec::new(),
             candles,
-            waterfall_totals: Vec::new(),
+            ..BuiltChartData::default()
         };
     }
 
@@ -351,8 +626,8 @@ pub fn build_chart_data(table: &DataTable, mapping: &StudioMapping) -> BuiltChar
 
     BuiltChartData {
         series,
-        candles: Vec::new(),
         waterfall_totals,
+        ..BuiltChartData::default()
     }
 }
 
@@ -362,13 +637,71 @@ mod tests {
     use crate::data_studio::parser::parse_table;
 
     #[test]
-    fn cleans_currency_commas_and_percents() {
+    fn cleans_us_and_european_currency_commas_and_percents() {
         assert_eq!(parse_numeric_cell("$1,250.50"), Some(1250.5));
+        assert_eq!(parse_numeric_cell("€1.250,50"), Some(1250.5));
+        assert_eq!(parse_numeric_cell("42,5%"), Some(42.5));
         assert_eq!(parse_numeric_cell("42.5%"), Some(42.5));
+        assert_eq!(parse_numeric_cell("1,250"), Some(1250.0));
         assert_eq!(parse_numeric_cell("-18"), Some(-18.0));
         assert_eq!(parse_numeric_cell("NaN"), None);
         assert_eq!(parse_numeric_cell("inf"), None);
         assert_eq!(parse_numeric_cell("not-a-number"), None);
+    }
+
+    #[test]
+    fn resolves_iso_codes_and_common_country_aliases() {
+        assert_eq!(
+            resolve_canonical_country("US"),
+            Some("United States of America")
+        );
+        assert_eq!(resolve_canonical_country("MY"), Some("Malaysia"));
+        assert_eq!(resolve_canonical_country("PAK"), Some("Pakistan"));
+        assert_eq!(resolve_canonical_country("UK"), Some("United Kingdom"));
+        assert_eq!(
+            resolve_canonical_country("UAE"),
+            Some("United Arab Emirates")
+        );
+        assert_eq!(resolve_canonical_country("Atlantis"), None);
+    }
+
+    #[test]
+    fn auto_detects_worldmap_choropleth() {
+        let csv = "Country,ARR\nUS,52400\nMY,1450\nPK,420\nGermany,8400\n";
+        let table = parse_table(csv).expect("parse geo csv");
+        let profiles = profile_columns(&table);
+        let mapping = suggest_mapping(&table, &profiles);
+        assert_eq!(mapping.mode, StudioVisualMode::WorldMapChoropleth);
+        assert_eq!(mapping.country_col, 0);
+        assert_eq!(mapping.value_col, 1);
+
+        let built = build_chart_data(&table, &mapping);
+        assert_eq!(built.matched_countries, 4);
+        assert_eq!(built.unmatched_countries, 0);
+        assert_eq!(built.country_values.get("Malaysia"), Some(&1450.0));
+        assert_eq!(
+            built.country_values.get("United States of America"),
+            Some(&52_400.0)
+        );
+    }
+
+    #[test]
+    fn auto_detects_worldmap_lat_lon_markers() {
+        let csv = "Node,Lat,Lon,Requests,Status\nSingapore,1.35,103.82,14800,Healthy\nSao Paulo,-23.55,-46.63,4900,Outage\n";
+        let table = parse_table(csv).expect("parse markers csv");
+        let profiles = profile_columns(&table);
+        let mapping = suggest_mapping(&table, &profiles);
+        assert_eq!(mapping.mode, StudioVisualMode::WorldMapMarkers);
+        assert_eq!(mapping.lat_col, 1);
+        assert_eq!(mapping.lon_col, 2);
+        assert_eq!(mapping.value_col, 3);
+        assert_eq!(mapping.status_col, Some(4));
+
+        let built = build_chart_data(&table, &mapping);
+        assert_eq!(built.markers.len(), 2);
+        assert_eq!(built.markers[0].label, "Singapore");
+        assert_eq!(built.markers[0].status, Some(MarkerStatus::Healthy));
+        assert_eq!(built.markers[1].status, Some(MarkerStatus::Outage));
     }
 
     #[test]
@@ -381,6 +714,7 @@ mod tests {
         assert_eq!(profiles[1].kind, ColumnKind::Numeric);
 
         let mapping = suggest_mapping(&table, &profiles);
+        assert_eq!(mapping.mode, StudioVisualMode::Chart);
         assert_eq!(mapping.kind, ChartKind::Candlestick);
         assert_eq!(mapping.x_col, 0);
         assert_eq!(
@@ -404,6 +738,7 @@ mod tests {
         let table = parse_table(csv).expect("parse waterfall");
         let profiles = profile_columns(&table);
         let mapping = suggest_mapping(&table, &profiles);
+        assert_eq!(mapping.mode, StudioVisualMode::Chart);
         assert_eq!(mapping.kind, ChartKind::Waterfall);
 
         let built = build_chart_data(&table, &mapping);
