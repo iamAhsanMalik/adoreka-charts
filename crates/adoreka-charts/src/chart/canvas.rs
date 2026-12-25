@@ -190,6 +190,7 @@ pub fn Canvas(
                         });
                     *raf_cb_slot.borrow_mut() = Some(raf_closure);
 
+                    let prev_obs = Rc::clone(&prev_sz);
                     let pending_obs = Rc::clone(&pending_sz);
                     let raf_id_obs = Rc::clone(&raf_id);
                     let raf_cb_obs = Rc::clone(&raf_cb_slot);
@@ -202,6 +203,9 @@ pub fn Canvas(
                             {
                                 let r = first.content_rect();
                                 let cur = (r.width().round() as i32, r.height().round() as i32);
+                                if cur == prev_obs.get() && pending_obs.get().is_none() {
+                                    return;
+                                }
                                 pending_obs.set(Some(cur));
                                 if raf_id_obs.get().is_none()
                                     && let Some(win) = web_sys::window()

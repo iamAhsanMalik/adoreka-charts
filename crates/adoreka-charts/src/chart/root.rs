@@ -340,14 +340,27 @@ pub fn Root(
                     if let Ok(first) = entries.get(0).dyn_into::<web_sys::ResizeObserverEntry>() {
                         let w = first.content_rect().width();
                         if w.is_finite() && w > 60.0 {
-                            pending_obs.set(Some(w));
-                            if raf_id_obs.get().is_none()
-                                && let Some(win) = web_sys::window()
-                                && let Some(cb_ref) = raf_cb_obs.borrow().as_ref()
-                                && let Ok(id) =
-                                    win.request_animation_frame(cb_ref.as_ref().unchecked_ref())
-                            {
-                                raf_id_obs.set(Some(id));
+                            // Apply the initial mount measurement immediately so all charts
+                            // settle before the first paint instead of rebuilding together in rAF.
+                            let prev = *mw.peek();
+                            match prev {
+                                None => {
+                                    mw.set(Some(w));
+                                }
+                                Some(prev)
+                                    if (prev - w).abs() <= 1.0 && pending_obs.get().is_none() => {}
+                                Some(_) => {
+                                    pending_obs.set(Some(w));
+                                    if raf_id_obs.get().is_none()
+                                        && let Some(win) = web_sys::window()
+                                        && let Some(cb_ref) = raf_cb_obs.borrow().as_ref()
+                                        && let Ok(id) = win.request_animation_frame(
+                                            cb_ref.as_ref().unchecked_ref(),
+                                        )
+                                    {
+                                        raf_id_obs.set(Some(id));
+                                    }
+                                }
                             }
                         }
                     }
