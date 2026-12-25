@@ -51,7 +51,7 @@ jobs:
           cache-directories: target/dx
       - name: Cache dioxus-cli & wasm tools
         id: cache-dx
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/bin/dx
@@ -120,7 +120,7 @@ jobs:
           path: dist-preview
       - name: Cache Playwright npm packages
         id: npm-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: playwright/node_modules
           key: ${{ runner.os }}-pw-npm-${{ hashFiles('playwright/package.json') }}
@@ -130,7 +130,7 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Cache Playwright browsers
         id: playwright-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('playwright/package.json') }}
