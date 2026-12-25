@@ -41,6 +41,12 @@ pub const NAV_ITEMS: &[NavEntry] = &[
         badge: Some("16+1"),
     },
     NavEntry {
+        id: "data-studio",
+        label: "Data Studio (CSV/JSON)",
+        group: "Getting Started",
+        badge: Some("NEW"),
+    },
+    NavEntry {
         id: "installation",
         label: "Installation & Setup",
         group: "Getting Started",
@@ -1032,44 +1038,6 @@ fn RevenueChart() -> Element {
             chart::Tooltip {}
         }
     }
-}"##;
-
-pub const CODE_BAR: &str = r##"// Waterfall P&L bridge (subtotal at index 3, net total at index 6)
-chart::Root {
-    kind: ChartKind::Waterfall,
-    series: pnl_delta_series,
-    waterfall_totals: vec![3, 6],
-    show_values: true,
-    chart::Canvas {}
-    chart::Tooltip {}
-}"##;
-
-pub const CODE_RADIAL: &str = r##"chart::Root {
-    kind: ChartKind::Donut,
-    series: region_share_series,
-    inner_radius: 0.62,
-    center_label: "$1.86M".to_string(),
-    center_sublabel: "Total GMV".to_string(),
-    chart::Legend {}
-    chart::Canvas {}
-    chart::Tooltip {}
-}"##;
-
-pub const CODE_FINANCIAL: &str = r##"let overlays = vec![
-    candle_sma(&candles, 5).with_color("#f59e0b"),
-    candle_ema(&candles, 5).with_color("#38bdf8"),
-];
-
-chart::Root {
-    kind: ChartKind::Candlestick,
-    candle_style: CandleStyle::OhlcBar, // or CandleStyle::Candlestick
-    candles: heikin_ashi(&candles),     // or raw candles
-    candle_volumes: volumes,            // synchronized lower volume pane
-    series: overlays,                   // toggleable indicator overlays
-    brush_enabled: true,
-    chart::Legend {}
-    chart::Canvas {}
-    chart::Tooltip {}
 }"##;
 
 pub const CODE_WORLDMAP: &str = r##"world_map::Root {
