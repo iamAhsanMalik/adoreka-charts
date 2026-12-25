@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 260" width="420" height="260" role="img" aria-label="Radar">
+  <defs>
+    <clipPath id="radar-clip">
+      <rect x="0" y="0" width="420" height="260" rx="12"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#radar-clip)">
+    <rect x="0.5" y="0.5" width="419" height="259" rx="12" fill="#0d1017" stroke="#1f2533" stroke-width="1"/>
+    <text x="16" y="27" fill="#f1f5f9" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="13" font-weight="600">Radar</text>
+    <rect x="285.6" y="12" width="118.4" height="20" rx="6" fill="#161b26" stroke="#283044" stroke-width="1"/>
+    <text x="344.8" y="25.5" fill="#94a3b8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" text-anchor="middle">ChartKind::Radar</text>
+    <svg x="14" y="44" width="392" height="204" viewBox="0 0 392 204" overflow="visible">
+      <path d="M196.00 85.00 L212.17 96.75 L205.99 115.75 L186.01 115.75 L179.83 96.75 Z" fill="none" fill-opacity="1.00" stroke="#262a36" stroke-opacity="0.14" stroke-width="1.00"/><path d="M196.00 68.00 L228.34 91.49 L215.98 129.51 L176.02 129.51 L163.66 91.49 Z" fill="none" fill-opacity="1.00" stroke="#262a36" stroke-opacity="0.14" stroke-width="1.00"/><path d="M196.00 51.00 L244.50 86.24 L225.98 143.26 L166.02 143.26 L147.50 86.24 Z" fill="none" fill-opacity="1.00" stroke="#262a36" stroke-opacity="0.14" stroke-width="1.00"/><path d="M196.00 34.00 L260.67 80.99 L235.97 157.01 L156.03 157.01 L131.33 80.99 Z" fill="none" fill-opacity="1.00" stroke="#262a36" stroke-opacity="0.14" stroke-width="1.00"/><line x1="196.00" y1="102.00" x2="196.00" y2="34.00" stroke="#262a36" stroke-opacity="0.14" stroke-width="1.00"/><text x="196.00" y="22.00" text-anchor="middle" fill="#94a3b8" fill-opacity="0.68" font-size="10.5" font-weight="500">Speed</text><line x1="196.00" y1="102.00" x2="260.67" y2="80.99" stroke="#262a36" stroke-opacity="0.14" stroke-width="1.00"/><text x="275.89" y="80.04" text-anchor="middle" fill="#94a3b8" fill-opacity="0.68" font-size="10.5" font-weight="500">Bundle</text><line x1="196.00" y1="102.00" x2="235.97" y2="157.01" stroke="#262a36" stroke-opacity="0.14" stroke-width="1.00"/><text x="245.37" y="173.96" text-anchor="middle" fill="#94a3b8" fill-opacity="0.68" font-size="10.5" font-weight="500">A11y</text><line x1="196.00" y1="102.00" x2="156.03" y2="157.01" stroke="#262a36" stroke-opacity="0.14" stroke-width="1.00"/><text x="146.63" y="173.96" text-anchor="middle" fill="#94a3b8" fill-opacity="0.68" font-size="10.5" font-weight="500">Export</text><line x1="196.00" y1="102.00" x2="131.33" y2="80.99" stroke="#262a36" stroke-opacity="0.14" stroke-width="1.00"/><text x="116.11" y="80.04" text-anchor="middle" fill="#94a3b8" fill-opacity="0.68" font-size="10.5" font-weight="500">Scale</text><path d="M196.00 38.81 L258.06 81.84 L233.95 154.23 L157.24 155.35 L138.51 83.32 Z" fill="#38bdf8" fill-opacity="0.22" stroke="#38bdf8" stroke-width="2.00"/><path d="M196.00 34.69 L250.87 84.17 L230.72 149.79 L160.47 150.90 L131.33 80.99 Z" fill="#a78bfa" fill-opacity="0.22" stroke="#a78bfa" stroke-width="2.00"/>
+    </svg>
+  </g>
+</svg>
