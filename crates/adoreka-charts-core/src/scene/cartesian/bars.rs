@@ -110,10 +110,9 @@ pub(super) fn render_bars(
 
                 let val_txt = match step.kind {
                     WaterfallStepKind::Total => format_opt(ctx.cfg.y_formatter.as_ref(), step.end),
-                    _ => format!(
-                        "{}{}",
-                        if step.delta > 0.0 { "+" } else { "" },
-                        format_opt(ctx.cfg.y_formatter.as_ref(), step.delta)
+                    _ => format_signed_label(
+                        format_opt(ctx.cfg.y_formatter.as_ref(), step.delta),
+                        step.delta,
                     ),
                 };
 
@@ -221,11 +220,7 @@ pub(super) fn render_bars(
                         stroke_width: 0.0,
                     });
                 }
-                let txt = format!(
-                    "{}{}",
-                    if v > 0.0 { "+" } else { "" },
-                    format_opt(ctx.cfg.y_formatter.as_ref(), v)
-                );
+                let txt = format_signed_label(format_opt(ctx.cfg.y_formatter.as_ref(), v), v);
                 if ctx.cfg.show_labels {
                     ops.push(SceneOp::Text {
                         x: ctx.x_at(i),
@@ -430,5 +425,27 @@ pub(super) fn render_bars(
                 });
             }
         }
+    }
+}
+
+/// Prepends `+` to positive values unless the custom formatter already emitted a leading sign.
+fn format_signed_label(formatted: String, value: f64) -> String {
+    if value > 0.0 && !formatted.starts_with('+') && !formatted.starts_with('-') {
+        format!("+{formatted}")
+    } else {
+        formatted
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_signed_label;
+
+    #[test]
+    fn signed_label_does_not_double_prefix_plus() {
+        assert_eq!(format_signed_label("+$54k".into(), 54.0), "+$54k");
+        assert_eq!(format_signed_label("$54k".into(), 54.0), "+$54k");
+        assert_eq!(format_signed_label("-$18k".into(), -18.0), "-$18k");
+        assert_eq!(format_signed_label("0".into(), 0.0), "0");
     }
 }

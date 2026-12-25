@@ -43,9 +43,14 @@ pub fn SyncGroup(#[props(default = true)] enabled: ReadSignal<bool>, children: E
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
+type RafClosureSlot = Rc<std::cell::RefCell<Option<wasm_bindgen::closure::Closure<dyn FnMut()>>>>;
+
+#[cfg(all(target_arch = "wasm32", feature = "canvas"))]
 struct ResizeObserverGuard {
     observer: Option<web_sys::ResizeObserver>,
     _cb: Option<wasm_bindgen::closure::Closure<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>>,
+    raf_id: Rc<std::cell::Cell<Option<i32>>>,
+    _raf_cb: RafClosureSlot,
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
@@ -54,6 +59,12 @@ impl Drop for ResizeObserverGuard {
         if let Some(obs) = self.observer.take() {
             obs.disconnect();
         }
+        if let Some(id) = self.raf_id.take()
+            && let Some(win) = web_sys::window()
+        {
+            let _ = win.cancel_animation_frame(id);
+        }
+        *self._raf_cb.borrow_mut() = None;
         self._cb = None;
     }
 }
@@ -302,6 +313,26 @@ pub fn Root(
             let Some(el) = doc.get_element_by_id(&fig_id) else {
                 return;
             };
+            let pending_w = Rc::new(std::cell::Cell::new(None::<f64>));
+            let raf_id = Rc::new(std::cell::Cell::new(None::<i32>));
+            let raf_cb_slot: RafClosureSlot = Rc::new(std::cell::RefCell::new(None));
+
+            let pending_flush = Rc::clone(&pending_w);
+            let raf_id_flush = Rc::clone(&raf_id);
+            let raf_closure = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
+                raf_id_flush.set(None);
+                if let Some(w) = pending_flush.take() {
+                    let changed = mw.peek().is_none_or(|prev| (prev - w).abs() > 1.0);
+                    if changed {
+                        mw.set(Some(w));
+                    }
+                }
+            });
+            *raf_cb_slot.borrow_mut() = Some(raf_closure);
+
+            let pending_obs = Rc::clone(&pending_w);
+            let raf_id_obs = Rc::clone(&raf_id);
+            let raf_cb_obs = Rc::clone(&raf_cb_slot);
             let cb = wasm_bindgen::closure::Closure::<
                 dyn FnMut(js_sys::Array, web_sys::ResizeObserver),
             >::new(
@@ -309,9 +340,27 @@ pub fn Root(
                     if let Ok(first) = entries.get(0).dyn_into::<web_sys::ResizeObserverEntry>() {
                         let w = first.content_rect().width();
                         if w.is_finite() && w > 60.0 {
-                            let changed = mw.peek().is_none_or(|prev| (prev - w).abs() > 1.0);
-                            if changed {
-                                mw.set(Some(w));
+                            // Apply the initial mount measurement immediately so all charts
+                            // settle before the first paint instead of rebuilding together in rAF.
+                            let prev = *mw.peek();
+                            match prev {
+                                None => {
+                                    mw.set(Some(w));
+                                }
+                                Some(prev)
+                                    if (prev - w).abs() <= 1.0 && pending_obs.get().is_none() => {}
+                                Some(_) => {
+                                    pending_obs.set(Some(w));
+                                    if raf_id_obs.get().is_none()
+                                        && let Some(win) = web_sys::window()
+                                        && let Some(cb_ref) = raf_cb_obs.borrow().as_ref()
+                                        && let Ok(id) = win.request_animation_frame(
+                                            cb_ref.as_ref().unchecked_ref(),
+                                        )
+                                    {
+                                        raf_id_obs.set(Some(id));
+                                    }
+                                }
                             }
                         }
                     }
@@ -322,6 +371,8 @@ pub fn Root(
                 *ro_effect.borrow_mut() = Some(ResizeObserverGuard {
                     observer: Some(obs),
                     _cb: Some(cb),
+                    raf_id,
+                    _raf_cb: raf_cb_slot,
                 });
             }
         });
