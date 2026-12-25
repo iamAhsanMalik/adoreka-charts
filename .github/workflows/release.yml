@@ -1,0 +1,77 @@
+name: Release to crates.io
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run cargo publish --dry-run without publishing"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Verify & Publish Crates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2.9.3
+
+      - name: Format & Lint
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --all-features -- -D warnings
+          cargo clippy -p adoreka-charts --target wasm32-unknown-unknown --all-features -- -D warnings
+
+      - name: Test Workspace & Rustdoc
+        env:
+          RUSTDOCFLAGS: -Dwarnings
+        run: |
+          cargo test --workspace --all-features
+          cargo doc --no-deps -p adoreka-charts-core -p adoreka-charts --all-features
+
+      - name: Verify Package (Dry Run)
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run == true
+        run: |
+          cargo publish --dry-run -p adoreka-charts-core
+          cargo package --list -p adoreka-charts
+
+      - name: Publish adoreka-charts-core to crates.io
+        if: github.event_name == 'push' || inputs.dry_run == false
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          cargo publish -p adoreka-charts-core
+
+      - name: Wait for crates.io index propagation
+        if: github.event_name == 'push' || inputs.dry_run == false
+        run: sleep 30
+
+      - name: Publish adoreka-charts to crates.io
+        if: github.event_name == 'push' || inputs.dry_run == false
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          cargo publish -p adoreka-charts
+
+      - name: Create GitHub Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG_NAME" \
+            --title "Adoreka Charts $TAG_NAME" \
+            --generate-notes

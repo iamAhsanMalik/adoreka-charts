@@ -6,6 +6,7 @@ on:
     paths:
       - crates/**
       - preview/**
+      - llms.txt
       - Cargo.toml
       - Cargo.lock
       - .github/workflows/pages.yml
@@ -66,6 +67,9 @@ jobs:
           mkdir -p dist-pages
           cp -r "$PUBLIC_DIR"/. dist-pages/
           cp dist-pages/index.html dist-pages/404.html
+          cp llms.txt dist-pages/llms.txt
+          cp preview/public/robots.txt dist-pages/robots.txt
+          cp preview/public/sitemap.xml dist-pages/sitemap.xml
           touch dist-pages/.nojekyll
       - name: Publish to gh-pages branch
         uses: peaceiris/actions-gh-pages@v4

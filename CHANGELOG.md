@@ -9,7 +9,7 @@ Initial pre-release of `adoreka-charts-core` and `adoreka-charts` targeting `dio
 
 ### Added
 - **Pure-Rust Scene IR & Data Pipeline (`adoreka-charts-core`):**
-  - 15 `ChartKind`s: `Area`, `StackedArea`, `StackedAreaExpanded`, `Bar`, `StackedBar`, `HorizontalBar`, `DivergingBar`, `Pie`, `Donut`, `Radar`, `RadialBar`, `Line`, `Scatter`, `Sparkline`, and `Candlestick`.
+  - 16 `ChartKind`s: `Area`, `StackedArea`, `StackedAreaExpanded`, `Bar`, `StackedBar`, `HorizontalBar`, `DivergingBar`, `Waterfall`, `Pie`, `Donut`, `Radar`, `RadialBar`, `Line`, `Scatter`, `Sparkline`, and `Candlestick` (plus `CandleStyle::OhlcBar`, volume pane, and pure-Rust indicators).
   - First-class `Scale::{Category, Linear, Log, Time}`, `ScaleDomain`, dual Y-axes (`YAxisSide::{Left, Right}`, `y2_scale`, `y2_domain`, `y2_formatter`), `ReferenceLine`, `ReferenceBand`, `ValueFormatter`, `join_by_label` with `JoinDuplicatePolicy::{Last, First, Sum, Mean}`, and `SceneIr::warnings` (`XScaleFallback`, `DuplicateJoinedLabel`).
   - Direct columnar & streaming ingestion (`NumericSeries`, `CategoricalSeries`, `NumericSeriesRef`, `CategoricalSeriesRef`, `ChartData`) with `with_capacity`, `push_y`, `push_xy`, `drain_oldest`, and `retain_latest`.
   - Multi-series normalized LTTB downsampling (`lttb_downsample`, `lttb_downsample_multi`) with `NaN` outage preservation, Fritsch–Butland monotone splines, fixed-point SVG float formatting (`push_f64_2`/`push_f64_1`), `O(log N)` hit-testing, and `O(log N)` `SceneStats` analytics.
@@ -23,7 +23,7 @@ Initial pre-release of `adoreka-charts-core` and `adoreka-charts` targeting `dio
   - Bundled Natural Earth 1:110m geometry with static `CountryMeta` (ISO-2/3, Unicode flags, capitals, currencies, dial codes, UTC offsets, areas, `custom_metadata`), Flat Equirectangular and 3D Orthographic Globe projections with exact `rz = 0` horizon clipping, `unproject_point`, and `nearest_country` / `country_at_lon_lat`.
   - Proportional bubble markers (`MapMarker`, `MarkerStatus`), zoom-aware progressive country labels (`CountryLabelConfig`), 10 `MapRegion` presets with `fit_bounds` and `rAF` cubic ease-out `fly_to` transitions, `ChoroplethScale::{Linear, Log, Quantile}`, weighted & animated SLERP great-circle routes (`MapRoute`), headless right-click `on_context_menu`, built-in `MapTheme` presets, `prefers-reduced-motion` guard, delegated hit-testing, and `WorldMapA11yTable`.
 - **Preview Site & CI Supply Chain:**
-  - Interactive `preview` documentation app with 15-chart showcase, 4 `WorldMap` dashboard demos, Scales & Export Lab, and 5M-point Performance Lab.
+  - Interactive `preview` documentation app with 16-chart showcase, 4 `WorldMap` dashboard demos, Scales & Export Lab, Data Studio, and 5M-point Performance Lab.
   - CI coverage across Rust feature matrix, native + `wasm32` Clippy, MSRV `1.96.1`, `cargo-deny`, `cargo-semver-checks`, Criterion benchmarks, and Playwright E2E + Axe accessibility tests.
 
 ### Fixed

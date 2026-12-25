@@ -1,6 +1,6 @@
 [package]
 name = "adoreka-charts-core"
-description = "Framework-agnostic pure-Rust Scene IR, LTTB downsampling, monotone spline math, and 3D orthographic WorldMap engine."
+description = "Pure-Rust charting engine for Dioxus & WASM — Scene IR, 16 chart types, LTTB downsampling, financial indicators, and 177-country 3D WorldMap."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -58,3 +58,4 @@ ohlc = ["candlestick"]
 
 [package.metadata.docs.rs]
 all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
