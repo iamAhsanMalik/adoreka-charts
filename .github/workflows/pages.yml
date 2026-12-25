@@ -37,7 +37,7 @@ jobs:
           cache-directories: target/dx
       - name: Cache dioxus-cli & wasm tools
         id: cache-dx
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/bin/dx
