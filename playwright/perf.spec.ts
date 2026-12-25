@@ -196,10 +196,15 @@ test.describe("Browser Smoke & Regression Guardrails", () => {
     await expect(page.getByTestId("perf-export-output")).toContainText(
       '"input_points": 100000'
     );
-    await page.getByTestId("export-csv-tab").click();
-    await expect(page.getByTestId("perf-export-output")).toContainText(
-      "run_id,chart_kind,renderer,input_points"
-    );
+    await expect(async () => {
+      const csvTab = page.getByTestId("export-csv-tab");
+      await csvTab.scrollIntoViewIfNeeded();
+      await csvTab.click();
+      await expect(page.getByTestId("perf-export-output")).toContainText(
+        "run_id,chart_kind,renderer,input_points",
+        { timeout: 3000 }
+      );
+    }).toPass({ timeout: 15000 });
 
     // Scenario F: Live streaming start/stop cleanly
     await page.getByTestId("perf-charts-1").click();
