@@ -1128,10 +1128,18 @@ fn waterfall_cumulative_totals_connectors_and_brush_preserve_running_balance() {
     let scene = build_chart_scene(&series, &[], &BTreeSet::new(), &cfg);
 
     assert_eq!(scene.hit_buckets.len(), 7);
+    // Delta steps record their signed delta as primary_value; Total/Subtotal bars use NaN so
+    // SceneStats excludes them from sum/average/rank/share without double-counting.
     assert_eq!(scene.hit_buckets[0].primary_value, Some(100_000.0));
-    assert_eq!(scene.hit_buckets[1].primary_value, Some(95_000.0));
-    assert_eq!(scene.hit_buckets[3].primary_value, Some(93_000.0));
-    assert_eq!(scene.hit_buckets[6].primary_value, Some(65_000.0));
+    assert_eq!(scene.hit_buckets[1].primary_value, Some(-5_000.0));
+    assert_eq!(scene.hit_buckets[1].rows[1].raw, 95_000.0);
+    assert!(scene.hit_buckets[3].primary_value.unwrap().is_nan());
+    assert_eq!(scene.hit_buckets[3].rows[0].raw, 93_000.0);
+    assert!(scene.hit_buckets[6].primary_value.unwrap().is_nan());
+    assert_eq!(scene.hit_buckets[6].rows[0].raw, 65_000.0);
+    assert!((scene.stats.sum_signed - 65_000.0).abs() < 1e-6);
+    assert!((scene.stats.sum_abs - 135_000.0).abs() < 1e-6);
+    assert_eq!(scene.stats.sorted_desc_totals.len(), 5);
     // Subtotal & final total emit 1 Total row; delta steps emit Delta + Total rows.
     assert_eq!(scene.hit_buckets[0].rows.len(), 2);
     assert_eq!(scene.hit_buckets[3].rows.len(), 1);
@@ -1168,9 +1176,53 @@ fn waterfall_cumulative_totals_connectors_and_brush_preserve_running_balance() {
     );
     assert_eq!(zoomed.hit_buckets.len(), 3);
     assert_eq!(zoomed.hit_buckets[0].label, "OpEx");
-    assert_eq!(zoomed.hit_buckets[0].primary_value, Some(73_000.0));
+    assert_eq!(zoomed.hit_buckets[0].primary_value, Some(-20_000.0));
+    assert_eq!(zoomed.hit_buckets[0].rows[1].raw, 73_000.0);
     assert_eq!(zoomed.hit_buckets[2].label, "Net Result");
-    assert_eq!(zoomed.hit_buckets[2].primary_value, Some(65_000.0));
+    assert!(zoomed.hit_buckets[2].primary_value.unwrap().is_nan());
+    assert_eq!(zoomed.hit_buckets[2].rows[0].raw, 65_000.0);
+}
+
+#[test]
+fn waterfall_analytics_uses_deltas_and_excludes_totals() {
+    use adoreka_charts_core::compute_tooltip_analytics;
+
+    let series = vec![ChartSeries::new(
+        "P&L",
+        vec![
+            DataPoint::new("Revenue", 100.0),
+            DataPoint::new("Cost", -40.0),
+            DataPoint::new("Net", 0.0),
+        ],
+    )];
+    let cfg = SceneConfig::new(ChartKind::Waterfall).with_waterfall_totals([2usize]);
+    let scene = build_chart_scene(&series, &[], &BTreeSet::new(), &cfg);
+
+    // Stats must record signed deltas [100, -40] and exclude the Net total bar.
+    assert_eq!(scene.stats.bucket_totals[0], 100.0);
+    assert_eq!(scene.stats.bucket_totals[1], -40.0);
+    assert!(scene.stats.bucket_totals[2].is_nan());
+    assert!((scene.stats.sum_signed - 60.0).abs() < 1e-6);
+    assert!((scene.stats.sum_abs - 140.0).abs() < 1e-6);
+    assert_eq!(scene.stats.sorted_desc_totals, vec![100.0, -40.0]);
+
+    let rev = compute_tooltip_analytics(&scene, &scene.hit_buckets[0]);
+    assert_eq!(rev.cur_total, 100.0);
+    assert_eq!(rev.rank, 1);
+    assert_eq!(rev.count, 2);
+    assert!((rev.share_of_all.unwrap() - (100.0 / 140.0 * 100.0)).abs() < 1e-6);
+
+    let cost = compute_tooltip_analytics(&scene, &scene.hit_buckets[1]);
+    assert_eq!(cost.cur_total, -40.0);
+    assert_eq!(cost.rank, 2);
+    assert_eq!(cost.count, 2);
+    assert!((cost.share_of_all.unwrap() - (40.0 / 140.0 * 100.0)).abs() < 1e-6);
+
+    let net = compute_tooltip_analytics(&scene, &scene.hit_buckets[2]);
+    assert!(net.cur_total.is_nan());
+    assert!(net.share_of_all.is_none());
+    assert!(net.vs_avg_pct.is_none());
+    assert_eq!(scene.hit_buckets[2].rows[0].raw, 60.0);
 }
 
 #[test]
