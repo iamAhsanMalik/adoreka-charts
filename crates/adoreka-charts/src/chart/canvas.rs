@@ -112,14 +112,34 @@ pub fn Canvas(
     #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
     let size_tick = use_signal(|| 0u32);
     #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
-    let _canvas_ro_guard = use_hook(|| {
-        Rc::new(std::cell::RefCell::new(
-            None::<(
-                web_sys::ResizeObserver,
-                wasm_bindgen::closure::Closure<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>,
-            )>,
-        ))
-    });
+    type RafClosureSlot =
+        Rc<std::cell::RefCell<Option<wasm_bindgen::closure::Closure<dyn FnMut()>>>>;
+    #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
+    struct CanvasResizeGuard {
+        observer: Option<web_sys::ResizeObserver>,
+        _cb: Option<
+            wasm_bindgen::closure::Closure<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>,
+        >,
+        raf_id: Rc<std::cell::Cell<Option<i32>>>,
+        _raf_cb: RafClosureSlot,
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
+    impl Drop for CanvasResizeGuard {
+        fn drop(&mut self) {
+            if let Some(obs) = self.observer.take() {
+                obs.disconnect();
+            }
+            if let Some(id) = self.raf_id.take()
+                && let Some(win) = web_sys::window()
+            {
+                let _ = win.cancel_animation_frame(id);
+            }
+            *self._raf_cb.borrow_mut() = None;
+            self._cb = None;
+        }
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
+    let _canvas_ro_guard = use_hook(|| Rc::new(std::cell::RefCell::new(None::<CanvasResizeGuard>)));
     #[cfg(all(target_arch = "wasm32", feature = "canvas"))]
     {
         let cache = Rc::clone(&path_cache);
@@ -143,8 +163,36 @@ pub fn Canvas(
                     if init_sz.0 > 0 && init_sz.1 > 0 {
                         cached_client_sz.set(Some(init_sz));
                     }
-                    let prev_sz = std::cell::Cell::new(init_sz);
+                    let prev_sz = Rc::new(std::cell::Cell::new(init_sz));
+                    let pending_sz = Rc::new(std::cell::Cell::new(None::<(i32, i32)>));
+                    let raf_id = Rc::new(std::cell::Cell::new(None::<i32>));
+                    let raf_cb_slot: RafClosureSlot = Rc::new(std::cell::RefCell::new(None));
+
+                    let prev_flush = Rc::clone(&prev_sz);
+                    let pending_flush = Rc::clone(&pending_sz);
+                    let raf_id_flush = Rc::clone(&raf_id);
                     let cached_cb = Rc::clone(&cached_client_sz);
+                    let raf_closure =
+                        wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
+                            raf_id_flush.set(None);
+                            if let Some(cur) = pending_flush.take()
+                                && cur != prev_flush.get()
+                            {
+                                prev_flush.set(cur);
+                                cached_cb.set(if cur.0 > 0 && cur.1 > 0 {
+                                    Some(cur)
+                                } else {
+                                    None
+                                });
+                                let next = st_sig.peek().wrapping_add(1);
+                                st_sig.set(next);
+                            }
+                        });
+                    *raf_cb_slot.borrow_mut() = Some(raf_closure);
+
+                    let pending_obs = Rc::clone(&pending_sz);
+                    let raf_id_obs = Rc::clone(&raf_id);
+                    let raf_cb_obs = Rc::clone(&raf_cb_slot);
                     let cb = wasm_bindgen::closure::Closure::<
                         dyn FnMut(js_sys::Array, web_sys::ResizeObserver),
                     >::new(
@@ -154,22 +202,26 @@ pub fn Canvas(
                             {
                                 let r = first.content_rect();
                                 let cur = (r.width().round() as i32, r.height().round() as i32);
-                                if cur != prev_sz.get() {
-                                    prev_sz.set(cur);
-                                    cached_cb.set(if cur.0 > 0 && cur.1 > 0 {
-                                        Some(cur)
-                                    } else {
-                                        None
-                                    });
-                                    let next = st_sig.peek().wrapping_add(1);
-                                    st_sig.set(next);
+                                pending_obs.set(Some(cur));
+                                if raf_id_obs.get().is_none()
+                                    && let Some(win) = web_sys::window()
+                                    && let Some(cb_ref) = raf_cb_obs.borrow().as_ref()
+                                    && let Ok(id) =
+                                        win.request_animation_frame(cb_ref.as_ref().unchecked_ref())
+                                {
+                                    raf_id_obs.set(Some(id));
                                 }
                             }
                         },
                     );
                     if let Ok(obs) = web_sys::ResizeObserver::new(cb.as_ref().unchecked_ref()) {
                         obs.observe(&el);
-                        *ro_holder.borrow_mut() = Some((obs, cb));
+                        *ro_holder.borrow_mut() = Some(CanvasResizeGuard {
+                            observer: Some(obs),
+                            _cb: Some(cb),
+                            raf_id,
+                            _raf_cb: raf_cb_slot,
+                        });
                     }
                 }
                 let sc = Rc::clone(&ctx.scene.read());
@@ -182,9 +234,7 @@ pub fn Canvas(
                 });
                 draw_canvas_if_dirty(&cid_eff, &sc, dim_marks, tick, client_sz, &draw_key, &cache);
             } else {
-                if let Some((obs, _cb)) = ro_holder.borrow_mut().take() {
-                    obs.disconnect();
-                }
+                drop(ro_holder.borrow_mut().take());
                 cached_client_sz.set(None);
                 *draw_key.borrow_mut() = None;
             }
@@ -194,9 +244,7 @@ pub fn Canvas(
     {
         let ro_drop = Rc::clone(&_canvas_ro_guard);
         use_drop(move || {
-            if let Some((obs, _cb)) = ro_drop.borrow_mut().take() {
-                obs.disconnect();
-            }
+            drop(ro_drop.borrow_mut().take());
         });
     }
 
