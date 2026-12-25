@@ -104,26 +104,52 @@ pub(crate) fn build_cartesian_scene<'a>(
 
     let series_count = ctx.visible.len();
     let compute_left_primary = ctx.has_right_axis && ctx.has_left_axis;
+    let is_stacked_or_waterfall = matches!(
+        cfg.kind,
+        crate::data::ChartKind::StackedBar
+            | crate::data::ChartKind::StackedArea
+            | crate::data::ChartKind::StackedAreaExpanded
+            | crate::data::ChartKind::DivergingBar
+            | crate::data::ChartKind::Waterfall
+    );
     for pos in 0..ctx.n {
-        let primary_value = if compute_left_primary {
-            let mut sum = 0.0_f64;
-            let mut has_finite = false;
-            for (si, s) in ctx.visible.iter().enumerate() {
-                if s.y_axis == YAxisSide::Left {
-                    let v = ctx.value_at(si, pos);
-                    if v.is_finite() {
-                        sum += v;
-                        has_finite = true;
+        let primary_value = if is_stacked_or_waterfall {
+            if compute_left_primary {
+                let mut sum = 0.0_f64;
+                let mut has_finite = false;
+                for (si, s) in ctx.visible.iter().enumerate() {
+                    if s.y_axis == YAxisSide::Left {
+                        let v = ctx.value_at(si, pos);
+                        if v.is_finite() {
+                            sum += v;
+                            has_finite = true;
+                        }
                     }
                 }
-            }
-            if has_finite {
-                Some(sum)
+                if has_finite {
+                    Some(sum)
+                } else {
+                    Some(f64::NAN)
+                }
             } else {
-                Some(f64::NAN)
+                None
             }
         } else {
-            None
+            // Unstacked multi-series charts (Area, Line, Bar, Scatter, Sparkline):
+            // track the maximum single series value per bucket so peak callouts
+            // and bucket ranking reflect the plotted Y value instead of summing
+            // independent series.
+            let mut best: Option<f64> = None;
+            for (si, s) in ctx.visible.iter().enumerate() {
+                if compute_left_primary && s.y_axis != YAxisSide::Left {
+                    continue;
+                }
+                let v = ctx.value_at(si, pos);
+                if v.is_finite() {
+                    best = Some(best.map_or(v, |b| b.max(v)));
+                }
+            }
+            Some(best.unwrap_or(f64::NAN))
         };
         hit_buckets.push(HitBucket {
             index: pos,
