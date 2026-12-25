@@ -54,8 +54,9 @@ jobs:
         id: tag
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_REPO: ${{ github.repository }}
         run: |
-          TAG=$(gh release list --repo "${{ github.repository }}" --exclude-drafts --limit 1 --json tagName -q '.[0].tagName // empty' 2>/dev/null || true)
+          TAG=$(gh release list --repo "$GITHUB_REPO" --exclude-drafts --limit 1 --json tagName -q '.[0].tagName // empty' 2>/dev/null || true)
           echo "baseline=$TAG" >> "$GITHUB_OUTPUT"
           if [ -z "$TAG" ]; then
             echo "No published GitHub Release found yet — skipping baseline SemVer comparison."
@@ -70,15 +71,19 @@ jobs:
         uses: taiki-e/install-action@cargo-semver-checks
       - name: Run cargo-semver-checks (adoreka-charts-core)
         if: steps.tag.outputs.baseline != ''
+        env:
+          BASELINE_REV: ${{ steps.tag.outputs.baseline }}
         run: |
           cargo semver-checks check-release \
             --package adoreka-charts-core \
             --all-features \
-            --baseline-rev "${{ steps.tag.outputs.baseline }}"
+            --baseline-rev "$BASELINE_REV"
       - name: Run cargo-semver-checks (adoreka-charts)
         if: steps.tag.outputs.baseline != ''
+        env:
+          BASELINE_REV: ${{ steps.tag.outputs.baseline }}
         run: |
           cargo semver-checks check-release \
             --package adoreka-charts \
             --all-features \
-            --baseline-rev "${{ steps.tag.outputs.baseline }}"
+            --baseline-rev "$BASELINE_REV"

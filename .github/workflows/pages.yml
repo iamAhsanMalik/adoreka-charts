@@ -48,8 +48,10 @@ jobs:
         with:
           version: 0.7.9
       - name: Configure base_path for GitHub Pages
+        env:
+          REPO_NAME: ${{ github.event.repository.name }}
         run: |
-          printf '\nbase_path = "%s"\n' "${{ github.event.repository.name }}" >> preview/Dioxus.toml
+          printf '\nbase_path = "%s"\n' "$REPO_NAME" >> preview/Dioxus.toml
       - name: Build preview web bundle
         run: |
           cd ./preview

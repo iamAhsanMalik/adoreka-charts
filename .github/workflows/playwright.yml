@@ -23,7 +23,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -32,6 +31,9 @@ concurrency:
 jobs:
   build:
     if: github.event.pull_request.draft != true
+    permissions:
+      contents: read
+      pull-requests: write
     timeout-minutes: 25
     runs-on: ubuntu-latest
     steps:
