@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://iamahsanmalik.github.io/adoreka-charts/sitemap.xml
