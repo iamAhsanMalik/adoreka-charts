@@ -1,0 +1,11 @@
+---
+description: Core Rust, Dioxus 0.8, supply-chain, and pre-PR standards for adoreka-charts
+alwaysApply: true
+---
+
+Follow `AGENTS.md` at the repository root as the single source of truth.
+
+- **Zero `unsafe`**, zero `.unwrap()` / `.expect()` / `panic!()` in production code, zero `Box::leak` / `Vec::leak`, zero `document::eval`.
+- **Supply Chain:** Keep `deny.toml` green; never add `git` dependencies to publishable crates.
+- **Clippy Rationales:** Every `#[allow(clippy::...)]` requires a `//` rationale directly above it.
+- **Pre-PR Gate:** Run `./scripts/pre-pr.sh` and use Conventional Commits (`feat(scope): ...`, `fix(scope): ...`, `chore(scope): ...`).
