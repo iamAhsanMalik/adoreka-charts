@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Install once with: git config core.hooksPath .githooks
+exec bash scripts/pre-pr.sh

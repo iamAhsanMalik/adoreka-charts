@@ -1,0 +1,9 @@
+---
+description: Headless-first charting, composite segregation, and 350-line file cap for adoreka-charts Rust files
+globs:
+  - "**/*.rs"
+---
+
+- **Core vs. UI Separation:** Keep pure math, scales, indicators, and projections in `adoreka-charts-core`; keep Dioxus composite parts (`Root`, `Header`, `Canvas`, `Tooltip`, `Legend`) modular in `adoreka-charts`.
+- **350-Line Cap:** Keep new or refactored `.rs` files <= 350 lines unless explicitly justified in the top 10 lines with `// ALLOW_LARGE_FILE: <technical reason>`.
+- **Preview Performance:** Mount at most 3 live charts or maps per documentation page.
